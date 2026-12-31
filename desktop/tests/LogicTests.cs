@@ -66,7 +66,7 @@ public class LogicTests
     [Theory]
     [InlineData("Command Prompt")] [InlineData("Node.js")] [InlineData("Node.js command prompt")] [InlineData("Install Additional Tools for Node.js")]
     [InlineData("Windows PowerShell ISE")] [InlineData("Git Bash")] [InlineData("IDLE (Python 3.12 64-bit)")] [InlineData("Python 3.12 Module Docs (64-bit)")]
-    [InlineData("Registry Editor")] [InlineData("7-Zip Help")] [InlineData("Event Viewer")] [InlineData("Developer PowerShell for VS 2022")] [InlineData("ODBC Data Sources (64-bit)")]
+    [InlineData("Anaconda Prompt")] [InlineData("Registry Editor")] [InlineData("7-Zip Help")] [InlineData("Event Viewer")] [InlineData("Developer PowerShell for VS 2022")] [InlineData("ODBC Data Sources (64-bit)")]
     public void Consoles_and_system_tools_are_hidden(string name) => Assert.True(AppList.IsTool(new(TileKind.App, name, "some.id")));
 
     [Theory]
@@ -230,7 +230,7 @@ public class LogicTests
                 using (var file = File.Create(Path.Combine(Directory.CreateDirectory(folder).FullName, new Uri(site).Host + ".png")))
                 using (var data = Logo.FromPicture(icon)!.At(1).Image.Encode(SKEncodedImageFormat.Png, 100)) data.SaveTo(file);
         }
-        Console.WriteLine("SITES " + string.Join(", ", found));
+        if (Environment.GetEnvironmentVariable("PICTURES") is { } kept) File.WriteAllText(Path.Combine(Directory.CreateDirectory(kept).FullName, "sites.txt"), "SITES " + string.Join(", ", found));
         Assert.True(found.Count(f => f.EndsWith("none")) <= 1, string.Join(", ", found));
     }
 }

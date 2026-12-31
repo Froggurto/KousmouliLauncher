@@ -262,7 +262,7 @@ public static partial class AppList
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"command prompt|command line|powershell|\bcmd\b|\bnode\.?js\b|^terminal$|windows terminal|^IDLE \(python|^python\b|\bperl\b|\bCPAN\b|^R(gui| i386| x64)?( \d[\d.]*)?$|^git (bash|cmd|gui|faq|release)|^WSL\b|\bubuntu\b.*\d\d\.\d\d|" +
+        @"\bprompt$|\bprompt \(|\bbash$|^cmake\b|windows performance|command prompt|command line|powershell|\bcmd\b|\bnode\.?js\b|^terminal$|windows terminal|^IDLE \(python|^python\b|\bperl\b|\bCPAN\b|^R(gui| i386| x64)?( \d[\d.]*)?$|^git (bash|cmd|gui|faq|release)|^WSL\b|\bubuntu\b.*\d\d\.\d\d|" +
         @"\b(sql|native tools|developer|tool) (shell|command|prompt)|\bshell$|install additional tools|application verifier|global flags|windbg|gpuview|\bdebug|\bODBC\b|\biSCSI\b|reload configuration|inno setup (compiler|documentation|example)|create inno setup|win64 openssl|" +
         @"windows app cert|windows software development kit|\bsample(s| desktop| uwp)?\b.*(app|kit)|\bkit\b.*\bsdk\b|\bSDK\b|" +
         @"documentation|\bmanuals?\b|\bmodule docs\b|\breadme\b|read me|release notes|what'?s new|\blicen[cs]e|\bFAQs?\b|\bhelp$|^get help$|^get started$|^tips$|feedback hub|web ?site$|homepage|\bon the web\b|\bsupport center\b|" +

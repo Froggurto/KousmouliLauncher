@@ -26,6 +26,9 @@ jobs:
       - name: Tests
         if: always()
         run: dotnet test desktop/tests
+      - name: Icons found on real websites
+        if: always()
+        run: Get-Content pictures/sites.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows, path: "pictures", retention-days: 7 }
