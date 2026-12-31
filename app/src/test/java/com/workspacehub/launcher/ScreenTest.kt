@@ -646,25 +646,26 @@ class ScreenTest {
         hexagon("Home screen").assertDoesNotExist()
     }
 
-    @Test fun `pulling down opens quick buttons and notifications`() {
+    @Test fun `pulling down opens quick buttons`() {
         fill()
         touch { down(Offset(width / 2f, 60f)); moveBy(Offset(0f, 100f)); moveBy(Offset(0f, 200f)); up() }
         assertTrue(model().pulled)
-        shot("pull-down-asking")
         tap("Bluetooth")
         assertEquals(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS, started().action)
-        android.provider.Settings.Secure.putString(compose.activity.contentResolver, "enabled_notification_listeners", "com.workspacehub.launcher/com.workspacehub.launcher.NoticeService")
-        Notices.all = listOf(
-            Notice("1", "sample.messages", "Sam", "Are we still on for tonight?", 0, true), Notice("2", "sample.mail", "Build passed", "Hexmate finished in 4 minutes", 0, true),
-        )
         tap("Close")
         assertFalse(model().pulled)
         // Swiping down in the space around the hexagons works too.
         touch { down(Offset(width / 2f, height * .2f)); moveBy(Offset(0f, 60f)); moveBy(Offset(0f, 200f)); up() }
         assertTrue(model().pulled)
-        compose.onNodeWithText("Sam").assertExists()
         shot("pull-down")
-        Notices.all = emptyList()
+    }
+
+    @Test fun `the app asks for nothing Play Protect blocks`() {
+        val info = compose.activity.packageManager.getPackageInfo(
+            compose.activity.packageName, android.content.pm.PackageManager.GET_PERMISSIONS or android.content.pm.PackageManager.GET_SERVICES,
+        )
+        val asked = info.requestedPermissions.orEmpty().toList() + info.services.orEmpty().mapNotNull { it.permission }
+        for (blocked in listOf("SMS", "NOTIFICATION_LISTENER", "ACCESSIBILITY")) assertTrue(asked.none { blocked in it })
     }
 
     @Test fun `a picture shows behind the hexagons`() {

@@ -183,7 +183,7 @@ fun LauncherScreen(
                     panel == Panel.Home, panel == Panel.AllApps, { back?.onBackPressed() }, { model.pulled = false; model.show(Panel.Home) }, { model.pulled = false; model.show(Panel.AllApps) },
                 )
             }
-            PullDown(model.pulled, model.apps, { model.pulled = false }, ::start, ::say)
+            PullDown(model.pulled, { model.pulled = false }, ::start, ::say)
         }
     }
 
