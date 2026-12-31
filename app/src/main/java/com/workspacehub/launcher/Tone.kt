@@ -7,12 +7,20 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -20,8 +28,11 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.scale
 import kotlin.math.pow
 
-/** What a background looks like: its main [hue], how colorful it is from 0 to 1, and its [brightness] from 0 to 1. */
-data class Tone(val hue: Float, val vivid: Float, val brightness: Float) {
+/**
+ * What a background looks like: its main [hue], how colorful it is from 0 to 1, its [brightness] from 0 to 1, and a
+ * [second] hue to shift toward.
+ */
+data class Tone(val hue: Float, val vivid: Float, val brightness: Float, val second: Float = (hue + 40) % 360) {
     /** Whether dark writing suits the background once it is darkened by [dim]. */
     fun isLight(dim: Float) = brightness * (1 - dim).pow(2.2f) > .34f
 
@@ -43,18 +54,23 @@ data class Tone(val hue: Float, val vivid: Float, val brightness: Float) {
                 sums[slot] += weight * hsl[0]
             }
             val best = votes.indices.maxBy { votes[it] }
-            return Tone(if (votes[best] > 0) sums[best] / votes[best] else 0f, (votes.sum() / pixels.size * 2.5f).coerceAtMost(1f), bright / pixels.size)
+            val main = if (votes[best] > 0) sums[best] / votes[best] else 0f
+            // The strongest color that is clearly a different one, if the picture has enough of it.
+            val next = votes.indices.filter { minOf((it - best).mod(12), (best - it).mod(12)) > 1 }.maxBy { votes[it] }
+            val second = if (votes[next] > votes.sum() * .12f) sums[next] / votes[next] else (main + 40) % 360
+            return Tone(main, (votes.sum() / pixels.size * 2.5f).coerceAtMost(1f), bright / pixels.size, second)
         }
 
         @RequiresApi(27)
         fun of(colors: WallpaperColors): Tone {
             val main = colors.primaryColor.toArgb()
             // The main color may be gray while the others are not.
-            val hsl = listOfNotNull(main, colors.secondaryColor?.toArgb(), colors.tertiaryColor?.toArgb())
-                .map { FloatArray(3).also { to -> ColorUtils.colorToHSL(it, to) } }.maxBy(::chroma)
+            val all = listOfNotNull(main, colors.secondaryColor?.toArgb(), colors.tertiaryColor?.toArgb()).map { FloatArray(3).also { to -> ColorUtils.colorToHSL(it, to) } }
+            val hsl = all.maxBy(::chroma)
+            val other = all.filter { chroma(it) > .08f && kotlin.math.abs(it[0] - hsl[0]).let { gap -> minOf(gap, 360 - gap) } > 30 }.maxByOrNull(::chroma)
             val bright = Color(main).luminance()
             val saysLight = Build.VERSION.SDK_INT >= 31 && colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
-            return Tone(hsl[0], (chroma(hsl) * 2.5f).coerceAtMost(1f), if (saysLight) maxOf(bright, .75f) else bright)
+            return Tone(hsl[0], (chroma(hsl) * 2.5f).coerceAtMost(1f), if (saysLight) maxOf(bright, .75f) else bright, other?.get(0) ?: ((hsl[0] + 40) % 360))
         }
 
         private fun chroma(hsl: FloatArray) = hsl[1] * (1 - kotlin.math.abs(2 * hsl[2] - 1))
@@ -63,7 +79,7 @@ data class Tone(val hue: Float, val vivid: Float, val brightness: Float) {
 
 /** The colors with a plain black background. */
 val BlackScheme = darkColorScheme(
-    primary = Color(0xFFE9ECEF), onPrimary = Color.Black,
+    primary = Color(0xFFE9ECEF), onPrimary = Color.Black, tertiary = Color(0xFFE9ECEF), onTertiary = Color.Black,
     secondaryContainer = Color(0xFF22262B), onSecondaryContainer = Color(0xFFF2F4F6),
     background = Color.Black, onBackground = Color(0xFFE9ECEF),
     surface = Color.Black, onSurface = Color(0xFFE9ECEF),
@@ -72,21 +88,64 @@ val BlackScheme = darkColorScheme(
     onSurfaceVariant = Color(0xFF98A1AB), outline = Color(0xFF454C54), outlineVariant = Color(0xFF24282D),
 )
 
-/** Every color of the launcher, tinted like the background and light or dark to match it. */
-fun Tone.scheme(light: Boolean): ColorScheme {
-    fun c(lightness: Float, color: Float) = Color(ColorUtils.HSLToColor(floatArrayOf(hue, color * vivid, lightness)))
+/** The color of [hue] that is exactly as bright as asked. Yellow and blue differ hugely at the same HSL lightness, so this searches. */
+private fun shade(hue: Float, color: Float, luminance: Float): Color {
+    var low = 0f
+    var high = 1f
+    repeat(14) {
+        val middle = (low + high) / 2
+        if (Color(ColorUtils.HSLToColor(floatArrayOf(hue, color, middle))).luminance() < luminance) low = middle else high = middle
+    }
+    return Color(ColorUtils.HSLToColor(floatArrayOf(hue, color, (low + high) / 2)))
+}
+
+/** Every color of the launcher, tinted like the background and light or dark to match it. [black] keeps the pages pure black. */
+fun Tone.scheme(light: Boolean, black: Boolean = false): ColorScheme {
+    // Even a slightly colorful background should show clearly in the controls.
+    val strength = if (vivid < .04f) 0f else .35f + .65f * vivid
+    fun c(luminance: Float, color: Float, of: Float = hue) = shade(of, color * strength, luminance)
     return if (light) lightColorScheme(
-        primary = c(.2f, .6f), onPrimary = c(.98f, .5f), primaryContainer = c(.84f, .6f), onPrimaryContainer = c(.12f, .6f),
-        secondaryContainer = c(.84f, .45f), onSecondaryContainer = c(.12f, .5f),
-        background = c(.96f, .5f), onBackground = c(.1f, .3f), surface = c(.96f, .5f), onSurface = c(.1f, .3f),
-        surfaceContainerLow = c(.94f, .5f), surfaceContainer = c(.92f, .45f), surfaceContainerHigh = c(.9f, .45f), surfaceContainerHighest = c(.87f, .4f),
-        onSurfaceVariant = c(.28f, .25f), outline = c(.45f, .2f), outlineVariant = c(.77f, .3f),
+        primary = c(.075f, .9f), onPrimary = c(.93f, .6f), primaryContainer = c(.6f, .8f), onPrimaryContainer = c(.02f, .7f),
+        tertiary = c(.075f, .9f, second), onTertiary = c(.93f, .6f, second),
+        secondaryContainer = c(.6f, .75f), onSecondaryContainer = c(.015f, .6f),
+        background = c(.86f, .7f), onBackground = c(.01f, .4f), surface = c(.86f, .7f), onSurface = c(.01f, .4f),
+        surfaceContainerLow = c(.8f, .75f), surfaceContainer = c(.76f, .7f), surfaceContainerHigh = c(.72f, .7f), surfaceContainerHighest = c(.66f, .65f),
+        onSurfaceVariant = c(.06f, .35f), outline = c(.16f, .4f), outlineVariant = c(.52f, .5f),
     ) else darkColorScheme(
-        primary = c(.84f, .75f), onPrimary = c(.1f, .6f), primaryContainer = c(.26f, .5f), onPrimaryContainer = c(.94f, .6f),
-        secondaryContainer = c(.22f, .4f), onSecondaryContainer = c(.95f, .4f),
-        background = c(.05f, .35f), onBackground = c(.94f, .3f), surface = c(.05f, .35f), onSurface = c(.94f, .3f),
-        surfaceContainerLow = c(.08f, .35f), surfaceContainer = c(.1f, .35f), surfaceContainerHigh = c(.13f, .32f), surfaceContainerHighest = c(.17f, .3f),
-        onSurfaceVariant = c(.76f, .2f), outline = c(.5f, .2f), outlineVariant = c(.24f, .25f),
+        primary = c(.46f, .95f), onPrimary = c(.012f, .7f), primaryContainer = c(.06f, .7f), onPrimaryContainer = c(.84f, .6f),
+        tertiary = c(.46f, .95f, second), onTertiary = c(.012f, .7f, second),
+        secondaryContainer = c(.06f, .65f), onSecondaryContainer = c(.86f, .5f),
+        background = if (black) Color.Black else c(.007f, .6f), onBackground = c(.84f, .35f), surface = if (black) Color.Black else c(.007f, .6f), onSurface = c(.84f, .35f),
+        surfaceContainerLow = c(.013f, .65f), surfaceContainer = c(.017f, .6f), surfaceContainerHigh = c(.024f, .55f), surfaceContainerHighest = c(.036f, .55f),
+        onSurfaceVariant = c(.5f, .35f), outline = c(.2f, .4f), outlineVariant = c(.06f, .5f),
+    )
+}
+
+/** Slides from the old colors to the new ones when the background changes. */
+@Composable
+fun shifting(to: ColorScheme): ColorScheme {
+    val progress = remember { Animatable(1f) }
+    var from by remember { mutableStateOf(to) }
+    var target by remember { mutableStateOf(to) }
+    fun now() = if (progress.value >= 1f) target else mix(from, target, progress.value)
+    LaunchedEffect(to) {
+        if (to == target) return@LaunchedEffect
+        from = now()
+        progress.snapTo(0f)
+        target = to
+        progress.animateTo(1f, tween(700))
+    }
+    return now()
+}
+
+private fun mix(a: ColorScheme, b: ColorScheme, by: Float): ColorScheme {
+    fun m(part: (ColorScheme) -> Color) = lerp(part(a), part(b), by)
+    return b.copy(
+        primary = m { it.primary }, onPrimary = m { it.onPrimary }, primaryContainer = m { it.primaryContainer }, onPrimaryContainer = m { it.onPrimaryContainer },
+        tertiary = m { it.tertiary }, onTertiary = m { it.onTertiary }, secondaryContainer = m { it.secondaryContainer }, onSecondaryContainer = m { it.onSecondaryContainer },
+        background = m { it.background }, onBackground = m { it.onBackground }, surface = m { it.surface }, onSurface = m { it.onSurface },
+        surfaceContainerLow = m { it.surfaceContainerLow }, surfaceContainer = m { it.surfaceContainer }, surfaceContainerHigh = m { it.surfaceContainerHigh },
+        surfaceContainerHighest = m { it.surfaceContainerHighest }, onSurfaceVariant = m { it.onSurfaceVariant }, outline = m { it.outline }, outlineVariant = m { it.outlineVariant },
     )
 }
 

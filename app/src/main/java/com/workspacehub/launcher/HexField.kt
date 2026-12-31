@@ -288,7 +288,8 @@ fun HexField(
     )
 
     val painter = remember { HexPainter() }
-    val ink = if (backdrop) MaterialTheme.colorScheme.onSurface else Color.White
+    val ink = MaterialTheme.colorScheme.primary
+    val second = MaterialTheme.colorScheme.tertiary
     val behind = MaterialTheme.colorScheme.surface
     val editing = choosing != null || painting || placing != null
     val glow = animateFloatAsState(if (holding != null) 1f else 0f, tween(if (holding != null) 450 else 200), label = "glow")
@@ -311,11 +312,13 @@ fun HexField(
         val thin = 1.dp.toPx()
         val bright = if (choosing != null || placing != null) .42f else if (painting) .24f else .11f + .31f * glow.value
         // Lines need more strength to show over a picture than over black.
-        val strength = if (backdrop) 3.6f else 1f
+        val strength = if (backdrop) 4.4f else 2.2f
         // A wider line of the opposite shade under each one, for pictures with both light and dark parts.
         if (backdrop) for (lines in listOf(quiet, rim)) drawPoints(lines, PointMode.Lines, behind.copy(alpha = .22f), 3.dp.toPx(), StrokeCap.Round)
-        drawPoints(quiet, PointMode.Lines, ink.copy(alpha = (bright * strength).coerceAtMost(1f)), thin, StrokeCap.Round)
-        drawPoints(rim, PointMode.Lines, ink.copy(alpha = (maxOf(bright * 1.4f, .2f) * strength).coerceAtMost(1f)), thin, StrokeCap.Round)
+        // The lines shift from one of the wallpaper's colors to the other across the screen.
+        val shift = Brush.linearGradient(listOf(ink, second), Offset.Zero, Offset(width, height))
+        drawPoints(quiet, PointMode.Lines, shift, thin, StrokeCap.Round, alpha = (bright * strength).coerceAtMost(1f))
+        drawPoints(rim, PointMode.Lines, shift, thin, StrokeCap.Round, alpha = (maxOf(bright * 1.4f, .2f) * strength).coerceAtMost(1f))
 
         /** A flat hexagon lying on the grid. */
         fun flat(cell: Cell) = Path().apply {

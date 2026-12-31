@@ -1,8 +1,10 @@
 package com.workspacehub.launcher
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.ContactsContract.CommonDataKinds.Email
@@ -26,7 +28,7 @@ enum class Finds { Number, Name, Either, Mail, Link }
 
 /** A way to reach someone. [packages] are the apps that can do it, best first; none means whichever the phone uses. */
 enum class ChatApp(val title: String, val finds: Finds, color: Long, val hint: String, vararg val packages: String) {
-    Call("Call", Finds.Number, 0xFF27A35A, "Opens the dialer with the number filled in."),
+    Call("Call", Finds.Number, 0xFF27A35A, "Asks you once, then calls straight away."),
     Text("Text", Finds.Number, 0xFF3E8EF0, "Opens your messages app."),
     Mail("Email", Finds.Mail, 0xFFD9483B, "Opens your email app."),
     WhatsApp("WhatsApp", Finds.Number, 0xFF1FA855, "Opens your chat by phone number.", "com.whatsapp", "com.whatsapp.w4b"),
@@ -100,6 +102,9 @@ fun Context.withCountryCode(number: String): String? {
 
 /** Opens a chat in its own app, or in whatever else can if that app is missing. Returns false if nothing can. */
 fun openChat(context: Context, app: ChatApp, address: String): Boolean {
+    // Calls at once when allowed to. Android itself sends emergency numbers to the dialer.
+    if (app == ChatApp.Call && context.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
+        runCatching { context.startActivity(Intent(Intent.ACTION_CALL, Uri.parse(address))) }.isSuccess) return true
     val link = Intent(if (app == ChatApp.Call) Intent.ACTION_DIAL else if (app == ChatApp.Text || app == ChatApp.Mail) Intent.ACTION_SENDTO else Intent.ACTION_VIEW, Uri.parse(address))
     return (app.packages.map { Intent(link).setPackage(it) } + link).any { runCatching { context.startActivity(it) }.isSuccess }
 }

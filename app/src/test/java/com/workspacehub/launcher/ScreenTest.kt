@@ -381,8 +381,17 @@ class ScreenTest {
         tap("Music")
         assertEquals("sample.music", started().component!!.packageName)
         hexagon("Notes").assertExists()
-        press("Open Music")
+        press("Open")
         assertEquals("sample.music", started().component!!.packageName)
+        hexagon("Menu").performClick()
+        compose.waitForIdle()
+        hexagon("Rename Music workspace").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Name").performTextReplacement("Studio")
+        press("Save")
+        assertEquals("Studio", model().workspaces.single().name)
+        assertEquals(Panel.Grid("ws:" + model().tiles.slots[3]!!.iconKey), model().panel)
+        shot("workspace-renamed")
 
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         fun pressHome() = compose.runOnUiThread { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(compose.activity, home) }
@@ -395,7 +404,7 @@ class ScreenTest {
 
         hexagon("Menu").performClick()
         compose.waitForIdle()
-        hexagon("Delete Music workspace").performClick()
+        hexagon("Delete Studio workspace").performClick()
         press("Delete")
         assertTrue(model().workspaces.isEmpty())
         assertEquals(Field(), model().grid("ws:" + model().tiles.slots[3]!!.iconKey))
@@ -444,6 +453,11 @@ class ScreenTest {
         assertEquals("android.intent.action.SHOW_ALARMS", started().action)
         widget(Cell(-1, 0), WidgetKind.Contact, data = arrayOf("name" to "Sam", "number" to "+1 555 0100"))
         touch { click(at(Cell(-1, 0))) }
+        press("Cancel")
+        assertNull(started())
+        touch { click(at(Cell(-1, 0))) }
+        shadowOf(compose.activity.application).grantPermissions(android.Manifest.permission.CALL_PHONE)
+        press("Call")
         assertEquals("tel:+15550100", android.net.Uri.decode(started().dataString))
         widget(Cell(-2, 3), WidgetKind.Todo)
         val id = tab()
@@ -618,8 +632,13 @@ class ScreenTest {
         compose.onNodeWithText("Phone number").performScrollTo().performTextReplacement("112")
         compose.onNodeWithText("Save").performScrollTo().performClick()
         compose.waitForIdle()
+        shadowOf(compose.activity.application).grantPermissions(android.Manifest.permission.CALL_PHONE)
         tap("Call Samuel")
-        started().let { assertEquals(android.content.Intent.ACTION_DIAL, it.action); assertEquals("tel:112", it.dataString) }
+        compose.onNodeWithText("Call Samuel?").assertExists()
+        assertNull(started())
+        shot("call-confirm")
+        press("Call")
+        started().let { assertEquals(android.content.Intent.ACTION_CALL, it.action); assertEquals("tel:112", it.dataString) }
     }
 
     @Test fun `a number picked from contacts keeps its country code`() {
@@ -723,7 +742,7 @@ class ScreenTest {
             compose.activity.packageName, android.content.pm.PackageManager.GET_PERMISSIONS or android.content.pm.PackageManager.GET_SERVICES,
         )
         val asked = info.requestedPermissions.orEmpty().toList() + info.services.orEmpty().mapNotNull { it.permission }
-        for (blocked in listOf("SMS", "NOTIFICATION_LISTENER", "ACCESSIBILITY", "CONTACTS", "CALL_PHONE", "PHONE_STATE")) assertTrue(asked.none { blocked in it })
+        for (blocked in listOf("SMS", "NOTIFICATION_LISTENER", "ACCESSIBILITY", "CONTACTS", "PHONE_STATE")) assertTrue(asked.none { blocked in it })
     }
 
     private fun background(vararg colors: Int) {
@@ -785,7 +804,16 @@ class ScreenTest {
         compose.waitForIdle()
         assertEquals(154f, model().tone!!.hue, 4f)
         assertFalse(model().tone!!.isLight(0f))
+        openApps()
+        shot("grid-phone")
+        // Over plain black the colors stay, unless that is turned off.
         compose.runOnUiThread { model().change(model().look.copy(backdrop = Backdrop.Black)) }
+        compose.waitForIdle()
+        shot("grid-black-tinted")
+        compose.runOnUiThread { model().show(Panel.Settings) }
+        compose.waitForIdle()
+        shot("settings-black-tinted")
+        press("Color the menus like the phone's wallpaper")
         assertNull(model().tone)
     }
 

@@ -149,18 +149,21 @@ fun HexHome(
         animateFloatAsState(if (target == slot) 1f else 0f, spring(.45f, Spring.StiffnessMediumLow), label = "lift")
     }
     val painter = remember { HexPainter() }
-    val ink = if (backdrop) MaterialTheme.colorScheme.onSurface else Color.White
+    val (first, second) = MaterialTheme.colorScheme.run { primary to tertiary }
+    // The outlines shift from one of the wallpaper's colors to the other down the screen.
+    fun ink(y: Float) = lerp(first, second, (.5f + y / (radius * if (two) 8 else 5)).coerceIn(0f, 1f))
     val behind = if (backdrop) MaterialTheme.colorScheme.surface.copy(alpha = .28f) else Color.Transparent
     Canvas(Modifier.fillMaxSize()) {
         val plate = plate(lean.value)
-        painter.outline(this, plate, Offset.Zero, ink.copy(alpha = if (backdrop) .45f else .1f), behind)
+        painter.outline(this, plate, Offset.Zero, ink(0f).copy(alpha = if (backdrop) .5f else .16f), behind)
         // Farthest first, so a nearer block covers the side of the one behind it.
         for (slot in (0 until slots).sortedBy { plate.center(it).y }) {
             val at = plate.center(slot)
             val lift = lifts[slot].value
             val tile = tiles.slots[slot]
             if (tile != null) painter.tile(this, plate, at, lift, tile, icons, measurer) else {
-                val faint = ink.copy(alpha = if (choosing != null) (if (backdrop) .95f else .6f) else if (backdrop) .65f else .17f)
+                val ink = ink(at.y)
+                val faint = ink.copy(alpha = if (choosing != null) (if (backdrop) .95f else .6f) else if (backdrop) .75f else .28f)
                 painter.outline(this, plate, at, lerp(faint, ink, lift.coerceIn(0f, 1f) * .4f), behind)
             }
         }

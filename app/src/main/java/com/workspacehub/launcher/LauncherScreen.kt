@@ -13,6 +13,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,17 +22,27 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+/** A call waiting for your yes. [run] makes it. */
+private class Calling(val name: String, val address: String, val run: () -> Unit)
+
 @Composable
-fun LauncherTheme(colors: ColorScheme = BlackScheme, content: @Composable () -> Unit) = MaterialTheme(colors, content = content)
+fun LauncherTheme(colors: ColorScheme = BlackScheme, content: @Composable () -> Unit) = MaterialTheme(shifting(colors), content = content)
 
 @Composable
 fun LauncherScreen(
@@ -65,6 +77,18 @@ fun LauncherScreen(
         CalendarAccess.version++
         if (!allowed) say("To show events, allow Calendar for WorkspaceHub in the phone's settings.")
     }
+    var calling by remember { mutableStateOf<Calling?>(null) }
+    var allowed by remember { mutableStateOf<Calling?>(null) }
+    val askCall = rememberLauncherForActivityResult(RequestPermission()) { yes ->
+        if (!yes) say("Allow phone calls for WorkspaceHub to skip the dialer.")
+        // Without permission this opens the dialer.
+        allowed?.run?.invoke()
+        allowed = null
+    }
+    /** Opens what a hexagon holds. A call is confirmed first. */
+    fun open(tile: Tile) {
+        if (tile is Tile.Link && tile.chat == ChatApp.Call) calling = Calling(tile.name, tile.url) { onOpen(tile) } else onOpen(tile)
+    }
     LaunchedEffect(model.message) {
         model.message?.let { say(it) }
         model.message = null
@@ -85,7 +109,8 @@ fun LauncherScreen(
                 // Before 0.6 this widget only knew a number to call.
                 val app = ChatApp.named(widget.data["via"]) ?: ChatApp.Call
                 val address = app.address(widget.data["to"] ?: widget.data["number"].orEmpty(), context::withCountryCode)
-                if (address == null || !openChat(context, app, address)) say("${app.title} couldn't be opened.")
+                fun reach() { if (address == null || !openChat(context, app, address)) say("${app.title} couldn't be opened.") }
+                if (app == ChatApp.Call && address != null) calling = Calling(widget.data["name"].orEmpty(), address, ::reach) else reach()
             }
             WidgetKind.Torch -> if (!Torch.toggle(context)) say("The flashlight isn't available right now.")
             WidgetKind.Music -> pressMediaKey(
@@ -123,8 +148,8 @@ fun LauncherScreen(
                     val workspace = grid?.let { model.workspaces.find { w -> w.id == it.id } }
                     TopBar(
                         clear = open && backdrop, onMenu = { scope.launch { drawer.open() } },
-                        title = workspace?.let { if (it.tile != null) "Open ${it.name}" else it.name },
-                        onTitle = { workspace?.let { w -> if (w.tile != null) onOpen(w.tile) else model.show(Panel.NameWorkspace(w.id)) } },
+                        title = workspace?.name, onTitle = { workspace?.let { model.show(Panel.NameWorkspace(it.id)) } },
+                        onOpen = workspace?.tile?.let { tile -> { open(tile) } },
                         painting = model.painting,
                         onPaint = if (grid != null) ({ model.choosing = null; model.placing = null; model.painting = !model.painting }) else null,
                     )
@@ -133,7 +158,7 @@ fun LauncherScreen(
                         HexField(
                             field = model.grid(grid.id), view = model.view(grid.id), apps = model.apps, icons = model.icons, choosing = model.choosing,
                             placing = model.placing?.takeIf { it.grid == grid.id }, painting = model.painting, backdrop = backdrop, canUndo = model.canUndo(grid.id),
-                            onOpen = onOpen, onChoose = { model.choose(Spot.Grid(grid.id, it)) }, onCancel = { model.choosing = null; model.placing = null },
+                            onOpen = ::open, onChoose = { model.choose(Spot.Grid(grid.id, it)) }, onCancel = { model.choosing = null; model.placing = null },
                             onMenu = { menuFor = Spot.Grid(grid.id, it) }, onAdd = { model.panel = Panel.Add(Spot.Grid(grid.id, it)) },
                             onSelect = model::select, onPlace = model::place, onWidget = { cell, across -> use(Spot.Grid(grid.id, cell), across) },
                             onStroke = { model.stroke(grid.id, it) }, onStrokeEnd = { model.endStroke(grid.id, it) },
@@ -142,7 +167,7 @@ fun LauncherScreen(
                     } else if (panel == Panel.Home) HexHome(
                         tiles = model.tiles, apps = model.apps, icons = model.icons, choosing = model.choosing,
                         slots = if (look.twoRings) ALL_SLOTS else HOME_SLOTS, backdrop = backdrop,
-                        onOpen = onOpen, onAdd = { model.panel = Panel.Add(Spot.Home(it)) }, onChoose = { model.choose(Spot.Home(it)) },
+                        onOpen = ::open, onAdd = { model.panel = Panel.Add(Spot.Home(it)) }, onChoose = { model.choose(Spot.Home(it)) },
                         onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, modifier = rest,
                     ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, look, onSetHome, model::change, model::useWallpaper) }
                     else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, { projectMenu = it }, ::openLink) }
@@ -217,6 +242,23 @@ fun LauncherScreen(
         }
     }
 
+    calling?.let { call ->
+        AlertDialog(
+            { calling = null },
+            icon = { Icon(painterResource(R.drawable.ic_call), null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text("Call ${call.name}?") },
+            text = { Text(Uri.decode(call.address.removePrefix("tel:")), Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
+            confirmButton = {
+                Button({
+                    calling = null
+                    if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) call.run()
+                    else { allowed = call; askCall.launch(Manifest.permission.CALL_PHONE) }
+                }) { Text("Call") }
+            },
+            dismissButton = { TextButton({ calling = null }) { Text("Cancel") } },
+        )
+    }
+
     deleting?.let { workspace ->
         AlertDialog(
             { deleting = null },
@@ -248,16 +290,14 @@ private fun NamePage(old: String?, onSave: (String) -> Unit, onBack: () -> Unit)
 
 @Composable
 private fun TopBar(
-    clear: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, painting: Boolean, onPaint: (() -> Unit)?,
+    clear: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, onOpen: (() -> Unit)?, painting: Boolean, onPaint: (() -> Unit)?,
 ) = Column(Modifier.background(MaterialTheme.colorScheme.bar(clear)).statusBarsPadding()) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Filled with the strongest color, so it stands out over any background.
-        FilledIconButton(
-            onMenu, colors = IconButtonDefaults.filledIconButtonColors(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary),
-        ) { Icon(painterResource(R.drawable.ic_menu), "Menu") }
+        MenuButton(onMenu)
         Box(Modifier.weight(1f)) {
-            if (title != null) TextButton(onTitle) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (title != null) TextButton(onTitle, Modifier.semantics { onClick("Rename", null) }) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
+        if (onOpen != null) TextButton(onOpen) { Text("Open") }
         if (onPaint != null) FilledIconToggleButton(
             painting, { onPaint() }, colors = IconButtonDefaults.filledIconToggleButtonColors(
                 containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
@@ -266,6 +306,18 @@ private fun TopBar(
         ) { Icon(painterResource(R.drawable.ic_brush), "Paint hexagons") }
     }
     if (!clear) HorizontalDivider()
+}
+
+/** A raised hexagon in the strongest colors, so it stands out over any background. */
+@Composable
+private fun MenuButton(onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(48.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick), Alignment.Center) {
+        Box(Modifier.padding(top = 5.dp).size(44.dp).clip(HexShape).background(lerp(colors.tertiary, Color.Black, .5f)))
+        Box(Modifier.padding(bottom = 2.dp).size(44.dp).clip(HexShape).background(Brush.linearGradient(listOf(colors.primary, colors.tertiary))), Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_menu), "Menu", Modifier.size(22.dp), colors.onPrimary)
+        }
+    }
 }
 
 @Composable
@@ -286,7 +338,12 @@ private fun SideMenu(
                 val tile = workspace.tile
                 HexBadge(tile?.iconKey?.let(model.icons::get), workspace.name, Color(if (tile is Tile.Link) tile.color else SLATE), 28)
             },
-            badge = { IconButton({ onDelete(workspace) }) { Icon(painterResource(R.drawable.ic_close), "Delete ${workspace.name} workspace", Modifier.size(18.dp), quiet) } },
+            badge = {
+                Row {
+                    IconButton({ go(Panel.NameWorkspace(workspace.id)) }, Modifier.size(40.dp)) { Icon(painterResource(R.drawable.ic_edit), "Rename ${workspace.name} workspace", Modifier.size(18.dp), quiet) }
+                    IconButton({ onDelete(workspace) }, Modifier.size(40.dp)) { Icon(painterResource(R.drawable.ic_close), "Delete ${workspace.name} workspace", Modifier.size(18.dp), quiet) }
+                }
+            },
         )
         NavigationDrawerItem({ Text("New workspace") }, false, { go(Panel.NameWorkspace(null)) }, row, colors = bright, icon = { Icon(painterResource(R.drawable.ic_add), null) })
         HorizontalDivider(Modifier.padding(horizontal = 28.dp, vertical = 12.dp))

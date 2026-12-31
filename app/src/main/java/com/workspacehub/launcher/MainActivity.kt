@@ -41,13 +41,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             val look = model.look
             LaunchedEffect(look.backdrop) { apply(look) }
-            if (look.backdrop == Backdrop.Phone) WatchPhoneWallpaper { model.phoneTone = it }
+            WatchPhoneWallpaper { model.phoneTone = it }
             val tone = model.tone
-            val light = tone?.isLight(look.dim) == true
+            val light = model.light
+            val black = look.backdrop == Backdrop.Black
             LaunchedEffect(light) {
                 WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light }
             }
-            LauncherTheme(remember(tone, light) { tone?.scheme(light) ?: BlackScheme }) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
+            LauncherTheme(remember(tone, light, black) { tone?.scheme(light, black) ?: BlackScheme }) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
         }
     }
 

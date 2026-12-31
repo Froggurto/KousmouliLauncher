@@ -52,6 +52,7 @@ fun SettingsPanel(isDefaultHome: Boolean, look: Look, onHome: (Boolean) -> Unit,
             }
             if (unreadable) Text("That picture couldn't be read.", color = MaterialTheme.colorScheme.error)
             if (look.backdrop == Backdrop.Picture) TextButton(::pick, contentPadding = PaddingValues(0.dp)) { Text("Choose another picture") }
+            if (look.backdrop == Backdrop.Black) FilterChip(look.tint, { onLook(look.copy(tint = !look.tint)) }, { Text("Color the menus like the phone's wallpaper") })
             if (look.backdrop != Backdrop.Black) {
                 Text("Darken it", Modifier.padding(top = 8.dp), quiet)
                 Slider(look.dim, { onLook(look.copy(dim = it)) }, Modifier.semantics { contentDescription = "Darken the background" }, valueRange = 0f..(.85f))

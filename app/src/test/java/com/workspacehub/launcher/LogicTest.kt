@@ -259,13 +259,13 @@ class LogicTest {
             val (low, high) = listOf(a.luminance(), b.luminance()).sorted()
             return (high + .05f) / (low + .05f)
         }
-        for (hue in 0 until 360 step 15) for (vivid in listOf(0f, .5f, 1f)) for (light in listOf(true, false)) {
-            val colors = Tone(hue.toFloat(), vivid, .5f).scheme(light)
+        for (hue in 0 until 360 step 15) for (vivid in listOf(0f, .5f, 1f)) for ((light, black) in listOf(true to false, false to false, false to true)) {
+            val colors = Tone(hue.toFloat(), vivid, .5f).scheme(light, black)
             // The bars let some of the picture through, at worst pure black or white.
             val bars = listOf(androidx.compose.ui.graphics.Color.Black, androidx.compose.ui.graphics.Color.White).map { colors.bar(true).compositeOver(it) }
             val pairs = with(colors) {
                 listOf(
-                    onPrimary to primary, onPrimaryContainer to primaryContainer, onSecondaryContainer to secondaryContainer, onSurface to surface,
+                    onPrimary to primary, onPrimary to tertiary, onTertiary to tertiary, primary to surfaceContainerHighest, tertiary to surface, onPrimaryContainer to primaryContainer, onSecondaryContainer to secondaryContainer, onSurface to surface,
                     onSurface to surfaceContainerHighest, onSurfaceVariant to surfaceContainerHighest, onSurfaceVariant to surfaceContainerLow, primary to surfaceContainerLow,
                 ) + bars.flatMap { listOf(onSurface to it, primary to it) }
             }
@@ -308,5 +308,15 @@ class LogicTest {
         assertNull(link(ChatApp.Other, "file:///data/x"))
         val tile = Tile.Link("Sam", "https://wa.me/35799123456", 7, null, "WhatsApp", number)
         assertEquals(tile, Tile.fromJson(tile.toJson()))
+    }
+
+    @Test fun `a picture gives its two main colors`() {
+        fun tone(vararg stripes: Int) = Tone.of(android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply { for (y in 0 until 64) for (x in 0 until 64) setPixel(x, y, stripes[y * stripes.size / 64]) })
+        val two = tone(0xFF2060E0.toInt(), 0xFF2060E0.toInt(), 0xFFF08030.toInt())
+        assertEquals(220f, two.hue, 5f)
+        assertEquals(25f, two.second, 5f)
+        val one = tone(0xFF20A050.toInt())
+        assertEquals((one.hue + 40) % 360, one.second, 1f)
+        assertEquals(0f, tone(0xFF808080.toInt()).vivid, .01f)
     }
 }

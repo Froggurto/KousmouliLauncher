@@ -102,14 +102,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var wallpaper by mutableStateOf<Bitmap?>(null)
         private set
     private var pictureTone by mutableStateOf<Tone?>(null)
-    /** The colors of the phone's own wallpaper, while that is the background. */
+    /** The colors of the phone's own wallpaper. */
     var phoneTone by mutableStateOf<Tone?>(null)
-    /** What the launcher's colors should match, or null over plain black. A background of unknown color counts as dark gray. */
+    /** What the launcher's colors should match, or null for plain gray on black. A background of unknown color counts as dark gray. */
     val tone get() = when (look.backdrop) {
-        Backdrop.Black -> null
+        Backdrop.Black -> phoneTone.takeIf { look.tint }
         Backdrop.Phone -> phoneTone ?: Tone(0f, 0f, 0f)
         Backdrop.Picture -> pictureTone
     }
+    /** Whether the background is bright enough for dark writing. */
+    val light get() = look.backdrop != Backdrop.Black && tone?.isLight(look.dim) == true
 
     fun change(to: Look) {
         val same = to.backdrop == look.backdrop && to.picture == look.picture

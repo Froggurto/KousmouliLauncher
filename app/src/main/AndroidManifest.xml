@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Asked for only when you use the calendar events widget. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Asked for the first time you confirm a call to a contact. Without it, the dialer opens instead. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- Lets us see every app that has a launcher icon, without the broad QUERY_ALL_PACKAGES. -->
     <queries>
