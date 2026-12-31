@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 15
     env:
       AVALONIA_TELEMETRY_OPTOUT: 1
+      SHOTS_IN_LOG: 1
       PICTURES: ${{ github.workspace }}\pictures
     steps:
       - uses: actions/checkout@v4

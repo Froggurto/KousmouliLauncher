@@ -13,6 +13,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr w, uint c);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr w, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
@@ -25,7 +26,13 @@ function Shot($name) {
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
   $p = New-Object Drawing.Bitmap $b.Width, $b.Height
   $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
-  $p.Save((Join-Path (Resolve-Path $Out) "$name.png")); $g.Dispose(); $p.Dispose()
+  $p.Save((Join-Path (Resolve-Path $Out) "$name.png"))
+  if ($env:SHOTS_IN_LOG) {
+    # Small copies in the log, for looking at a run without downloading anything.
+    $m = New-Object IO.MemoryStream; $p.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+    $t = [Convert]::ToBase64String($m.ToArray()); for ($i = 0; $i -lt $t.Length; $i += 4000) { "SHOT $name $($t.Substring($i, [Math]::Min(4000, $t.Length - $i)))" }
+  }
+  $g.Dispose(); $p.Dispose()
 }
 # Visible windows from the front to the back.
 function Stack { $script:all = @(); [W]::EnumWindows({ param($w, $l) if ([W]::IsWindowVisible($w)) { $script:all += $w }; $true }, [IntPtr]::Zero) | Out-Null; $script:all }
@@ -67,9 +74,16 @@ $x = [int](($r.L + $r.Rt) / 2 + 54); $y = [int](($r.T + $r.B) / 2 + 100)
 Shot 'windows-4-opened-desktop-files'
 "Folder windows before and after clicking Desktop files: $before, $(@(Stack | Where-Object { [W]::Name($_) -eq 'CabinetWClass' }).Count)"
 
+# Typing on the desktop searches. An empty search shows every real app and icon.
+Stack | Where-Object { [W]::Name($_) -eq 'CabinetWClass' } | ForEach-Object { [W]::PostMessage($_, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }; Start-Sleep 2
+[W]::SetCursorPos(150, 600); [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 1
+[Windows.Forms.SendKeys]::SendWait('p'); Start-Sleep 2; Shot 'windows-5-search'
+[Windows.Forms.SendKeys]::SendWait('{BACKSPACE}'); Start-Sleep 2; Shot 'windows-6-all-apps'
+[Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+
 Stop-Process -Name explorer -Force; Start-Sleep 12
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 8 }
-Shot 'windows-5-explorer-restarted'
+Shot 'windows-7-explorer-restarted'
 "After Explorer restarted: running $(-not $app.HasExited), window $([bool](Mine $app.Id)), owner $([W]::Name([W]::GetWindow((Mine $app.Id), 4)))"
 "Log:"; Get-Content $log
 if ($app.HasExited) { throw 'It did not survive Explorer restarting' }

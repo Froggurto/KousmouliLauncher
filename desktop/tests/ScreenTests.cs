@@ -41,7 +41,7 @@ public class ScreenTests
     MainWindow Start(Hub? hub = null, int width = 1920, int height = 1032)
     {
         hub?.Save(_file);
-        var window = new MainWindow(_platform, _file) { Width = width, Height = height };
+        var window = new MainWindow(_platform, _file, plainWindow: true) { Width = width, Height = height };
         window.Show();
         Settle(window);
         return window;
