@@ -394,13 +394,13 @@ fun HexField(
         )
     }
     // Holding a drawn hexagon can't be done with a screen reader, so it gets one button for the nearest bare one.
-    if (!editing) Box(Modifier.align(Alignment.TopEnd).size(48.dp).semantics {
+    if (!editing) Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = TOP_CONTROLS).size(48.dp).semantics {
         contentDescription = "Add something"
         role = Role.Button
         onClick { Cell.all.filter { !field.solid(it) }.minByOrNull { (it.center * (unit * view.zoom) + view.pan).getDistanceSquared() }?.let(onAdd); true }
     })
 
-    Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = TOP_CONTROLS + 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (choosing != null) ChoosingHint(onCancel)
         else if (field.items.isEmpty() && !editing) Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black) {
             Text("Hold a hexagon to add something", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant)
@@ -410,7 +410,7 @@ fun HexField(
     if (painting) Surface(
         Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column {
+        Column(Modifier.navigationBarsPadding()) {
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 for (t in Tool.entries) FilterChip(tool == t, { tool = t }, { Text(t.name) })
@@ -422,7 +422,7 @@ fun HexField(
         }
     }
     if (placing != null) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column {
+        Column(Modifier.navigationBarsPadding()) {
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

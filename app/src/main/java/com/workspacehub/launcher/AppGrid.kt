@@ -60,8 +60,13 @@ fun AllApps(
 ) = Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
     var query by remember { mutableStateOf("") }
     val results = searchApps(apps.orEmpty(), query)
-    Column(Modifier.background(MaterialTheme.colorScheme.bar(backdrop)).statusBarsPadding()) {
-        TitleRow("All apps", "Back to home", onClose)
+    val plate = MaterialTheme.colorScheme.bar(backdrop)
+    Column(Modifier.statusBarsPadding()) {
+        // Nothing but the background behind these, so each has its own backing over a picture.
+        Row(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 8.dp).background(if (backdrop) plate else Color.Transparent, CircleShape).padding(end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClose) { Icon(painterResource(R.drawable.ic_back), "Back to home") }
+            Text("All apps", style = MaterialTheme.typography.titleLarge)
+        }
         TextField(
             query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             placeholder = { Text("Search apps") },
@@ -73,7 +78,7 @@ fun AllApps(
             colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
         )
         Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
-            for (option in AppSort.entries) FilterChip(option == sort, { onSort(option) }, { Text(option.title) })
+            for (option in AppSort.entries) FilterChip(option == sort, { onSort(option) }, { Text(option.title) }, colors = FilterChipDefaults.filterChipColors(containerColor = if (backdrop) plate else Color.Transparent))
         }
     }
     if (results.isEmpty()) Text(

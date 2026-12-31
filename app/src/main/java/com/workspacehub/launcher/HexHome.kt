@@ -171,7 +171,7 @@ fun HexHome(
 
     // The finger covers the icon while dragging, so the name shows clear of it.
     val named = target?.let { tiles.slots[it] }
-    Column(Modifier.fillMaxWidth().padding(top = 28.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = TOP_CONTROLS + 12.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (choosing != null) ChoosingHint(onCancel) else if (hint) Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
             Text("Hold a hexagon to add something", Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
         } else if (named != null) Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent) {

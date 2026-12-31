@@ -149,7 +149,7 @@ private fun mix(a: ColorScheme, b: ColorScheme, by: Float): ColorScheme {
     )
 }
 
-/** The see-through color behind the bars. Solid enough that what is on it can be read over any picture. */
+/** The slightly see-through color behind floating controls. Solid enough that what is on it can be read over any picture. */
 fun ColorScheme.bar(backdrop: Boolean) = surfaceContainerLow.copy(alpha = if (backdrop) .86f else 1f)
 
 /** Follows the colors of the phone's own wallpaper. Android shares these without a permission; it never shares the picture. */

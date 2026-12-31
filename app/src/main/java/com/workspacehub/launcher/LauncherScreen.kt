@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -143,17 +144,11 @@ fun LauncherScreen(
             if (open && look.backdrop == Backdrop.Picture && picture != null) Image(remember(picture) { picture.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             if (open && backdrop) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.dim)))
             when (panel) {
-                Panel.Home, is Panel.Grid, Panel.Projects, Panel.Settings -> Column {
+                Panel.Home, is Panel.Grid, Panel.Projects, Panel.Settings -> Box(Modifier.fillMaxSize()) {
                     val grid = panel as? Panel.Grid
                     val workspace = grid?.let { model.workspaces.find { w -> w.id == it.id } }
-                    TopBar(
-                        clear = open && backdrop, onMenu = { scope.launch { drawer.open() } },
-                        title = workspace?.name, onTitle = { workspace?.let { model.show(Panel.NameWorkspace(it.id)) } },
-                        onOpen = workspace?.tile?.let { tile -> { open(tile) } },
-                        painting = model.painting,
-                        onPaint = if (grid != null) ({ model.choosing = null; model.placing = null; model.painting = !model.painting }) else null,
-                    )
-                    val rest = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
+                    // The hexagons fill the whole screen. Pages of text start below the menu button.
+                    val rest = Modifier.fillMaxSize().then(if (open) Modifier else Modifier.statusBarsPadding().padding(top = TOP_CONTROLS).navigationBarsPadding())
                     if (grid != null) key(grid.id) {
                         HexField(
                             field = model.grid(grid.id), view = model.view(grid.id), apps = model.apps, icons = model.icons, choosing = model.choosing,
@@ -171,6 +166,13 @@ fun LauncherScreen(
                         onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, modifier = rest,
                     ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, look, onSetHome, model::change, model::useWallpaper) }
                     else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, { projectMenu = it }, ::openLink) }
+                    TopControls(
+                        backdrop = backdrop, onMenu = { scope.launch { drawer.open() } },
+                        title = workspace?.name, onTitle = { workspace?.let { model.show(Panel.NameWorkspace(it.id)) } },
+                        onOpen = workspace?.tile?.let { tile -> { open(tile) } },
+                        painting = model.painting,
+                        onPaint = if (grid != null) ({ model.choosing = null; model.placing = null; model.painting = !model.painting }) else null,
+                    )
                 }
                 is Panel.NameWorkspace -> NamePage(model.workspaces.find { it.id == panel.id }?.name, { model.nameWorkspace(panel.id, it) }, model::leave)
                 Panel.AllApps -> AllApps(
@@ -197,10 +199,6 @@ fun LauncherScreen(
                     if (widget.kind == WidgetKind.Search) SearchPage(widget.data["engine"], { model.leave(); openLink(it) }, model::leave)
                     else TaskPage(widget, { model.updateWidget(panel.spot, it) }, model::leave)
                 }
-            }
-            // Keeps Android's own buttons readable over a picture.
-            if (open && backdrop) Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
-                Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(MaterialTheme.colorScheme.bar(true)))
             }
         }
     }
@@ -288,24 +286,29 @@ private fun NamePage(old: String?, onSave: (String) -> Unit, onBack: () -> Unit)
     }
 }
 
+/** The room the floating controls take below the status bar. */
+val TOP_CONTROLS = 60.dp
+
+/** The menu button and a workspace's controls, floating over the hexagons with nothing behind them but the background. */
 @Composable
-private fun TopBar(
-    clear: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, onOpen: (() -> Unit)?, painting: Boolean, onPaint: (() -> Unit)?,
-) = Column(Modifier.background(MaterialTheme.colorScheme.bar(clear)).statusBarsPadding()) {
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        MenuButton(onMenu)
-        Box(Modifier.weight(1f)) {
-            if (title != null) TextButton(onTitle, Modifier.semantics { onClick("Rename", null) }) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+private fun TopControls(
+    backdrop: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, onOpen: (() -> Unit)?, painting: Boolean, onPaint: (() -> Unit)?,
+) = Row(Modifier.statusBarsPadding().fillMaxWidth().height(TOP_CONTROLS).padding(horizontal = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    // Each has its own small backing, so it can be read over any picture.
+    val plate = MaterialTheme.colorScheme.bar(backdrop)
+    MenuButton(onMenu)
+    Box(Modifier.weight(1f)) {
+        if (title != null) Surface(shape = CircleShape, color = plate) {
+            TextButton(onTitle, Modifier.semantics { onClick("Rename", null) }) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
-        if (onOpen != null) TextButton(onOpen) { Text("Open") }
-        if (onPaint != null) FilledIconToggleButton(
-            painting, { onPaint() }, colors = IconButtonDefaults.filledIconToggleButtonColors(
-                containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
-                checkedContainerColor = MaterialTheme.colorScheme.primary, checkedContentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-        ) { Icon(painterResource(R.drawable.ic_brush), "Paint hexagons") }
     }
-    if (!clear) HorizontalDivider()
+    if (onOpen != null) Surface(shape = CircleShape, color = plate) { TextButton(onOpen) { Text("Open") } }
+    if (onPaint != null) FilledIconToggleButton(
+        painting, { onPaint() }, colors = IconButtonDefaults.filledIconToggleButtonColors(
+            containerColor = plate, contentColor = MaterialTheme.colorScheme.onSurface,
+            checkedContainerColor = MaterialTheme.colorScheme.primary, checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+    ) { Icon(painterResource(R.drawable.ic_brush), "Paint hexagons") }
 }
 
 /** A raised hexagon in the strongest colors, so it stands out over any background. */
