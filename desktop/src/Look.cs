@@ -107,6 +107,22 @@ public sealed record Art(SKImage Image, SKColor Side)
         return new(surface.Snapshot(), color);
     }
 
+    /// <summary>Whether a large picture is really a small icon in the middle of an empty frame.</summary>
+    public static bool IsPadded(SKBitmap icon)
+    {
+        if (icon.Width < 200) return false;
+        int around = 0, all = 0, middle = 0, half = icon.Width / 2, small = icon.Width / 8 + 2;
+        var pixels = icon.Pixels;
+        for (var y = 0; y < icon.Height; y++)
+            for (var x = 0; x < icon.Width; x++)
+            {
+                var full = pixels[y * icon.Width + x].Alpha > 40;
+                if (Math.Abs(x - half) <= small && Math.Abs(y - half) <= small) middle += full ? 1 : 0;
+                else { all++; around += full ? 1 : 0; }
+            }
+        return middle > 60 && around < all * .05;
+    }
+
     static SKRectI Bounds(SKBitmap icon)
     {
         int left = icon.Width, top = icon.Height, right = 0, bottom = 0;

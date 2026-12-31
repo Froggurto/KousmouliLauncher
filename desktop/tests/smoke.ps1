@@ -40,6 +40,8 @@ function Mine($id) { Stack | Where-Object { $o = 0; [W]::GetWindowThreadProcessI
 function Show-Stack { Stack | ForEach-Object { "  $([W]::Name($_)) | $([W]::Title($_))" } }
 
 "Windows: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version), Explorer running: $([bool](Get-Process explorer -ErrorAction SilentlyContinue))"
+# The test machine shows a warning of its own that would cover the screen.
+Stack | Where-Object { [W]::Title($_) -eq 'System Properties' } | ForEach-Object { [W]::PostMessage($_, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
 $log = "$env:APPDATA\WorkspaceHub\log.txt"
 $app = Start-Process $Exe -PassThru
 for ($i = 0; $i -lt 40 -and -not ((Test-Path $log) -and (Select-String -Quiet 'Found' $log)); $i++) { Start-Sleep 1 }
@@ -87,4 +89,23 @@ Shot 'windows-7-explorer-restarted'
 "After Explorer restarted: running $(-not $app.HasExited), window $([bool](Mine $app.Id)), owner $([W]::Name([W]::GetWindow((Mine $app.Id), 4)))"
 "Log:"; Get-Content $log
 if ($app.HasExited) { throw 'It did not survive Explorer restarting' }
+Stop-Process $app
+
+# Again with a wallpaper and real apps around the middle.
+$start = Get-StartApps; $at = @(@(0,-1), @(1,-1), @(-1,0), @(1,0), @(-1,1), @(0,1), @(-3,1), @(2,-2)); $items = @(); $i = 0
+foreach ($name in 'Calculator', 'Google Chrome', 'Firefox', 'Git Bash', 'Visual Studio*', 'File Explorer', '7-Zip File Manager', 'Paint') {
+  $found = $start | Where-Object { $_.Name -like $name } | Select-Object -First 1
+  if ($found) { $items += @{ q = $at[$i][0]; r = $at[$i][1]; tile = @{ kind = 'App'; name = $found.Name; target = $found.AppID } }; $i++ }
+}
+@{ version = 1; settings = @{ background = 'Windows'; dim = .1; hexSize = 58 }; workspaces = @(); fields = @{ home = $items } } | ConvertTo-Json -Depth 8 | Set-Content "$env:APPDATA\WorkspaceHub\hub.json"
+Remove-Item $log
+(New-Object -ComObject Shell.Application).MinimizeAll()
+$app = Start-Process $Exe -PassThru
+for ($i = 0; $i -lt 40 -and -not ((Test-Path $log) -and (Select-String -Quiet 'Found' $log)); $i++) { Start-Sleep 1 }
+[W]::SetCursorPos(480, 300); Start-Sleep 2; Shot 'windows-8-wallpaper'
+$was = (Get-Process).Count; [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 7
+Shot 'windows-9-opened-app'
+"After clicking an app, front to back:"; Show-Stack
+Get-Content $log
+if ($app.HasExited) { throw 'It stopped' }
 Stop-Process $app

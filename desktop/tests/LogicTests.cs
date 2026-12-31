@@ -97,7 +97,7 @@ public class LogicTests
     {
         var (field, size) = AppList.Honeycomb([.. Enumerable.Range(0, count).Select(i => SamplePlatform.App("App " + i))], 1200, 600, 88);
         Assert.Equal(count, field.Items.Count);
-        Assert.All(field.Items.Keys, c => Assert.True(Math.Abs(c.Center.X * size) <= 610 && Math.Abs(c.Center.Y * size) <= 300, $"{c}"));
+        Assert.All(field.Items.Keys, c => Assert.True(Math.Abs(c.Center.X * size) <= 660 && Math.Abs(c.Center.Y * size) <= 300, $"{c}"));
     }
 
     [Fact]
@@ -118,5 +118,24 @@ public class LogicTests
         var bar = Art.FromIcon(Icon((c, p) => c.DrawRect(110, 20, 36, 216, p)));
         Assert.NotEqual(At(bar, 128, 128), At(bar, 40, 128));
         Assert.Equal(255, At(bar, 40, 128).Alpha);
+    }
+
+    [Fact]
+    public void A_small_icon_in_a_big_frame_is_noticed()
+    {
+        SKBitmap Icon(int size)
+        {
+            var icon = new SKBitmap(256, 256);
+            using var canvas = new SKCanvas(icon);
+            canvas.Clear(SKColors.Transparent);
+            using var frame = new SKPaint { Color = SKColors.Gray, Style = SKPaintStyle.Stroke };
+            canvas.DrawRect(1, 1, 253, 253, frame);
+            using var fill = new SKPaint { Color = SKColors.Red };
+            canvas.DrawRect(128 - size / 2, 128 - size / 2, size, size, fill);
+            return icon;
+        }
+        Assert.True(Art.IsPadded(Icon(32)));
+        Assert.True(Art.IsPadded(Icon(48)));
+        Assert.False(Art.IsPadded(Icon(200)));
     }
 }

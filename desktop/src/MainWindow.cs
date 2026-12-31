@@ -636,7 +636,9 @@ public sealed class MainWindow : Window
             none.Text = shown.Count > 0 ? "" : _apps.Count == 0 ? "Looking for your apps" : $"No app matches “{query.Trim()}”";
             if (gallery.Bounds.Width <= 0) return;
             (gallery.Field, gallery.HexSize) = AppList.Honeycomb(shown, gallery.Bounds.Width - 60, gallery.Bounds.Height - 20, 88);
-            gallery.Show();
+            // The last row is often short, so center what is really there.
+            var middles = gallery.Field.Items.Keys.Select(c => c.Center).ToList();
+            gallery.Show(middles.Count == 0 ? default : new(-(middles.Min(c => c.X) + middles.Max(c => c.X)) / 2 * gallery.HexSize, -(middles.Min(c => c.Y) + middles.Max(c => c.Y)) / 2 * gallery.HexSize));
         }
         search.TextChanged += (_, _) => Fill();
         gallery.SizeChanged += (_, _) => Fill();

@@ -162,6 +162,7 @@ public class ScreenTests
         Click(window, window.View.PointOf(new(0, 1)), MouseButton.Right);
         Settle(window);
         var gallery = window.GalleryView!;
+        foreach (var each in gallery.Field.Items.Keys) Assert.InRange(gallery.PointOf(each).X, 60, 1860);
         var (cell, item) = gallery.Field.Items.First(i => i.Value.Tile!.Name == "Steam");
         Click(window, gallery.TranslatePoint(gallery.PointOf(cell), window)!.Value);
         Assert.Equal(item.Tile, window.View.Field.Tile(new(0, 1)));

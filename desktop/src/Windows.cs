@@ -62,15 +62,23 @@ public sealed class WindowsPlatform : IPlatform
 
     public Task<SKBitmap?> Icon(Tile tile) => tile.Kind == TileKind.Website ? Task.FromResult<SKBitmap?>(null) : OnShell(() =>
     {
-        var handle = IntPtr.Zero;
         try
         {
-            var item = ShellItem(tile.Kind == TileKind.App ? @"shell:AppsFolder\" + tile.Target : tile.Target);
-            return ((IShellItemImageFactory)item).GetImage(new SIZE { X = 256, Y = 256 }, 0x4 /* icon, not preview */, out handle) == 0 ? Read(handle) : null;
+            var item = (IShellItemImageFactory)ShellItem(tile.Kind == TileKind.App ? @"shell:AppsFolder\" + tile.Target : tile.Target);
+            var large = Draw(item, 256);
+            if (large == null || !Art.IsPadded(large)) return large;
+            // Old programs only have a small icon, which Windows centers in a big empty frame. Ask for it at its own size.
+            using (large) return Draw(item, 48);
         }
         catch (Exception e) when (e is COMException or FileNotFoundException or DirectoryNotFoundException or InvalidCastException or ArgumentException) { return null; }
-        finally { if (handle != IntPtr.Zero) DeleteObject(handle); }
     });
+
+    static SKBitmap? Draw(IShellItemImageFactory item, int size)
+    {
+        var handle = IntPtr.Zero;
+        try { return item.GetImage(new SIZE { X = size, Y = size }, 0x4 /* icon, not preview */, out handle) == 0 ? Read(handle) : null; }
+        finally { if (handle != IntPtr.Zero) DeleteObject(handle); }
+    }
 
     static SKBitmap? Read(IntPtr handle)
     {
@@ -232,7 +240,7 @@ public static class AppList
             if (n.StartsWith(query)) return 4;
             if (query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(part => words.Any(w => w.StartsWith(part)))) return 3;
             if (query.Length > 1 && string.Concat(words.Select(w => w[0])).StartsWith(query)) return 2;
-            return n.Contains(query) ? 1 : 0;
+            return query.Length > 1 && n.Contains(query) ? 1 : 0;
         }
         return [.. apps.Select(app => (app, score: Score(app.Name))).Where(a => a.score > 0).OrderByDescending(a => a.score).ThenBy(a => a.app.Name.Length).Select(a => a.app)];
     }
