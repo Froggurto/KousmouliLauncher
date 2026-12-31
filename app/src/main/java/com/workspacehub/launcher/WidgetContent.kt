@@ -146,7 +146,10 @@ private fun Face(widget: FieldItem.Widget, now: LocalDateTime, room: Room) = whe
             Box(Modifier.size((room.height * .8f).coerceIn(28f, 72f).dp).background(Color.White.copy(alpha = .24f), HexShape), Alignment.Center) {
                 if (widget.data["name"] == null) Icon(painterResource(R.drawable.ic_call), null, Modifier.size(18.dp)) else Line(name.take(1).uppercase(), 18f, weight = FontWeight.SemiBold)
             }
-            if (room.width > 100) Line(name, 16f, weight = FontWeight.Medium)
+            if (room.width > 100) Column {
+                Line(name, 16f, weight = FontWeight.Medium)
+                ChatApp.named(widget.data["via"])?.takeIf { it != ChatApp.Other }?.let { Line(it.title, 11f, faint = true) }
+            }
         }
     }
     WidgetKind.Storage -> {

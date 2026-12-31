@@ -444,7 +444,7 @@ class ScreenTest {
         assertEquals("android.intent.action.SHOW_ALARMS", started().action)
         widget(Cell(-1, 0), WidgetKind.Contact, data = arrayOf("name" to "Sam", "number" to "+1 555 0100"))
         touch { click(at(Cell(-1, 0))) }
-        assertEquals("tel:+1 555 0100", android.net.Uri.decode(started().dataString))
+        assertEquals("tel:+15550100", android.net.Uri.decode(started().dataString))
         widget(Cell(-2, 3), WidgetKind.Todo)
         val id = tab()
         touch { click(at(Cell(-2, 3))) }
@@ -498,8 +498,13 @@ class ScreenTest {
                 if (token != "good") throw HttpError(401)
                 when {
                     path.startsWith("user/repos") -> reposJson
-                    "actions" in path -> """{"workflow_runs":[{"name":"Android","status":"completed","conclusion":"success","html_url":"https://github.com/sam/hexmate/actions/runs/1"}]}"""
-                    else -> """{"tag_name":"v2","assets":[{"name":"Game.apk","browser_download_url":"https://github.com/g.apk"}]}"""
+                    "actions" in path -> """{"workflow_runs":[{"name":"Android","head_branch":"main","status":"completed","conclusion":"success","created_at":"2026-12-30T10:00:00Z","html_url":"https://github.com/sam/hexmate/actions/runs/1"}]}"""
+                    "releases" in path -> """[{"name":"Version 2","tag_name":"v2","published_at":"2026-12-30T10:00:00Z","html_url":"https://github.com/r","assets":[{"name":"Game.apk","browser_download_url":"https://github.com/g.apk"}]},
+                        {"name":"Version 1","tag_name":"v1","published_at":"2026-12-01T10:00:00Z","html_url":"https://github.com/r1","assets":[]}]"""
+                    "commits" in path -> """[{"html_url":"https://github.com/c","commit":{"message":"Fix the jump on level 3","author":{"name":"Sam","date":"2026-12-30T10:00:00Z"}}},
+                        {"html_url":"https://github.com/c2","commit":{"message":"Add a boss","author":{"name":"Sam","date":"2026-12-29T10:00:00Z"}}}]"""
+                    "pulls" in path -> """[{"number":12,"title":"New level","user":{"login":"sam"},"created_at":"2026-12-29T10:00:00Z","html_url":"https://github.com/p"}]"""
+                    else -> throw HttpError(403)
                 }
             }
         }
@@ -513,34 +518,115 @@ class ScreenTest {
         wait("GitHub didn't accept that token. It may have expired, so make a new one.")
         compose.onNodeWithText("Token").performTextReplacement(" good ")
         press("Connect")
-        wait("hexmate")
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("hexmate").fetchSemanticsNodes().isNotEmpty() }
         // Nothing readable is ever saved.
         val saved = compose.activity.getSharedPreferences("projects", Context.MODE_PRIVATE).all.toString()
         assertFalse(saved, "good" in saved)
-        press("hexmate")
+        hexagon("hexmate").performClick()
+        compose.waitForIdle()
+        fun go(text: String) { compose.onNodeWithText(text).performScrollTo().performClick(); compose.waitForIdle() }
+        press("Activity")
         wait("Android passed")
-        press("Download the app, v2")
+        shot("project-activity")
+        press("Fix the jump on level 3")
+        assertEquals("https://github.com/c", started().dataString)
+        press("Issues")
+        compose.onNodeWithText("#12 New level").assertExists()
+        shot("project-issues")
+        press("Open my tokens")
+        assertEquals(GitHub.MY_TOKENS, started().dataString)
+        press("Releases")
+        shot("project-releases")
+        press("Download app")
         assertEquals("https://github.com/g.apk", started().dataString)
+        press("Work")
         press("Start a new Claude Code chat")
         assertEquals("claude://code/new?repo=sam/hexmate", started().dataString)
-        press("Set logo and chat")
-        compose.onNodeWithText("Claude chat link").performTextInput("https://claude.ai/chat/abc")
+        press("Set logo and chats")
+        compose.onNodeWithText("Chat 1 name").performTextInput("Level design")
+        compose.onNodeWithText("Chat 1 link").performTextInput("https://claude.ai/chat/abc")
+        go("Add another chat")
+        compose.onNodeWithText("Chat 2 link").performScrollTo().performTextInput("https://claude.ai/chat/def")
         shot("project-form")
-        hexagon("Purple").performClick()
-        press("Save")
-        press("Open its Claude chat")
+        hexagon("Purple").performScrollTo().performClick()
+        go("Save")
+        press("Claude chat 2")
+        assertEquals("https://claude.ai/chat/def", started().dataString)
+        press("Level design")
         assertEquals("https://claude.ai/chat/abc", started().dataString)
+        compose.onNodeWithText("New task").performScrollTo().performTextInput("Boss music")
+        go("Add")
+        compose.onNodeWithText("Ideas, links, anything").performScrollTo().performTextInput("Second phase at half health")
+        press("Make favorite")
+        fun kept() = model().projects.projects["sam/hexmate"]!!
+        assertEquals(listOf("Boss music"), readTasks(kept().tasks).map { it.text })
+        assertEquals("Second phase at half health", kept().notes)
+        assertTrue(kept().favorite)
+        // On a hexagon it follows changes to its logo, opens the project, and Back returns home.
+        model().put(Spot.Home(0), model().projects.repos[0].tile(kept()))
         val picture = android.graphics.Bitmap.createBitmap(200, 200, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
-        model().setProject(model().projects.repos[0], model().projects.projects["sam/hexmate"]!!, picture)
-        compose.waitUntil(5_000) { model().projects.projects["sam/hexmate"]!!.logo != null }
-        assertNotNull(model().icons["file:" + model().projects.projects["sam/hexmate"]!!.logo])
+        model().setProject(model().projects.repos[0], kept(), picture)
+        compose.waitUntil(5_000) { kept().logo != null && (model().tiles.slots[0] as Tile.Link).icon == kept().logo }
+        assertNotNull(model().icons["file:" + kept().logo])
         compose.waitForIdle()
+        tap("hexmate")
+        wait("Level design")
         shot("project")
         hexagon("Back").performClick()
         compose.waitForIdle()
+        assertEquals(Panel.Home, model().panel)
+        hold("Empty hexagon 2")
+        wait("Project")
+        press("Project")
+        press("site")
+        assertEquals("sam/site", (model().tiles.slots[1] as Tile.Link).project)
+        compose.runOnUiThread { model().show(Panel.Projects) }
+        compose.waitForIdle()
         shot("projects")
+        hexagon("site").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnLongClick)
+        compose.waitForIdle()
+        press("Add to favorites")
+        assertTrue(model().projects.projects["sam/site"]!!.favorite)
         press("Sign out")
         assertTrue(model().projects.repos.isEmpty())
+    }
+
+    @Test fun `a contact opens a chat in its app`() {
+        fill()
+        hold("Empty hexagon 6")
+        wait("Contact")
+        press("Contact")
+        shot("contact-form")
+        press("WhatsApp")
+        compose.onNodeWithText("Name").performTextInput("Sam")
+        compose.onNodeWithText("Phone number").performTextInput("sam")
+        compose.onNodeWithText("Add").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Phone number").performScrollTo().performTextReplacement("+357 99 123456")
+        compose.onNodeWithText("Add").performScrollTo().performClick()
+        compose.waitForIdle()
+        tap("Sam on WhatsApp")
+        started().let { assertEquals("https://wa.me/35799123456", it.dataString); assertEquals("com.whatsapp", it.`package`) }
+        openApps()
+        for ((i, app) in ChatApp.entries.withIndex()) model().put(Spot.Grid(tab(), Cell(i % 4 - 1 - i / 4, i / 4 * 2 - 3)), Tile.Link(listOf("Sam", "Maria", "Alex", "Zoe")[i % 4], "https://a.com", app.color, null, app.name, "x"))
+        compose.waitForIdle()
+        shot("contacts")
+        hexagon("Sam on WhatsApp").assertDoesNotExist()
+        hexagon("Call Sam").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnLongClick)
+        compose.waitForIdle()
+        press("Edit contact")
+        compose.onNodeWithText("Name").performScrollTo().performTextReplacement("Samuel")
+        compose.onNodeWithText("Phone number").performScrollTo().performTextReplacement("112")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        compose.waitForIdle()
+        tap("Call Samuel")
+        started().let { assertEquals(android.content.Intent.ACTION_DIAL, it.action); assertEquals("tel:112", it.dataString) }
+    }
+
+    @Test fun `a number picked from contacts keeps its country code`() {
+        val phone = compose.activity.getSystemService(android.telephony.TelephonyManager::class.java)
+        shadowOf(phone).setSimCountryIso("cy")
+        assertEquals("+35799123456", compose.activity.withCountryCode("99 123456"))
+        assertEquals("+35799123456", international("99 123456", compose.activity::withCountryCode))
     }
 
     @Test fun `settings has a home screen switch that asks Android`() {
@@ -637,7 +723,7 @@ class ScreenTest {
             compose.activity.packageName, android.content.pm.PackageManager.GET_PERMISSIONS or android.content.pm.PackageManager.GET_SERVICES,
         )
         val asked = info.requestedPermissions.orEmpty().toList() + info.services.orEmpty().mapNotNull { it.permission }
-        for (blocked in listOf("SMS", "NOTIFICATION_LISTENER", "ACCESSIBILITY")) assertTrue(asked.none { blocked in it })
+        for (blocked in listOf("SMS", "NOTIFICATION_LISTENER", "ACCESSIBILITY", "CONTACTS", "CALL_PHONE", "PHONE_STATE")) assertTrue(asked.none { blocked in it })
     }
 
     private fun background(vararg colors: Int) {

@@ -8,18 +8,38 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
-/** What you set for one repository: its logo and the Claude chat that works on it. */
-data class Project(val chat: String? = null, val color: Int = SLATE, val logo: String? = null) {
-    fun toJson(): JSONObject = JSONObject().putOpt("chat", chat).put("color", color).putOpt("logo", logo)
+/** A Claude chat that works on a project. */
+data class Chat(val name: String, val link: String)
+
+/** What you keep for one repository: its logo, Claude chats, to-dos and notes. */
+data class Project(
+    val chats: List<Chat> = emptyList(), val color: Int = SLATE, val logo: String? = null,
+    val favorite: Boolean = false, val tasks: String? = null, val notes: String? = null,
+) {
+    fun toJson(): JSONObject = JSONObject().put("chats", JSONArray(chats.map { JSONObject().put("name", it.name).put("link", it.link) }))
+        .put("color", color).putOpt("logo", logo).put("favorite", favorite).putOpt("tasks", tasks).putOpt("notes", notes)
 
     companion object {
-        fun fromJson(json: JSONObject) = Project(json.optString("chat").ifEmpty { null }, json.optInt("color", SLATE), json.optString("logo").ifEmpty { null })
+        fun fromJson(json: JSONObject): Project {
+            fun text(key: String) = json.optString(key).ifEmpty { null }
+            val list = json.optJSONArray("chats") ?: JSONArray()
+            // Before 0.6 a project had one chat without a name.
+            val chats = List(list.length()) { i -> list.getJSONObject(i).let { Chat(it.getString("name"), it.getString("link")) } } + listOfNotNull(text("chat")?.let { Chat("Claude chat", it) })
+            return Project(chats, json.optInt("color", SLATE), text("logo"), json.optBoolean("favorite"), text("tasks"), text("notes"))
+        }
     }
 }
+
+/** A project as something to put on a hexagon. */
+fun Repo.tile(project: Project?) = Tile.Link(short, PROJECT_LINK + name, project?.color ?: SLATE, project?.logo)
 
 /** A Claude chat's link: on claude.ai, or one that opens the Claude app directly. */
 fun chatLink(text: String): String? = claudeLink(text) ?: text.trim().takeIf { Regex("claude://\\S+").matches(it) }
@@ -92,17 +112,35 @@ class Projects(application: Application, private val scope: CoroutineScope) {
         token = null
         signedIn = false
         repos = emptyList()
+        details = emptyMap()
         problem = null
         vault.clear()
         prefs.edit().remove("repos").apply()
     }
 
-    suspend fun builds(repo: String): Result<Builds> = runCatching {
-        val with = token ?: error("Signed out")
-        withContext(Dispatchers.IO) { connect(with).builds(repo) }
+    /** What GitHub last said about each repository, so that going back to one shows it at once. */
+    var details by mutableStateOf(emptyMap<String, Details>())
+        private set
+
+    /** Reads everything about a repository, all parts at the same time. Returns what went wrong, or null. */
+    suspend fun look(repo: String): String? {
+        val with = token ?: return "Sign in to GitHub on the Projects tab to see this."
+        return try {
+            val hub = connect(with)
+            val found = coroutineScope {
+                val parts = listOf(hub::runs, hub::releases, hub::commits, hub::pulls, hub::issues).map { part -> async(Dispatchers.IO) { part(repo) } }.awaitAll()
+                Details(parts[0], parts[1], parts[2], parts[3], parts[4])
+            }
+            details = details + (repo to found)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            explain(e)
+        }
     }
 
-    fun explainBuilds(error: Throwable) = explain(error)
+    fun repo(name: String) = repos.find { it.name == name } ?: Repo(name, "", false, "", "")
 
     fun set(repo: String, project: Project) {
         projects = projects + (repo to project)

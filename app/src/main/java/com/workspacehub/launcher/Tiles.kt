@@ -6,6 +6,9 @@ import org.json.JSONObject
 /** The clay color that Claude artifacts start with. */
 const val CLAY = 0xFFC96F4E.toInt()
 
+/** How the launcher links to a project of its own. Followed by the repository's name. */
+const val PROJECT_LINK = "workspacehub:project/"
+
 /** Something a hexagon can hold. */
 sealed interface Tile {
     /** What its picture is stored under, or null when it shows a letter instead. */
@@ -19,21 +22,29 @@ sealed interface Tile {
         override val iconKey get() = key
     }
 
-    /** A website or Claude artifact, opened by its link as if it were an app. [icon] is a file name. */
-    data class Link(val name: String, val url: String, val color: Int = CLAY, val icon: String? = null) : Tile {
+    /**
+     * A website, Claude artifact, contact or project, opened by its link as if it were an app. [icon] is a file name.
+     * For a contact, [via] names the [ChatApp] and [to] is the number or username as it was typed.
+     */
+    data class Link(val name: String, val url: String, val color: Int = CLAY, val icon: String? = null, val via: String? = null, val to: String? = null) : Tile {
         override val iconKey get() = icon?.let { "file:$it" }
+        val chat get() = ChatApp.named(via)
+        /** What the small mark for a contact's app is stored under. */
+        val badgeKey get() = chat?.let { "chat:${it.name}" }
+        /** The repository this opens, if it is a project. */
+        val project get() = url.takeIf { it.startsWith(PROJECT_LINK) }?.removePrefix(PROJECT_LINK)
         val isArtifact get() = claudeLink(url) != null
     }
 
     fun toJson(): JSONObject = when (this) {
         is App -> JSONObject().put("app", key)
-        is Link -> JSONObject().put("name", name).put("url", url).put("color", color).putOpt("icon", icon)
+        is Link -> JSONObject().put("name", name).put("url", url).put("color", color).putOpt("icon", icon).putOpt("via", via).putOpt("to", to)
     }
 
     companion object {
         fun fromJson(json: JSONObject): Tile =
             if (json.has("app")) App(json.getString("app"))
-            else Link(json.getString("name"), json.getString("url"), json.optInt("color", CLAY), json.optString("icon").ifEmpty { null })
+            else Link(json.getString("name"), json.getString("url"), json.optInt("color", CLAY), json.optString("icon").ifEmpty { null }, json.optString("via").ifEmpty { null }, json.optString("to").ifEmpty { null })
     }
 }
 

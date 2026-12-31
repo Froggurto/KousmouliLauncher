@@ -69,6 +69,30 @@ class HexPainter {
             val middle = size.center + plate.project(at.x, at.y, topOf(plate, lift))
             drawText(drawn, topLeft = middle - Offset(drawn.size.width / 2f, drawn.size.height / 2f))
         }
+        val chat = (tile as? Tile.Link)?.chat ?: return
+        badge(scope, plate, at + Offset(plate.radius * .52f, plate.radius * .56f), topOf(plate, lift), icons[tile.badgeKey], chat, measurer)
+    }
+
+    /** The small mark on a contact that says which app it opens. */
+    private fun badge(scope: DrawScope, plate: HexPlate, at: Offset, top: Float, icon: HexIcon?, chat: ChatApp, measurer: TextMeasurer) = with(scope) {
+        val r = plate.radius * .33f
+        val c = size.center
+        path.trace(ring(plate, at, top, HexPlate.outline, r * 1.14f), c)
+        drawPath(path, Color(0xFF14171A))
+        path.trace(ring(plate, at, top, HexPlate.outline, r), c)
+        if (icon != null) drawIntoCanvas { canvas ->
+            val shader = shaders.getOrPut(icon) { BitmapShader(icon.bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+            val side = icon.bitmap.width.toFloat()
+            val to = listOf(-r to -r, r to -r, r to r, -r to r).flatMap { (x, y) -> (c + plate.project(at.x + x, at.y + y, top)).let { listOf(it.x, it.y) } }
+            matrix.setPolyToPoly(floatArrayOf(0f, 0f, side, 0f, side, side, 0f, side), 0, to.toFloatArray(), 0, 4)
+            shader.setLocalMatrix(matrix)
+            face.shader = shader
+            canvas.nativeCanvas.drawPath(path.asAndroidPath(), face)
+        } else {
+            drawPath(path, Color(chat.color))
+            val drawn = measurer.measure(chat.title.take(1), TextStyle(Color.White, (r / density / fontScale).sp, FontWeight.Bold))
+            drawText(drawn, topLeft = c + plate.project(at.x, at.y, top) - Offset(drawn.size.width / 2f, drawn.size.height / 2f))
+        }
     }
 
     private fun topOf(plate: HexPlate, lift: Float) = plate.radius * BLOCK_HEIGHT * (1 + lift * .55f)

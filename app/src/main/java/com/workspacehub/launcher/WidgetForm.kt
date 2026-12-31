@@ -1,13 +1,9 @@
 package com.workspacehub.launcher
 
-import android.app.Activity
-import android.content.Intent
 import android.graphics.Bitmap
-import android.provider.ContactsContract.CommonDataKinds.Phone
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
-import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -52,12 +48,13 @@ fun WidgetList(onPick: (WidgetKind) -> Unit, onBack: () -> Unit) {
 /** Sets a widget's color and whatever its kind needs. [onSave] gets a new photo when one was picked. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, onSave: (FieldItem.Widget, Bitmap?) -> Unit, onBack: () -> Unit) {
+fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, onSave: (FieldItem.Widget, Bitmap?) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     var widget by remember { mutableStateOf(old) }
     var photo by remember { mutableStateOf<Bitmap?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     val kind = widget.kind
+    val person = remember { ContactChoice(ChatApp.named(old.data["via"]) ?: ChatApp.Call, old.data["name"].orEmpty(), old.data["to"] ?: old.data["number"].orEmpty()) }
     fun set(key: String, value: String?) {
         widget = widget.copy(data = if (value == null) widget.data - key else widget.data + (key to value))
     }
@@ -87,20 +84,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, onSave: (FieldItem.Widget,
                     Text(if (photo != null) "Picture chosen. Change it" else if (widget.data["picture"] != null) "Change the picture" else "Choose a picture")
                 }
             }
-            WidgetKind.Contact -> {
-                val picker = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
-                    val uri = result.data?.data
-                    if (result.resultCode == Activity.RESULT_OK && uri != null) runCatching {
-                        context.contentResolver.query(uri, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, null)!!.use {
-                            check(it.moveToFirst())
-                            widget = widget.copy(data = widget.data + ("name" to it.getString(0)) + ("number" to it.getString(1)))
-                        }
-                    }.onFailure { note = "That contact couldn't be read." }
-                }
-                OutlinedButton({ runCatching { picker.launch(Intent(Intent.ACTION_PICK, Phone.CONTENT_URI)) }.onFailure { note = "No contacts app was found." } }) {
-                    Text(widget.data["name"] ?: "Pick someone")
-                }
-            }
+            WidgetKind.Contact -> ContactFields(person, installed)
             else -> Unit
         }
         note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -108,13 +92,14 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, onSave: (FieldItem.Widget,
         val ready = when (kind) {
             WidgetKind.Weather -> !widget.data["city"].isNullOrBlank()
             WidgetKind.Countdown -> widget.data["date"] != null
-            WidgetKind.Contact -> widget.data["number"] != null
+            WidgetKind.Contact -> person.name.isNotBlank() && person.app.address(person.to, context::withCountryCode) != null
             WidgetKind.Photo -> photo != null || widget.data["picture"] != null
             else -> true
         }
         Button({
             // The ring starts closing on the day you set it up.
             if (kind == WidgetKind.Countdown && (isNew || widget.data["date"] != old.data["date"])) set("from", LocalDate.now().toString())
+            if (kind == WidgetKind.Contact) widget = widget.copy(data = widget.data - "number" + mapOf("via" to person.app.name, "name" to person.name.trim(), "to" to person.to.trim()))
             onSave(widget, photo)
         }, enabled = ready) { Text(if (isNew) "Choose its area" else "Save") }
     }
@@ -191,31 +176,34 @@ fun SearchPage(engine: String?, onGo: (String) -> Unit, onBack: () -> Unit) {
 
 /** Working on a to-do list widget. Changes are kept as you make them. */
 @Composable
-fun TaskPage(widget: FieldItem.Widget, onChange: (FieldItem.Widget) -> Unit, onBack: () -> Unit) {
+fun TaskPage(widget: FieldItem.Widget, onChange: (FieldItem.Widget) -> Unit, onBack: () -> Unit) = FormPage("To-do list", onBack) {
+    TaskList(widget.data["tasks"]) { onChange(widget.copy(data = widget.data + ("tasks" to it))) }
+}
+
+@Composable
+fun TaskList(saved: String?, onChange: (String) -> Unit) = Column {
     var text by remember { mutableStateOf("") }
-    val tasks = readTasks(widget.data["tasks"])
-    fun save(to: List<Task>) = onChange(widget.copy(data = widget.data + ("tasks" to writeTasks(to))))
+    val tasks = readTasks(saved)
+    fun save(to: List<Task>) = onChange(writeTasks(to))
     fun add() {
         if (text.isNotBlank()) save(tasks + Task(text.trim(), false))
         text = ""
     }
-    FormPage("To-do list", onBack) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                text, { text = it.take(120) }, Modifier.weight(1f), label = { Text("New task") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }),
-            )
-            TextButton(::add, enabled = text.isNotBlank()) { Text("Add") }
-        }
-        tasks.forEachIndexed { i, task ->
-            Row(
-                Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { save(tasks.mapIndexed { j, t -> if (i == j) t.copy(done = !t.done) else t }) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(task.done, null, Modifier.padding(vertical = 12.dp))
-                Text(task.text, Modifier.weight(1f).padding(start = 12.dp))
-            }
-        }
-        if (tasks.any { it.done }) TextButton({ save(tasks.filterNot { it.done }) }) { Text("Clear finished tasks") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            text, { text = it.take(120) }, Modifier.weight(1f), label = { Text("New task") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }),
+        )
+        TextButton(::add, enabled = text.isNotBlank()) { Text("Add") }
     }
+    tasks.forEachIndexed { i, task ->
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { save(tasks.mapIndexed { j, t -> if (i == j) t.copy(done = !t.done) else t }) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(task.done, null, Modifier.padding(vertical = 12.dp))
+            Text(task.text, Modifier.weight(1f).padding(start = 12.dp))
+        }
+    }
+    if (tasks.any { it.done }) TextButton({ save(tasks.filterNot { it.done }) }) { Text("Clear finished tasks") }
 }

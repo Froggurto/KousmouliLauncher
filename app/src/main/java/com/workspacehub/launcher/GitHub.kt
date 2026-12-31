@@ -30,25 +30,42 @@ fun writeRepos(repos: List<Repo>): String = JSONArray(repos.map {
     JSONObject().put("full_name", it.name).put("description", it.about).put("private", it.private).put("language", it.language).put("pushed_at", it.pushed)
 }).toString()
 
-/** How a repository's builds stand. Each part is null when there is none, or it couldn't be read. */
-data class Builds(val latest: String?, val latestPage: String?, val release: String?, val download: String?)
+/** One line about a repository. [download] is an Android app file. */
+data class Entry(val title: String, val about: String, val time: String, val page: String, val download: String? = null)
 
-fun readBuilds(runs: String?, release: String?): Builds {
-    val run = runs?.let { JSONObject(it).optJSONArray("workflow_runs")?.optJSONObject(0) }
-    val state = run?.let {
-        when (if (it.isNull("conclusion")) it.optString("status") else it.optString("conclusion")) {
-            "success" -> "passed"
-            "failure", "timed_out", "startup_failure" -> "failed"
-            "cancelled", "skipped" -> "was stopped"
-            "in_progress" -> "is running"
-            "queued", "waiting", "pending", "requested" -> "is waiting to start"
-            else -> "needs a look"
-        }
+/** The newest things in a repository. A part is null when the token isn't allowed to see it. */
+data class Details(val builds: List<Entry>?, val releases: List<Entry>?, val commits: List<Entry>?, val pulls: List<Entry>?, val issues: List<Entry>?)
+
+private fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key)
+private fun JSONArray.objects() = List(length(), ::getJSONObject)
+
+fun readRuns(json: String): List<Entry> = JSONObject(json).getJSONArray("workflow_runs").objects().map { run ->
+    val state = when (run.text("conclusion").ifEmpty { run.text("status") }) {
+        "success" -> "passed"
+        "failure", "timed_out", "startup_failure" -> "failed"
+        "cancelled", "skipped" -> "was stopped"
+        "in_progress" -> "is running"
+        "queued", "waiting", "pending", "requested" -> "is waiting to start"
+        else -> "needs a look"
     }
-    val made = release?.let(::JSONObject)
-    val files = made?.optJSONArray("assets")
-    val apk = files?.let { list -> (0 until list.length()).map(list::getJSONObject).find { it.getString("name").endsWith(".apk", ignoreCase = true) } }
-    return Builds(state?.let { "${run.optString("name", "Build")} $it" }, run?.optString("html_url"), made?.optString("tag_name"), apk?.optString("browser_download_url"))
+    Entry("${run.text("name").ifEmpty { "Build" }} $state", run.text("head_branch"), run.text("created_at"), run.text("html_url"))
+}
+
+fun readReleases(json: String): List<Entry> = JSONArray(json).objects().map { made ->
+    val apk = made.optJSONArray("assets")?.objects()?.find { it.text("name").endsWith(".apk", ignoreCase = true) }
+    val kind = if (made.optBoolean("draft")) "Draft" else if (made.optBoolean("prerelease")) "Test version" else ""
+    Entry(made.text("name").ifEmpty { made.text("tag_name") }, kind, made.text("published_at").ifEmpty { made.text("created_at") }, made.text("html_url"), apk?.text("browser_download_url"))
+}
+
+fun readCommits(json: String): List<Entry> = JSONArray(json).objects().map { made ->
+    val commit = made.getJSONObject("commit")
+    val author = commit.optJSONObject("author")
+    Entry(commit.text("message").lineSequence().first(), author?.text("name").orEmpty(), author?.text("date").orEmpty(), made.text("html_url"))
+}
+
+/** Issues or pull requests. GitHub lists pull requests among the issues too, so those are left out there. */
+fun readIssues(json: String, pulls: Boolean): List<Entry> = JSONArray(json).objects().filter { pulls || !it.has("pull_request") }.map { issue ->
+    Entry("#${issue.optInt("number")} ${issue.text("title")}", issue.optJSONObject("user")?.text("login").orEmpty() + if (issue.optBoolean("draft")) ", draft" else "", issue.text("created_at"), issue.text("html_url"))
 }
 
 /** Reads GitHub with a personal access token. The token is only ever sent to api.github.com. */
@@ -69,14 +86,24 @@ class GitHub(private val get: (path: String) -> String) {
         }
     }
 
-    fun builds(repo: String): Builds {
-        fun orNull(path: String) = try { get(path) } catch (e: HttpError) { if (e.code == 401) throw e else null }
-        return readBuilds(orNull("repos/$repo/actions/runs?per_page=1"), orNull("repos/$repo/releases/latest"))
+    /** Null when the token may not see this part. An empty repository, or one with issues turned off, has nothing in it. */
+    private fun part(path: String, read: (String) -> List<Entry>): List<Entry>? = try {
+        read(get(path))
+    } catch (e: HttpError) {
+        when (e.code) { 403, 404 -> null; 409, 410 -> emptyList(); else -> throw e }
     }
+
+    fun runs(repo: String) = part("repos/$repo/actions/runs?per_page=5", ::readRuns)
+    fun releases(repo: String) = part("repos/$repo/releases?per_page=20", ::readReleases)
+    fun commits(repo: String) = part("repos/$repo/commits?per_page=15", ::readCommits)
+    fun pulls(repo: String) = part("repos/$repo/pulls?state=open&per_page=30") { readIssues(it, true) }
+    fun issues(repo: String) = part("repos/$repo/issues?state=open&per_page=50") { readIssues(it, false) }
 
     companion object {
         /** GitHub's form for a new token, already filled in to only read. */
-        const val NEW_TOKEN = "https://github.com/settings/personal-access-tokens/new?name=WorkspaceHub&description=Lets+the+WorkspaceHub+launcher+show+your+repositories&contents=read&actions=read"
+        const val NEW_TOKEN = "https://github.com/settings/personal-access-tokens/new?name=WorkspaceHub&description=Lets+the+WorkspaceHub+launcher+show+your+repositories&contents=read&actions=read&issues=read&pull_requests=read"
+        /** Where a token you already have can be allowed to see more. */
+        const val MY_TOKENS = "https://github.com/settings/personal-access-tokens"
     }
 }
 

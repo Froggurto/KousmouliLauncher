@@ -46,6 +46,7 @@ fun LauncherScreen(
     var menuFor by remember { mutableStateOf<Spot?>(null) }
     var appMenu by remember { mutableStateOf<AppEntry?>(null) }
     var genreFor by remember { mutableStateOf<AppEntry?>(null) }
+    var projectMenu by remember { mutableStateOf<Repo?>(null) }
     var deleting by remember { mutableStateOf<Workspace?>(null) }
     val panel = model.panel
     fun go(to: Panel) {
@@ -80,7 +81,12 @@ fun LauncherScreen(
                 else start(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR), "No calendar app was found.")
             WidgetKind.Battery -> start(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), "Battery settings couldn't be opened.")
             WidgetKind.Storage -> start(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS), "Storage settings couldn't be opened.")
-            WidgetKind.Contact -> start(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", widget.data["number"].orEmpty(), null)), "No phone app was found.")
+            WidgetKind.Contact -> {
+                // Before 0.6 this widget only knew a number to call.
+                val app = ChatApp.named(widget.data["via"]) ?: ChatApp.Call
+                val address = app.address(widget.data["to"] ?: widget.data["number"].orEmpty(), context::withCountryCode)
+                if (address == null || !openChat(context, app, address)) say("${app.title} couldn't be opened.")
+            }
             WidgetKind.Torch -> if (!Torch.toggle(context)) say("The flashlight isn't available right now.")
             WidgetKind.Music -> pressMediaKey(
                 context, if (across < 1 / 3f) KeyEvent.KEYCODE_MEDIA_PREVIOUS else if (across > 2 / 3f) KeyEvent.KEYCODE_MEDIA_NEXT else KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
@@ -139,7 +145,7 @@ fun LauncherScreen(
                         onOpen = onOpen, onAdd = { model.panel = Panel.Add(Spot.Home(it)) }, onChoose = { model.choose(Spot.Home(it)) },
                         onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, modifier = rest,
                     ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, look, onSetHome, model::change, model::useWallpaper) }
-                    else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, ::openLink) }
+                    else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, { projectMenu = it }, ::openLink) }
                 }
                 is Panel.NameWorkspace -> NamePage(model.workspaces.find { it.id == panel.id }?.name, { model.nameWorkspace(panel.id, it) }, model::leave)
                 Panel.AllApps -> AllApps(
@@ -152,13 +158,16 @@ fun LauncherScreen(
                     "Add to hexagon", model.apps, onPick = { model.put(panel.spot, Tile.App(it.key)) },
                     onLink = { link, picture -> model.putLink(panel.spot, link, picture) },
                     onWidget = (panel.spot as? Spot.Grid)?.let { spot -> { kind -> model.panel = Panel.EditWidget(spot, FieldItem.Widget(kind), true) } },
+                    installed = model.installedPackages, projects = model.projects.repos.map { it.tile(model.projects.projects[it.name]) }, icons = model.icons,
                     onClose = model::leave,
                 )
-                is Panel.EditLink -> LinkForm(
+                is Panel.EditLink -> if (panel.link.chat != null) ContactForm(
+                    panel.link, panel.link.iconKey?.let(model.icons::get), model.installedPackages, { link, picture -> model.putLink(panel.spot, link, picture) }, model::leave,
+                ) else LinkForm(
                     artifact = panel.link.isArtifact, old = panel.link, oldIcon = panel.link.iconKey?.let(model.icons::get),
                     onSave = { link, picture -> model.putLink(panel.spot, link, picture) }, onBack = model::leave,
                 )
-                is Panel.EditWidget -> WidgetForm(panel.widget, panel.isNew, { to, photo -> model.putWidget(panel.spot, to, panel.isNew, photo) }, model::leave)
+                is Panel.EditWidget -> WidgetForm(panel.widget, panel.isNew, model.installedPackages, { to, photo -> model.putWidget(panel.spot, to, panel.isNew, photo) }, model::leave)
                 is Panel.UseWidget -> model.widgetAt(panel.spot)?.let { widget ->
                     if (widget.kind == WidgetKind.Search) SearchPage(widget.data["engine"], { model.leave(); openLink(it) }, model::leave)
                     else TaskPage(widget, { model.updateWidget(panel.spot, it) }, model::leave)
@@ -176,7 +185,7 @@ fun LauncherScreen(
     val widget = spot?.let(model::widgetAt)
     if (spot != null && (tile != null || widget != null)) TileMenu(widget?.kind?.title ?: tileName(tile!!, model.apps), { menuFor = null }) {
         @Composable fun Action(text: String, run: () -> Unit) = MenuAction(text) { menuFor = null; run() }
-        if (tile is Tile.Link) Action("Edit name, link or icon") { model.panel = Panel.EditLink(spot, tile) }
+        if (tile is Tile.Link && tile.project == null) Action(if (tile.chat != null) "Edit contact" else "Edit name, link or icon") { model.panel = Panel.EditLink(spot, tile) }
         if (widget != null) Action("Edit widget") { model.panel = Panel.EditWidget(spot as Spot.Grid, widget, false) }
         if (widget != null) Action("Change its area") { model.reshape(spot as Spot.Grid) }
         if (tile != null) model.workspaceOf(tile).let {
@@ -193,6 +202,13 @@ fun LauncherScreen(
         TileMenu(app.label, { appMenu = null }) {
             MenuAction("Change genre (${model.genreOf(app).title})") { appMenu = null; genreFor = app }
             MenuAction("App info and uninstall") { appMenu = null; onInfo(app.key) }
+        }
+    }
+    projectMenu?.let { repo ->
+        val project = model.projects.projects[repo.name] ?: Project()
+        TileMenu(repo.short, { projectMenu = null }) {
+            MenuAction(if (project.favorite) "Remove from favorites" else "Add to favorites") { projectMenu = null; model.projects.set(repo.name, project.copy(favorite = !project.favorite)) }
+            MenuAction("Open on GitHub") { projectMenu = null; openLink(repo.page) }
         }
     }
     genreFor?.let { app ->
@@ -213,7 +229,11 @@ fun LauncherScreen(
 }
 
 fun tileName(tile: Tile, apps: List<AppEntry>?): String = when (tile) {
-    is Tile.Link -> tile.name
+    is Tile.Link -> when (val chat = tile.chat) {
+        null, ChatApp.Other -> tile.name
+        ChatApp.Call, ChatApp.Text, ChatApp.Mail -> "${chat.title} ${tile.name}"
+        else -> "${tile.name} on ${chat.title}"
+    }
     is Tile.App -> if (apps == null) "" else apps.find { it.key == tile.key }?.label ?: "Uninstalled app"
 }
 

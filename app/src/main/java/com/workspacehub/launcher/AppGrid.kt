@@ -84,7 +84,7 @@ fun AllApps(
 
 /** Slide over the apps to see their names and let go to open one. Pinch to zoom, then drag to move around. */
 @Composable
-private fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, modifier: Modifier) =
+fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, modifier: Modifier) =
     BoxWithConstraints(modifier.clipToBounds().testTag("honeycomb")) {
         val density = LocalDensity.current
         val haptics = LocalHapticFeedback.current

@@ -198,8 +198,20 @@ class LogicTest {
         val repos = readRepos("""[{"full_name":"a/b","description":null,"private":true,"language":null,"pushed_at":null}]""")
         assertEquals(listOf(Repo("a/b", "", true, "", "")), repos)
         assertEquals(repos, readRepos(writeRepos(repos)))
-        assertEquals(Builds(null, null, null, null), readBuilds(null, null))
-        assertEquals(Builds("CI is running", "p", "v1", null), readBuilds("""{"workflow_runs":[{"name":"CI","status":"in_progress","conclusion":null,"html_url":"p"}]}""", """{"tag_name":"v1","assets":[]}"""))
+        assertEquals(listOf(Entry("CI is running", "main", "", "p")), readRuns("""{"workflow_runs":[{"name":"CI","head_branch":"main","status":"in_progress","conclusion":null,"html_url":"p"}]}"""))
+        assertEquals(
+            listOf(Entry("v2", "Test version", "2026-12-30T10:00:00Z", "r", "https://g/a.apk"), Entry("First", "", "", "r1")),
+            readReleases("""[{"name":null,"tag_name":"v2","prerelease":true,"published_at":"2026-12-30T10:00:00Z","html_url":"r","assets":[{"name":"notes.txt"},{"name":"A.APK","browser_download_url":"https://g/a.apk"}]},
+                {"name":"First","tag_name":"v1","html_url":"r1","assets":[]}]"""),
+        )
+        assertEquals(listOf(Entry("Fix jump", "Sam", "t", "c")), readCommits("""[{"html_url":"c","commit":{"message":"Fix jump\n\nLong story","author":{"name":"Sam","date":"t"}}}]"""))
+        val issues = """[{"number":4,"title":"Crash","user":{"login":"sam"},"created_at":"t","html_url":"i"},{"number":5,"title":"New level","draft":true,"user":null,"created_at":"t","html_url":"p","pull_request":{}}]"""
+        assertEquals(listOf(Entry("#4 Crash", "sam", "t", "i")), readIssues(issues, pulls = false))
+        assertEquals(2, readIssues(issues, pulls = true).size)
+        fun failing(code: Int) = GitHub { path: String -> path.length; throw HttpError(code) }
+        assertNull(failing(403).issues("a/b"))
+        assertEquals(emptyList<Entry>(), failing(409).commits("a/b"))
+        assertThrows(HttpError::class.java) { failing(401).commits("a/b") }
         assertEquals("claude://code/abc", chatLink(" claude://code/abc"))
         assertNull(chatLink("https://example.com"))
     }
@@ -259,5 +271,42 @@ class LogicTest {
             }
             for ((ink, paper) in pairs) assertTrue("hue $hue, vivid $vivid, light $light: ${contrast(ink, paper)}", contrast(ink, paper) >= 4.5f)
         }
+    }
+
+    @Test fun `projects keep their chats, and the one from before`() {
+        val project = Project(listOf(Chat("Art", "https://claude.ai/chat/1"), Chat("Code", "claude://code/2")), 5, "l.png", true, "- Fix", "Idea")
+        assertEquals(project, Project.fromJson(org.json.JSONObject(project.toJson().toString())))
+        assertEquals(Project(listOf(Chat("Claude chat", "https://claude.ai/chat/1")), 5), Project.fromJson(org.json.JSONObject("""{"chat":"https://claude.ai/chat/1","color":5}""")))
+    }
+
+    @Test fun `each app finds a person its own way`() {
+        fun link(app: ChatApp, to: String) = app.address(to) { "+357$it" }
+        val number = "+357 99 123-456"
+        assertEquals("https://wa.me/35799123456", link(ChatApp.WhatsApp, number))
+        assertEquals("https://wa.me/35799123456", link(ChatApp.WhatsApp, "99123456"))
+        assertEquals("https://wa.me/35799123456", link(ChatApp.WhatsApp, "0035799123456"))
+        assertNull(link(ChatApp.WhatsApp, "sam"))
+        assertNull(ChatApp.WhatsApp.address("99123456") { null })
+        assertEquals("viber://chat?number=%2B35799123456", link(ChatApp.Viber, number))
+        assertEquals("https://signal.me/#p/+35799123456", link(ChatApp.Signal, number))
+        assertEquals("https://t.me/+35799123456", link(ChatApp.Telegram, number))
+        for (name in listOf("@sam_b", "sam_b", "https://t.me/sam_b")) assertEquals("https://t.me/sam_b", link(ChatApp.Telegram, name))
+        for (name in listOf("sam.b", "facebook.com/sam.b", "https://www.facebook.com/sam.b/", "https://m.me/sam.b")) assertEquals("https://m.me/sam.b", link(ChatApp.Messenger, name))
+        assertEquals("https://m.me/1000123", link(ChatApp.Messenger, "https://www.facebook.com/profile.php?id=1000123"))
+        assertEquals("https://ig.me/m/sam.b", link(ChatApp.Instagram, "https://www.instagram.com/sam.b/?igsh=abc"))
+        assertNull(link(ChatApp.Instagram, "https://example.com/sam"))
+        assertNull(link(ChatApp.Messenger, "https://www.facebook.com/share/1AbC/"))
+        assertEquals("https://www.snapchat.com/add/samb", link(ChatApp.Snapchat, "https://www.snapchat.com/add/samb"))
+        assertEquals("https://discord.com/users/123456789012345678", link(ChatApp.Discord, "123456789012345678"))
+        assertNull(link(ChatApp.Discord, "sam"))
+        assertEquals("mailto:sam@site.com", link(ChatApp.Mail, " sam@site.com "))
+        assertNull(link(ChatApp.Mail, "sam@site"))
+        assertEquals("https://teams.microsoft.com/l/chat/0/0?users=sam%40site.com", link(ChatApp.Teams, "sam@site.com"))
+        assertEquals("tel:99123456", link(ChatApp.Call, "99 123 456"))
+        assertEquals("smsto:+35799123456", link(ChatApp.Text, number))
+        assertEquals("weixin://dl/chat?sam", link(ChatApp.Other, "weixin://dl/chat?sam"))
+        assertNull(link(ChatApp.Other, "file:///data/x"))
+        val tile = Tile.Link("Sam", "https://wa.me/35799123456", 7, null, "WhatsApp", number)
+        assertEquals(tile, Tile.fromJson(tile.toJson()))
     }
 }

@@ -41,7 +41,7 @@ sealed interface Panel {
     data object Settings : Panel
     /** Naming a workspace: a new one if [id] is null. */
     data class NameWorkspace(val id: String?) : Panel
-    data class Repository(val repo: Repo) : Panel
+    data class Repository(val repo: Repo, val from: Panel = Projects) : Panel
     /** The full app list, for opening apps. */
     data object AllApps : Panel
     /** The app list, for filling one hexagon. */
@@ -188,7 +188,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Every icon that is on show somewhere, by its key. */
     private fun iconKeys(): Set<String> = buildSet {
-        for (tile in tiles.slots + workspaces.mapNotNull { it.tile } + grids.values.flatMap { grid -> grid.tiles.map { it.second } }) tile?.iconKey?.let(::add)
+        for (tile in tiles.slots + workspaces.mapNotNull { it.tile } + grids.values.flatMap { grid -> grid.tiles.map { it.second } }) {
+            tile?.iconKey?.let(::add)
+            (tile as? Tile.Link)?.badgeKey?.let(::add)
+        }
         for (grid in grids.values) for ((_, widget) in grid.widgets) widget.data["picture"]?.let { add("file:$it") }
         for (project in projects.projects.values) project.logo?.let { add("file:$it") }
     }
@@ -220,7 +223,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val file = if (key.startsWith("file:")) key.removePrefix("file:") else null
             if (key in icons && (!refresh || file != null)) continue
             val icon = withContext(Dispatchers.IO) {
-                if (file == null) installed.largeIcon(key)
+                if (key.startsWith("chat:")) installed.iconOf(ChatApp.named(key.removePrefix("chat:"))?.packages.orEmpty().toList())
+                else if (file == null) installed.largeIcon(key)
                 else BitmapFactory.decodeFile(File(pictures, file).path)?.let { HexIcon(it, mainColor(it)) }
             }
             if (icon != null) icons[key] = icon else icons.remove(key)
@@ -318,7 +322,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         is Panel.EditLink -> show(tabOf(from.spot))
         is Panel.EditWidget -> show(tabOf(from.spot))
         is Panel.UseWidget -> show(tabOf(from.spot))
-        is Panel.Repository -> show(Panel.Projects)
+        is Panel.Repository -> show(from.from)
         is Panel.NameWorkspace -> show(from.id?.let { Panel.Grid(it) } ?: Panel.Home)
         else -> show(Panel.Home)
     }
@@ -392,9 +396,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setProject(repo: Repo, project: Project, picture: Bitmap?) {
         viewModelScope.launch {
             val logo = picture?.let { keep(withContext(Dispatchers.Default) { linkIcon(it, Color(project.color), iconSize) }) }
-            projects.set(repo.name, if (logo != null) project.copy(logo = logo) else project)
+            val to = if (logo != null) project.copy(logo = logo) else project
+            projects.set(repo.name, to)
+            // Hexagons that already show this project change with it.
+            val fresh = repo.tile(to)
+            fun renew(tile: Tile?) = if (tile is Tile.Link && tile.url == fresh.url) fresh else tile
+            if (tiles.slots.any { it != renew(it) }) saveHome(HomeTiles(tiles.slots.map(::renew)))
+            for ((id, grid) in grids.toMap()) if (grid.tiles.any { it.second != renew(it.second) })
+                saveGrid(id, grid.copy(items = grid.items.mapValues { (_, item) -> if (item is FieldItem.Holds) FieldItem.Holds(renew(item.tile)!!) else item }))
+            if (workspaces.any { it.tile != renew(it.tile) }) saveWorkspaces(workspaces.map { it.copy(tile = renew(it.tile)) })
+            loadIcons(refresh = false)
         }
     }
+
+    /** The apps on this phone, by package. */
+    val installedPackages get() = apps.orEmpty().map { it.key.substringBefore('/') }.toSet()
 
     fun remove(spot: Spot) = when (spot) {
         is Spot.Home -> saveHome(tiles.put(spot.slot, null))

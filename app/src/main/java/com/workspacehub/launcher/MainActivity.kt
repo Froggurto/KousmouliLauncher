@@ -85,7 +85,9 @@ class MainActivity : ComponentActivity() {
             when (tile) {
                 is Tile.App -> model.openApp(tile.key)
                 // Android hands the link to an app that claims it, such as Claude, otherwise to the browser.
-                is Tile.Link -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(tile.url))) }.isSuccess
+                is Tile.Link -> if (tile.project != null) { model.panel = Panel.Repository(model.projects.repo(tile.project!!), model.panel); true }
+                else if (tile.chat != null) openChat(this, tile.chat!!, tile.url)
+                else runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(tile.url))) }.isSuccess
             }
         }
         if (!opened) toast("That couldn't be opened. It may have been uninstalled.")

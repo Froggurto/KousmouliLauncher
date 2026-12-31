@@ -1,19 +1,24 @@
 package com.workspacehub.launcher
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.Instant
@@ -25,41 +30,54 @@ private fun dayOf(time: String) = runCatching {
     Instant.parse(time).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
 }.getOrNull()
 
+/** A letter on a color, as a picture. */
+private fun letterIcon(letter: String, color: Color): HexIcon {
+    val side = 200
+    val picture = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = (if (color.luminance() > .6f) Color.Black else Color.White).toArgb()
+        textSize = side * .4f
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    Canvas(picture).run {
+        drawColor(color.toArgb())
+        drawText(letter.take(1).uppercase(), side / 2f, side / 2f - (paint.ascent() + paint.descent()) / 2, paint)
+    }
+    return HexIcon(picture, color)
+}
+
+/** Your repositories as a honeycomb of their logos, favorites in a group of their own. */
 @Composable
-fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -> Unit, onLink: (String) -> Unit) {
+fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -> Unit, onMenu: (Repo) -> Unit, onLink: (String) -> Unit) {
     LaunchedEffect(model.signedIn) { if (model.signedIn && model.repos.isEmpty()) model.refresh() }
     if (!model.signedIn) return SignIn(model, onLink)
     var query by remember { mutableStateOf("") }
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp)) {
-        item {
-            Row(Modifier.padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Projects", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                TextButton({ model.refresh() }, enabled = !model.busy) { Text(if (model.busy) "Refreshing…" else "Refresh") }
-                TextButton(model::signOut) { Text("Sign out") }
-            }
-            if (model.repos.size > 8) OutlinedTextField(
-                query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), placeholder = { Text("Find a repository") }, singleLine = true,
-            )
-            model.problem?.let { Text(it, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), MaterialTheme.colorScheme.error) }
+    val letters = remember { HashMap<Pair<String, Int>, HexIcon>() }
+    val entries = model.repos.filter { it.name.contains(query.trim(), ignoreCase = true) }.map { repo ->
+        val project = model.projects[repo.name] ?: Project()
+        val icon = project.logo?.let { icons["file:$it"] } ?: letters.getOrPut(repo.short.take(1) to project.color) { letterIcon(repo.short, Color(project.color)) }
+        project.favorite to AppEntry(repo.name, repo.short, icon)
+    }
+    val (favorites, others) = entries.partition { it.first }.let { (a, b) -> a.map { it.second } to b.map { it.second } }
+    Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
+        Row(Modifier.padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Projects", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+            TextButton({ model.refresh() }, enabled = !model.busy) { Text(if (model.busy) "Refreshing…" else "Refresh") }
+            TextButton(model::signOut) { Text("Sign out") }
         }
-        val shown = model.repos.filter { it.name.contains(query.trim(), ignoreCase = true) }
-        items(shown, key = { it.name }) { repo ->
-            Row(
-                Modifier.clickable(role = Role.Button) { onRepo(repo) }.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RepoLogo(repo, model.projects[repo.name], icons, 52)
-                Column(Modifier.padding(start = 16.dp)) {
-                    Text(repo.short, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        listOfNotNull(repo.language.ifEmpty { null }, if (repo.private) "Private" else "Public", dayOf(repo.pushed)).joinToString(", "),
-                        color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
+        if (model.repos.size > 8) OutlinedTextField(
+            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), placeholder = { Text("Find a repository") }, singleLine = true,
+        )
+        model.problem?.let { Text(it, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), MaterialTheme.colorScheme.error) }
+        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+        if (entries.isEmpty()) {
+            if (!model.busy) Text(if (query.isBlank()) "No repositories. Check which ones your token can see." else "No match.", Modifier.padding(24.dp), quiet)
+        } else {
+            val groups = if (favorites.isEmpty()) listOf(null to others) else listOf<Pair<String?, List<AppEntry>>>("Favorites" to favorites, "Other projects" to others).filter { it.second.isNotEmpty() }
+            Honeycomb(groups, false, { onRepo(model.repo(it.key)) }, { onMenu(model.repo(it.key)) }, Modifier.weight(1f).fillMaxWidth())
+            if (favorites.isEmpty()) Text("Hold a project to make it a favorite.", Modifier.fillMaxWidth().padding(12.dp), quiet, textAlign = TextAlign.Center)
         }
-        if (shown.isEmpty() && !model.busy) item { Text(if (query.isBlank()) "No repositories. Check which ones your token can see." else "No match.", Modifier.padding(24.dp), quiet) }
     }
 }
 
@@ -84,55 +102,116 @@ private fun SignIn(model: Projects, onLink: (String) -> Unit) = Column(
     Button({ model.signIn(token) }, enabled = token.isNotBlank() && !model.busy) { Text(if (model.busy) "Connecting…" else "Connect") }
 }
 
-/** One repository: its chat, code and builds, and settings for its logo and chat link. */
+private enum class Part(val title: String) { Work("Work"), Activity("Activity"), Issues("Issues"), Releases("Releases") }
+
+/** One repository: its chats, to-dos and notes, and what is happening on GitHub. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink: (String) -> Unit, onSave: (Project, Bitmap?) -> Unit, onBack: () -> Unit) {
     val project = model.projects[repo.name] ?: Project()
     var editing by remember { mutableStateOf(false) }
     if (editing) return ProjectForm(repo, project, project.logo?.let { icons["file:$it"] }, { to, picture -> editing = false; onSave(to, picture) }) { editing = false }
 
-    var builds by remember { mutableStateOf<Result<Builds>?>(null) }
-    LaunchedEffect(repo.name) { builds = model.builds(repo.name) }
+    var part by rememberSaveable { mutableStateOf(Part.Work) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var tries by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(true) }
+    LaunchedEffect(repo.name, tries, model.signedIn) {
+        busy = true
+        problem = model.look(repo.name)
+        busy = false
+    }
+    val found = model.details[repo.name]
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     FormPage(repo.short, onBack) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             RepoLogo(repo, project, icons, 84)
             Column(Modifier.padding(start = 16.dp)) {
                 Text(repo.name, style = MaterialTheme.typography.titleMedium)
-                if (repo.about.isNotEmpty()) Text(repo.about, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton({ editing = true }, contentPadding = PaddingValues(0.dp)) { Text("Set logo and chat") }
+                if (repo.about.isNotEmpty()) Text(repo.about, color = quiet)
+                val facts = listOfNotNull(repo.language.ifEmpty { null }, if (repo.pushed.isEmpty()) null else if (repo.private) "Private" else "Public", dayOf(repo.pushed))
+                if (facts.isNotEmpty()) Text(facts.joinToString(", "), color = quiet, style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    TextButton({ editing = true }, contentPadding = PaddingValues(0.dp)) { Text("Set logo and chats") }
+                    TextButton({ onSave(project.copy(favorite = !project.favorite), null) }, contentPadding = PaddingValues(0.dp)) { Text(if (project.favorite) "Remove favorite" else "Make favorite") }
+                }
             }
         }
-        if (project.chat != null) Button({ onLink(project.chat) }, Modifier.fillMaxWidth()) { Text("Open its Claude chat") }
-        OutlinedButton({ onLink("claude://code/new?repo=${repo.name}") }, Modifier.fillMaxWidth()) { Text("Start a new Claude Code chat") }
-        OutlinedButton({ onLink(repo.page) }, Modifier.fillMaxWidth()) { Text("Open on GitHub") }
-        HorizontalDivider()
-        Text("Builds", style = MaterialTheme.typography.titleMedium)
-        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-        builds?.onSuccess { found ->
-            if (found.latest != null) {
-                Text(found.latest)
-                TextButton({ onLink(found.latestPage ?: "${repo.page}/actions") }, contentPadding = PaddingValues(0.dp)) { Text("See the build") }
-            } else Text("No builds on GitHub yet.", color = quiet)
-            if (found.download != null) Button({ onLink(found.download) }) { Text("Download the app, ${found.release}") }
-            else if (found.release != null) Text("Release ${found.release} has no Android app file.", color = quiet)
-        }?.onFailure { Text(model.explainBuilds(it), color = MaterialTheme.colorScheme.error) } ?: Text("Checking…", color = quiet)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (option in Part.entries) FilterChip(option == part, { part = option }, { Text(option.title) })
+        }
+        if (part == Part.Work) {
+            for (chat in project.chats) Button({ onLink(chat.link) }, Modifier.fillMaxWidth()) { Text(chat.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            OutlinedButton({ onLink("claude://code/new?repo=${repo.name}") }, Modifier.fillMaxWidth()) { Text("Start a new Claude Code chat") }
+            OutlinedButton({ onLink(repo.page) }, Modifier.fillMaxWidth()) { Text("Open on GitHub") }
+            Heading("To-dos")
+            TaskList(project.tasks) { onSave(project.copy(tasks = it.ifEmpty { null }), null) }
+            Heading("Notes")
+            // Typed text stays here while it is saved, so fast typing can't be undone by a slow save.
+            var notes by remember { mutableStateOf(project.notes.orEmpty()) }
+            OutlinedTextField(notes, { notes = it.take(5_000); model.set(repo.name, project.copy(notes = notes.ifBlank { null })) }, Modifier.fillMaxWidth(), placeholder = { Text("Ideas, links, anything") }, minLines = 4)
+        } else {
+            problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (found == null) {
+                if (busy) Text("Checking…", color = quiet)
+            } else when (part) {
+                Part.Activity -> {
+                    Entries("Builds", found.builds, "No builds on GitHub yet.", onLink)
+                    Entries("Commits", found.commits, "No commits yet.", onLink)
+                }
+                Part.Issues -> {
+                    Entries("Pull requests", found.pulls, "No open pull requests.", onLink)
+                    Entries("Issues", found.issues, "No open issues.", onLink)
+                }
+                else -> Entries("Releases", found.releases, "No releases yet.", onLink)
+            }
+            if (!busy) TextButton({ tries++ }, contentPadding = PaddingValues(0.dp)) { Text("Check again") }
+        }
+    }
+}
+
+@Composable
+private fun Heading(text: String) = Text(text, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+
+@Composable
+private fun ColumnScope.Entries(title: String, entries: List<Entry>?, none: String, onLink: (String) -> Unit) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Heading(title)
+    if (entries == null) {
+        Text("Your GitHub token can't see these. Allow it on GitHub: choose the token, then Edit, and add read access to ${title.lowercase()}.", color = quiet)
+        TextButton({ onLink(GitHub.MY_TOKENS) }, contentPadding = PaddingValues(0.dp)) { Text("Open my tokens") }
+    } else if (entries.isEmpty()) Text(none, color = quiet)
+    for (entry in entries.orEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).clickable(role = Role.Button) { onLink(entry.page) }.padding(vertical = 6.dp)) {
+            Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(entry.about.ifEmpty { null }, dayOf(entry.time)).joinToString(", "), color = quiet, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (entry.download != null) TextButton({ onLink(entry.download) }) { Text("Download app") }
     }
 }
 
 @Composable
 private fun ProjectForm(repo: Repo, old: Project, oldIcon: HexIcon?, onSave: (Project, Bitmap?) -> Unit, onBack: () -> Unit) {
-    var chat by remember { mutableStateOf(old.chat.orEmpty()) }
+    val chats = remember { old.chats.ifEmpty { listOf(Chat("", "")) }.toMutableStateList() }
     val icon = remember { IconChoice(old.color, old.logo, oldIcon) }
-    val link = chatLink(chat)
-    val wrong = chat.isNotBlank() && link == null
+    fun wrong(chat: Chat) = chat.link.isNotBlank() && chatLink(chat.link) == null
     FormPage("Set up ${repo.short}", onBack) {
         Text("Logo", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
         IconPicker(icon, repo.short)
-        OutlinedTextField(
-            chat, { chat = it }, Modifier.fillMaxWidth(), label = { Text("Claude chat link") }, singleLine = true, isError = wrong,
-            supportingText = { Text(if (wrong) "This needs to be a claude.ai link." else "Optional. Paste the chat's claude.ai link.") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        )
-        Button({ onSave(Project(link, icon.color, icon.file), icon.picture) }, enabled = !wrong && !icon.busy) { Text("Save") }
+        Heading("Claude chats")
+        chats.forEachIndexed { i, chat ->
+            OutlinedTextField(chat.name, { chats[i] = chat.copy(name = it.take(40)) }, Modifier.fillMaxWidth(), label = { Text("Chat ${i + 1} name") }, singleLine = true)
+            OutlinedTextField(
+                chat.link, { chats[i] = chat.copy(link = it) }, Modifier.fillMaxWidth(), label = { Text("Chat ${i + 1} link") }, singleLine = true, isError = wrong(chat),
+                supportingText = { Text(if (wrong(chat)) "This needs to be a claude.ai link." else "Paste the chat's claude.ai link.") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            )
+            if (chats.size > 1) TextButton({ chats.removeAt(i) }, contentPadding = PaddingValues(0.dp)) { Text("Remove chat ${i + 1}") }
+        }
+        TextButton({ chats.add(Chat("", "")) }, contentPadding = PaddingValues(0.dp)) { Text("Add another chat") }
+        Button({
+            val kept = chats.filter { it.link.isNotBlank() }.mapIndexed { i, chat -> Chat(chat.name.trim().ifEmpty { "Claude chat" + if (i > 0) " ${i + 1}" else "" }, chatLink(chat.link)!!) }
+            onSave(old.copy(chats = kept, color = icon.color, logo = icon.file), icon.picture)
+        }, enabled = chats.none(::wrong) && !icon.busy) { Text("Save") }
     }
 }

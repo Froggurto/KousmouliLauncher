@@ -36,7 +36,8 @@ val HexShape = GenericShape { size, _ ->
 
 /** Every installed app with a search box. [onLink] adds rows for a website or a Claude artifact, and [onWidget] one for widgets. */
 @Composable
-fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, onLink: ((Tile.Link, Bitmap?) -> Unit)?, onWidget: ((WidgetKind) -> Unit)? = null, onClose: () -> Unit) {
+fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, onLink: ((Tile.Link, Bitmap?) -> Unit)?, onWidget: ((WidgetKind) -> Unit)? = null,
+    installed: Set<String> = emptySet(), projects: List<Tile.Link> = emptyList(), icons: Map<String, HexIcon> = emptyMap(), onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var linking by remember { mutableStateOf<Boolean?>(null) } // True for an artifact, false for a website.
     val results = remember(apps, query) { searchApps(apps.orEmpty(), query) }
@@ -45,6 +46,10 @@ fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, on
 
     var widgets by remember { mutableStateOf(false) }
     if (widgets && onWidget != null) return WidgetList(onWidget) { widgets = false }
+    var person by remember { mutableStateOf(false) }
+    if (person && onLink != null) return ContactForm(null, null, installed, onLink) { person = false }
+    var project by remember { mutableStateOf(false) }
+    if (project && onLink != null) return ProjectList(projects, icons, { onLink(it, null) }) { project = false }
     val artifact = linking
     if (artifact != null && onLink != null) {
         LinkForm(artifact, old = null, oldIcon = null, onSave = onLink, onBack = { linking = null })
@@ -67,16 +72,14 @@ fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, on
         )
         LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(bottom = 16.dp)) {
             if (onWidget != null && query.isBlank()) item(key = "widget") {
-                ListRow("Widget", { widgets = true }) {
-                    Box(Modifier.fillMaxSize().background(Color(SLATE)), Alignment.Center) { Icon(painterResource(R.drawable.ic_add), null) }
-                }
+                AddRow("Widget", SLATE) { widgets = true }
+            }
+            if (onLink != null && query.isBlank()) {
+                item(key = "contact") { AddRow("Contact", ChatApp.WhatsApp.color) { person = true } }
+                if (projects.isNotEmpty()) item(key = "project") { AddRow("Project", 0xFF8B5CF0.toInt()) { project = true } }
             }
             if (onLink != null && query.isBlank()) items(listOf("Website" to false, "Claude artifact" to true)) { (label, artifact) ->
-                ListRow(label, { linking = artifact }) {
-                    Box(Modifier.fillMaxSize().background(Color(if (artifact) CLAY else WebsiteBlue)), Alignment.Center) {
-                        Icon(painterResource(R.drawable.ic_add), null)
-                    }
-                }
+                AddRow(label, if (artifact) CLAY else WebsiteBlue) { linking = artifact }
             }
             items(results, key = { it.key }) { app ->
                 ListRow(app.label, { onPick(app) }) {
@@ -95,6 +98,23 @@ fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, on
                     Modifier.padding(24.dp), MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun AddRow(label: String, color: Int, onClick: () -> Unit) = ListRow(label, onClick) {
+    Box(Modifier.fillMaxSize().background(Color(color)), Alignment.Center) { Icon(painterResource(R.drawable.ic_add), null, tint = Color.White) }
+}
+
+/** Your GitHub projects, to put one on a hexagon. */
+@Composable
+private fun ProjectList(projects: List<Tile.Link>, icons: Map<String, HexIcon>, onPick: (Tile.Link) -> Unit, onBack: () -> Unit) {
+    androidx.activity.compose.BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        TitleRow("Add a project", "Back", onBack)
+        LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+            items(projects, key = { it.url }) { tile -> ListRow(tile.name, { onPick(tile) }) { HexBadge(tile.iconKey?.let(icons::get), tile.name, Color(tile.color), 44) } }
         }
     }
 }

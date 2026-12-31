@@ -158,6 +158,11 @@ class InstalledApps(private val context: Context) {
         hexIcon(info.getIcon(DisplayMetrics.DENSITY_XXXHIGH), (HOME_ICON_DP * density).toInt())
     }.getOrNull()
 
+    /** The icon of the first of [packages] that is installed. */
+    fun iconOf(packages: List<String>): HexIcon? = packages.firstNotNullOfOrNull { name ->
+        runCatching { hexIcon(service.getActivityList(name, user).first().getIcon(DisplayMetrics.DENSITY_XXHIGH), (LIST_ICON_DP * density).toInt()) }.getOrNull()
+    }
+
     /** Returns false if the app is gone or refuses to start. */
     fun open(key: String) = attempt(key) { service.startMainActivity(it, user, null, null) }
 
