@@ -1,0 +1,169 @@
+package com.workspacehub.launcher
+
+import androidx.compose.ui.geometry.Offset
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class LogicTest {
+    private fun find(query: String, vararg names: String) = searchApps(names.map { AppEntry(it, it) }, query).map { it.label }
+
+    @Test fun `best matches come first`() =
+        assertEquals(listOf("Maps", "Google Maps", "Bitmaps"), find("map", "Bitmaps", "Google Maps", "Camera", "Maps"))
+
+    @Test fun `search ignores case and accents, Greek included`() {
+        assertEquals(listOf("Café"), find("CAFE", "Café", "Notes"))
+        assertEquals(listOf("Χάρτες"), find("χαρτεσ", "Χάρτες", "Notes"))
+    }
+
+    @Test fun `blank search shows everything and no match shows nothing`() {
+        assertEquals(listOf("B", "A"), find("  ", "B", "A"))
+        assertEquals(emptyList<String>(), find("zzz", "B", "A"))
+    }
+
+    @Test fun `tiles fill and swap`() {
+        val a = Tile.App("a")
+        val b = Tile.App("b")
+        val tiles = HomeTiles().put(0, a).put(2, b)
+        assertEquals(listOf(b, null, a), tiles.swap(0, 2).slots.take(3))
+        assertEquals(listOf(null, a), tiles.swap(0, 1).slots.take(2))
+    }
+
+    @Test fun `saved tiles survive a round trip and damage gives an empty home`() {
+        val tiles = HomeTiles().put(0, Tile.App("com.a/.B")).put(5, Tile.Link("Σχέδιο \"1\"", "https://claude.ai/artifact/x", 7, "x.png"))
+        assertEquals(tiles, HomeTiles.fromJson(tiles.toJson()))
+        for (bad in listOf(null, "", "{broken", "[{}]")) assertEquals(HomeTiles(), HomeTiles.fromJson(bad))
+    }
+
+    @Test fun `artifacts saved by version 0_1 still load`() =
+        assertEquals(Tile.Link("Budget", "https://claude.ai/artifact/x"), HomeTiles.fromJson("""[{"name":"Budget","url":"https://claude.ai/artifact/x"}]""").slots[0])
+
+    @Test fun `links are checked`() {
+        assertEquals("https://claude.ai/artifact/abc", claudeLink(" claude.ai/artifact/abc "))
+        val bad = listOf("", "https://claude.ai.evil.com/x", "http://claude.ai/x", "https://example.com/claude.ai/", "javascript://claude.ai/x")
+        for (link in bad) assertNull(link, claudeLink(link))
+        assertEquals("https://wikipedia.org", webLink("wikipedia.org"))
+        assertEquals("http://a.co.uk:8080/x?y=1#z", webLink("http://a.co.uk:8080/x?y=1#z"))
+        for (link in listOf("", "hello", "two words.com", "javascript:alert(1)", "file:///etc/x.txt", "intent://x.com", "https://user@evil.com")) assertNull(link, webLink(link))
+    }
+
+    @Test fun `the big hexagon has ten per side and finds the cell under any point`() {
+        assertEquals(271, Cell.all.size)
+        assertEquals(FIELD_SIDE, Cell.all.count { it.r == -(FIELD_SIDE - 1) })
+        for (cell in Cell.all) for (corner in corners) assertEquals(cell, Cell.at(cell.center + corner * .95f))
+        assertNull(Cell.at(Offset(40f, 0f)))
+        for (i in 0 until 6) assertEquals(i, triangleAt((corners[i] + corners[(i + 1) % 6]) / 2f))
+    }
+
+    @Test fun `painting breaks empty hexagons and leaves apps alone`() {
+        val here = Cell(0, 0)
+        val app = Field().put(here, Tile.App("a"))
+        assertEquals(app, app.paint(here, 0, 5))
+        assertEquals(app, app.setBroken(here, true))
+        assertEquals(Field(), Field().paint(here, 0, 0))
+        val painted = Field().paint(here, 2, 5)
+        assertEquals(FieldItem.Broken(listOf(0, 0, 5, 0, 0, 0)), painted.items[here])
+        assertEquals(Field(), painted.setBroken(here, false))
+        val moved = painted.put(Cell(1, 0), Tile.App("a")).swap(here, Cell(1, 0))
+        assertEquals(Tile.App("a"), moved.tile(here))
+        assertEquals(painted.items[here], moved.items[Cell(1, 0)])
+    }
+
+    @Test fun `a saved grid survives a round trip and one bad entry doesn't lose the rest`() {
+        val field = Field().put(Cell(-9, 0), Tile.App("a")).put(Cell(0, 9), Tile.Link("n", "https://a.com", 1, "i.png")).paint(Cell(2, 2), 3, Paints[2].second)
+        assertEquals(field, Field.fromJson(field.toJson()))
+        assertEquals(Field(), Field.fromJson("nope"))
+        assertEquals(setOf(Cell(1, 1)), Field.fromJson("""[{"q":0},{"q":99,"r":0,"app":"a"},{"q":1,"r":1,"app":"a"}]""").items.keys)
+    }
+
+    @Test fun `site icons are found, biggest first`() {
+        val html = """<link rel="stylesheet" href="x.css"><link rel="icon" href="/small.png" sizes="32x32"><LINK REL='shortcut icon' HREF='//cdn.x.com/i.ico'>
+            <link rel="icon" type="image/svg+xml" href="logo.svg"><link rel="apple-touch-icon" href="touch.png?a=1&amp;b=2"><link rel=mask-icon href=mask.png>"""
+        assertEquals(
+            listOf("https://a.com/p/touch.png?a=1&b=2", "https://a.com/small.png", "https://cdn.x.com/i.ico", "https://a.com/apple-touch-icon.png", "https://a.com/favicon.ico"),
+            iconAddresses(html, "https://a.com/p/page"),
+        )
+    }
+
+    @Test fun `a point drawn on the leaning plate is found again`() {
+        val plate = HexPlate(110f, Offset(.3f, -.2f), 6000f)
+        for (p in listOf(Offset.Zero, Offset(600f, 1000f), Offset(-600f, -1000f))) {
+            val back = plate.unproject(plate.project(p.x, p.y, 110f * BLOCK_HEIGHT))
+            assertTrue("$p came back as $back", (back - p).getDistance() < 1f)
+        }
+    }
+
+    @Test fun `each hexagon is found where it is drawn, leaning or not`() {
+        for (lean in listOf(Offset.Zero, Offset(1f, 0f), Offset(-.7f, -.7f), Offset(0f, 1f))) {
+            val plate = HexPlate(100f, lean)
+            for (slot in 0 until HOME_SLOTS) {
+                val c = plate.center(slot)
+                assertEquals(slot, plate.slotAt(plate.project(c.x, c.y, 42f), 42f))
+            }
+            assertNull(plate.slotAt(plate.project(0f, 0f, 21f), 42f))
+        }
+        assertNull(HexPlate(100f).slotAt(Offset(400f, 0f), 42f))
+    }
+
+    @Test fun `height shows at the bottom at rest and the tops lean toward the finger`() {
+        val rest = HexPlate(100f)
+        assertTrue(rest.project(0f, 0f, 42f).y < rest.project(0f, 0f, 0f).y)
+        val right = HexPlate(100f, Offset(1f, 0f))
+        assertTrue(right.project(0f, 0f, 42f).x > right.project(0f, 0f, 0f).x)
+    }
+
+    @Test fun `a widget covers its cells, and only fits where they are free`() {
+        val bar = FieldItem.Widget(WidgetKind.Search, 4, false)
+        val field = Field().put(Cell(0, 0), Tile.App("a"))
+        val placed = field.putWidget(Cell(0, 0), bar)!!
+        val at = placed.widgets.single().first
+        assertEquals(Tile.App("a"), placed.tile(Cell(0, 0)))
+        assertEquals(4, bar.cells(at).size)
+        for (cell in bar.cells(at)) assertEquals(at, placed.owner(cell))
+        assertEquals(placed, placed.paint(bar.cells(at).last(), 0, 5))
+        assertEquals(placed, Field.fromJson(placed.toJson()))
+        assertEquals(field, placed.remove(at))
+        // Covering part of it with an app takes the whole widget away.
+        assertTrue(placed.put(bar.cells(at).last(), Tile.App("b")).widgets.isEmpty())
+        val full = Cell.all.filter { it.q % 2 == 0 }.fold(Field()) { f, c -> f.put(c, Tile.App("a")) }
+        assertNull(full.putWidget(Cell(0, 0), bar))
+    }
+
+    @Test fun `searches and addresses are told apart`() {
+        assertEquals("https://wikipedia.org", searchAddress("Google", "wikipedia.org"))
+        val search = searchAddress("Google", "cats & dogs")
+        assertTrue(search, search.startsWith("https://www.google.com/search?q=cats") && "%26" in search)
+        assertTrue(searchAddress(null, "x y").startsWith("https://"))
+    }
+
+    @Test fun `to-do lists, countdowns and months`() {
+        val tasks = listOf(Task("a", true), Task("- b", false))
+        assertEquals(tasks, readTasks(writeTasks(tasks)))
+        assertEquals(emptyList<Task>(), readTasks(null))
+        val today = java.time.LocalDate.of(2026, 12, 31)
+        assertNull(countdown("nope", today))
+        println(listOf("2026-12-31", "2027-01-01", "2027-01-10", "2026-12-30").map { countdown(it, today) })
+        val rows = monthRows(java.time.YearMonth.of(2027, 2), java.time.DayOfWeek.MONDAY)
+        assertEquals((1..28).toList(), rows.flatten().filterNotNull())
+        assertEquals(1, rows[0][0])
+    }
+
+    @Test fun `a forecast is read`() {
+        val weather = readForecast("Nicosia", """{"current":{"temperature_2m":10.4,"weather_code":3},"daily":{"temperature_2m_max":[15.0],"temperature_2m_min":[5.5]}}""")
+        assertEquals(Weather("Nicosia", 10.4, 15.0, 5.5, 3), weather)
+        assertEquals("10°", degrees(10.4, false))
+        assertEquals("50°", degrees(10.0, true))
+    }
+
+    @Test fun `repositories and builds are read, missing parts and all`() {
+        val repos = readRepos("""[{"full_name":"a/b","description":null,"private":true,"language":null,"pushed_at":null}]""")
+        assertEquals(listOf(Repo("a/b", "", true, "", "")), repos)
+        assertEquals(repos, readRepos(writeRepos(repos)))
+        assertEquals(Builds(null, null, null, null), readBuilds(null, null))
+        assertEquals(Builds("CI is running", "p", "v1", null), readBuilds("""{"workflow_runs":[{"name":"CI","status":"in_progress","conclusion":null,"html_url":"p"}]}""", """{"tag_name":"v1","assets":[]}"""))
+        assertEquals("claude://code/abc", chatLink(" claude://code/abc"))
+        assertNull(chatLink("https://example.com"))
+    }
+}

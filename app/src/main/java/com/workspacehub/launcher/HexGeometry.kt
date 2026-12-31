@@ -1,0 +1,86 @@
+package com.workspacehub.launcher
+
+import androidx.compose.ui.geometry.Offset
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** A block's height, as a share of the hexagon's radius. */
+const val BLOCK_HEIGHT = .42f
+
+/**
+ * A plate of hexagons in simple 3D. Positions are relative to the middle of the screen, in pixels,
+ * with z pointing out of it. [lean] runs from -1 to 1 on each axis: which way the plate tips.
+ * [eye] is how far away it is seen from; nearer looks more dramatic.
+ */
+class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val eye: Float = radius * 9) {
+    private val sinX = sin(lean.x * MAX_LEAN)
+    private val cosX = cos(lean.x * MAX_LEAN)
+    private val sinY = sin(lean.y * MAX_LEAN)
+    private val cosY = cos(lean.y * MAX_LEAN)
+
+    fun center(slot: Int): Offset {
+        val angle = (30 + 60 * slot) * RAD
+        val distance = radius * sqrt(3f) * GAP
+        return Offset(distance * sin(angle), -distance * cos(angle))
+    }
+
+    /**
+     * Where a point lands on screen. A block's top face keeps its true place and its foot shows
+     * below, like a keycap.
+     */
+    fun project(x: Float, y: Float, z: Float): Offset {
+        val y0 = y - (z - radius * BLOCK_HEIGHT) * RISE
+        val x1 = x * cosX + z * sinX
+        val z1 = -x * sinX + z * cosX
+        val y1 = y0 * cosY + z1 * sinY
+        val z2 = -y0 * sinY + z1 * cosY
+        val scale = eye / (eye - z2)
+        return Offset((x1 + lean.x * radius * SHIFT) * scale, (y1 + lean.y * radius * SHIFT) * scale)
+    }
+
+    /** The point on the plate's top face that is drawn at [screen]. */
+    fun unproject(screen: Offset): Offset {
+        var p = screen
+        // The lean is slight, so nudging by the leftover error closes in within a few rounds.
+        repeat(6) { p += screen - project(p.x, p.y, radius * BLOCK_HEIGHT) }
+        return p
+    }
+
+    /** The home slot under [point] as drawn right now, or null for the center and the space outside. */
+    fun slotAt(point: Offset, height: Float): Int? = (0 until HOME_SLOTS).firstOrNull { slot ->
+        val c = center(slot)
+        val d = point - project(c.x, c.y, height * .75f)
+        val x = abs(d.x)
+        // A little larger than the drawn hexagon, so edges are forgiving.
+        val r = radius * 1.06f
+        x <= r * sqrt(3f) / 2 && abs(d.y) <= r - x / sqrt(3f)
+    }
+
+    companion object {
+        private const val RAD = (PI / 180).toFloat()
+        private const val MAX_LEAN = 17 * RAD
+        const val GAP = 1.09f
+        private const val RISE = .8f
+        private const val SHIFT = .16f
+
+        /** A unit pointy-top hexagon with rounded corners, as points in order around the edge. */
+        val outline: List<Offset> = roundCorners(List(6) { Offset(sin(60 * it * RAD), -cos(60 * it * RAD)) })
+    }
+}
+
+/** Replaces each corner of a closed shape with a small curve. */
+fun roundCorners(points: List<Offset>): List<Offset> = buildList {
+    val corner = .17f
+    for (i in points.indices) {
+        val p = points[i]
+        val a = p + (points[(i + points.size - 1) % points.size] - p) * corner
+        val b = p + (points[(i + 1) % points.size] - p) * corner
+        for (step in 0..6) {
+            val t = step / 6f
+            add(a * ((1 - t) * (1 - t)) + p * (2 * t * (1 - t)) + b * (t * t))
+        }
+    }
+}

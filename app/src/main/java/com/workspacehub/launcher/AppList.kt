@@ -1,0 +1,116 @@
+package com.workspacehub.launcher
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+val HexShape = GenericShape { size, _ ->
+    HexPlate.outline.forEachIndexed { i, p ->
+        val x = size.width / 2 * (1 + p.x)
+        val y = size.height / 2 * (1 + p.y)
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
+    }
+    close()
+}
+
+/** Every installed app with a search box. [onLink] adds rows for a website or a Claude artifact, and [onWidget] one for widgets. */
+@Composable
+fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, onLink: ((Tile.Link, Bitmap?) -> Unit)?, onWidget: ((WidgetKind) -> Unit)? = null, onClose: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var linking by remember { mutableStateOf<Boolean?>(null) } // True for an artifact, false for a website.
+    val results = remember(apps, query) { searchApps(apps.orEmpty(), query) }
+    val list = rememberLazyListState()
+    LaunchedEffect(query) { list.scrollToItem(0) }
+
+    var widgets by remember { mutableStateOf(false) }
+    if (widgets && onWidget != null) return WidgetList(onWidget) { widgets = false }
+    val artifact = linking
+    if (artifact != null && onLink != null) {
+        LinkForm(artifact, old = null, oldIcon = null, onSave = onLink, onBack = { linking = null })
+        return
+    }
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        TitleRow(title, "Back to home", onClose)
+        TextField(
+            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            placeholder = { Text("Search apps") },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") }
+            },
+            singleLine = true, shape = CircleShape,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { if (query.isNotBlank()) results.firstOrNull()?.let(onPick) }),
+            colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+        )
+        LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (onWidget != null && query.isBlank()) item(key = "widget") {
+                ListRow("Widget", { widgets = true }) {
+                    Box(Modifier.fillMaxSize().background(Color(SLATE)), Alignment.Center) { Icon(painterResource(R.drawable.ic_add), null) }
+                }
+            }
+            if (onLink != null && query.isBlank()) items(listOf("Website" to false, "Claude artifact" to true)) { (label, artifact) ->
+                ListRow(label, { linking = artifact }) {
+                    Box(Modifier.fillMaxSize().background(Color(if (artifact) CLAY else WebsiteBlue)), Alignment.Center) {
+                        Icon(painterResource(R.drawable.ic_add), null)
+                    }
+                }
+            }
+            items(results, key = { it.key }) { app ->
+                ListRow(app.label, { onPick(app) }) {
+                    val icon = app.icon
+                    if (icon != null) Image(remember(icon) { icon.bitmap.asImageBitmap() }, null, Modifier.fillMaxSize())
+                    else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest))
+                }
+            }
+            if (results.isEmpty()) item(key = "none") {
+                Text(
+                    when {
+                        apps == null -> "Reading your apps…"
+                        query.isBlank() -> "No apps found on this phone."
+                        else -> "No app matches “${query.trim()}”."
+                    },
+                    Modifier.padding(24.dp), MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun TitleRow(title: String, backLabel: String, onBack: () -> Unit) =
+    Row(Modifier.height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), backLabel) }
+        Text(title, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.titleLarge)
+    }
+
+@Composable
+private fun ListRow(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) = Row(
+    Modifier.clickable(role = Role.Button, onClick = onClick).fillMaxWidth().padding(horizontal = 24.dp, vertical = 9.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Box(Modifier.size(44.dp).clip(HexShape)) { icon() }
+    Text(label, Modifier.padding(start = 18.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+}

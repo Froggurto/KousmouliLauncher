@@ -1,0 +1,164 @@
+package com.workspacehub.launcher
+
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.center
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.WeakHashMap
+import kotlin.math.sqrt
+
+/** Draws hexagons, reusing its objects so that animation doesn't churn memory. */
+class HexPainter {
+    private val path = Path()
+    private val wall = Path()
+    private val matrix = Matrix()
+    private val face = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val shaders = WeakHashMap<HexIcon, BitmapShader>()
+
+    private fun ring(plate: HexPlate, at: Offset, z: Float, shape: List<Offset>, scale: Float): List<Offset> =
+        shape.map { plate.project(at.x + it.x * scale, at.y + it.y * scale, z) }
+
+    private fun Path.trace(points: List<Offset>, center: Offset) {
+        rewind()
+        points.forEachIndexed { i, p ->
+            if (i == 0) moveTo(center.x + p.x, center.y + p.y) else lineTo(center.x + p.x, center.y + p.y)
+        }
+        close()
+    }
+
+    /** An empty hexagon, level with the blocks' top faces. */
+    fun outline(scope: DrawScope, plate: HexPlate, at: Offset, color: Color) = with(scope) {
+        path.trace(ring(plate, at, plate.radius * BLOCK_HEIGHT, HexPlate.outline, plate.radius * .97f), size.center)
+        drawPath(path, Color.White.copy(alpha = .015f))
+        drawPath(path, color, style = Stroke(1.2.dp.toPx()))
+    }
+
+    /** Whatever [tile] is, as a block. */
+    fun tile(scope: DrawScope, plate: HexPlate, at: Offset, lift: Float, tile: Tile, icons: Map<String, HexIcon>, measurer: TextMeasurer) {
+        val icon = tile.iconKey?.let(icons::get)
+        val color = icon?.color ?: if (tile is Tile.Link) Color(tile.color) else Color(0xFF30353B)
+        block(scope, plate, at, lift, color, icon)
+        if (icon == null && tile is Tile.Link) with(scope) {
+            val ink = if (color.luminance() > .6f) Color.Black else Color.White
+            val drawn = measurer.measure(tile.name.take(1).uppercase(), TextStyle(ink, (plate.radius * .8f / density / fontScale).sp, FontWeight.Medium))
+            val middle = size.center + plate.project(at.x, at.y, topOf(plate, lift))
+            drawText(drawn, topLeft = middle - Offset(drawn.size.width / 2f, drawn.size.height / 2f))
+        }
+    }
+
+    private fun topOf(plate: HexPlate, lift: Float) = plate.radius * BLOCK_HEIGHT * (1 + lift * .55f)
+
+    /**
+     * A solid block with [picture], or plain [color], on its top face. [shape] is its outline,
+     * clockwise, where [scale] pixels make one unit.
+     */
+    fun block(
+        scope: DrawScope, plate: HexPlate, at: Offset, lift: Float, color: Color, picture: HexIcon?,
+        shape: List<Offset> = HexPlate.outline, scale: Float = plate.radius,
+    ) = with(scope) {
+        val r = plate.radius
+        val top = topOf(plate, lift)
+        val base = ring(plate, at, 0f, shape, scale)
+        val rim = ring(plate, at, top, shape, scale)
+        val c = size.center
+
+        val left = shape.minOf { it.x } * scale
+        val right = shape.maxOf { it.x } * scale
+        val high = shape.minOf { it.y } * scale
+        val low = shape.maxOf { it.y } * scale
+
+        // A faint pool of the block's own color on the black around it.
+        val foot = c + plate.project(at.x + (left + right) / 2, at.y + (high + low) / 2 + r * .35f, 0f)
+        val glow = color.copy(alpha = .22f + .12f * lift.coerceIn(0f, 1f))
+        val reach = Offset((right - left) / 2 + r * .6f, (low - high) / 2 + r * .45f)
+        withTransform({ scale(reach.x / reach.y, 1f, foot) }) {
+            drawCircle(Brush.radialGradient(listOf(glow, Color.Transparent), foot, reach.y), reach.y, foot)
+        }
+
+        // Sides: one thin strip per outline step, lit from the upper left. Very dark icons get
+        // lighter sides, or the height would vanish against the black.
+        val side = if (color.red + color.green + color.blue < .6f) lerp(color, Color(0xFF9AA3AD), .3f) else color
+        for (i in rim.indices) {
+            val next = (i + 1) % rim.size
+            val edge = rim[next] - rim[i]
+            val drop = base[i] - rim[i]
+            if (edge.x * drop.y - edge.y * drop.x >= 0) continue // Faces away.
+            val spill = edge / edge.getDistance() * 1.5f // Overlap the next strip so no hairline shows between them.
+            wall.trace(listOf(rim[i], rim[next] + spill, base[next] + spill, base[i]), c)
+            val step = (shape[next] - shape[i]).let { it / it.getDistance() }
+            drawPath(wall, lerp(Color.Black, side, .6f - step.y * .2f + step.x * .08f))
+        }
+
+        path.trace(rim, c)
+        if (picture != null) drawIntoCanvas { canvas ->
+            val shader = shaders.getOrPut(picture) { BitmapShader(picture.bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+            // Crop the picture evenly to the block's proportions.
+            val w = picture.bitmap.width.toFloat()
+            val h = picture.bitmap.height.toFloat()
+            val fit = minOf(w / (right - left), h / (low - high))
+            val x = (w - (right - left) * fit) / 2
+            val y = (h - (low - high) * fit) / 2
+            // A single hexagon's picture was drawn as a square around it, not cropped to its sides.
+            val sides = if (shape === HexPlate.outline) floatArrayOf(-r, -r, r, r) else floatArrayOf(left, high, right, low)
+            val from = if (shape === HexPlate.outline) floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h) else floatArrayOf(x, y, w - x, y, w - x, h - y, x, h - y)
+            val to = listOf(sides[0] to sides[1], sides[2] to sides[1], sides[2] to sides[3], sides[0] to sides[3])
+                .flatMap { (px, py) -> (c + plate.project(at.x + px, at.y + py, top)).let { listOf(it.x, it.y) } }
+            matrix.setPolyToPoly(from, 0, to.toFloatArray(), 0, 4)
+            shader.setLocalMatrix(matrix)
+            face.shader = shader
+            canvas.nativeCanvas.drawPath(path.asAndroidPath(), face)
+        } else drawPath(path, color)
+
+        // Light catching the upper edge.
+        val y = c.y + plate.project(at.x, at.y, top).y
+        val shine = listOf(Color.White.copy(alpha = .55f), Color.White.copy(alpha = .08f))
+        drawPath(path, Brush.verticalGradient(shine, y + high, y + low * .7f), style = Stroke(1.2.dp.toPx()))
+    }
+}
+
+/** The outline of several joined hexagons as one rounded shape, clockwise, in units of the cell radius. */
+fun joinedOutline(cells: List<Cell>, from: Cell): List<Offset> = outlines.getOrPut(cells.map { Cell(it.q - from.q, it.r - from.r) }) {
+    val set = cells.toSet()
+    val sides = cells.flatMap { cell ->
+        (0 until 6).filter { cell.neighbor(it) !in set }.map { i ->
+            val center = cell.center - from.center
+            center + corners[i] to center + corners[(i + 1) % 6]
+        }
+    }.toMutableList()
+    // Follow the outer sides end to end. They were found hexagon by hexagon, so in no useful order.
+    val loop = mutableListOf(sides.removeAt(0))
+    while (sides.isNotEmpty()) loop += sides.removeAt(sides.indices.minBy { (sides[it].first - loop.last().second).getDistanceSquared() })
+    val points = loop.map { it.first }
+    fun unit(p: Offset) = p / p.getDistance()
+    fun outward(a: Offset, b: Offset) = unit(b - a).let { Offset(it.y, -it.x) }
+    // Pull in by the same gap that separate hexagons leave.
+    val gap = (1 - 1 / HexPlate.GAP) * sqrt(3f) / 2
+    val inner = points.indices.map { i ->
+        val before = outward(points[(i + points.size - 1) % points.size], points[i])
+        val after = outward(points[i], points[(i + 1) % points.size])
+        points[i] - (before + after) / (1 + before.x * after.x + before.y * after.y) * gap
+    }
+    roundCorners(inner)
+}
+
+private val outlines = HashMap<List<Cell>, List<Offset>>()
