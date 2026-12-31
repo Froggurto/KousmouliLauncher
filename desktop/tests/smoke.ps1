@@ -93,19 +93,24 @@ if ($app.HasExited) { throw 'It did not survive Explorer restarting' }
 Stop-Process $app
 
 # Again with a wallpaper and real apps around the middle.
-$start = Get-StartApps; $at = @(@(0,-1), @(1,-1), @(-1,0), @(1,0), @(-1,1), @(0,1), @(-3,1), @(2,-2)); $items = @(); $i = 0
+$start = Get-StartApps; $at = @(@(0,0), @(0,-1), @(1,-1), @(-1,0), @(1,0), @(-1,1), @(0,1), @(-3,1)); $items = @(); $i = 0
 foreach ($name in 'Calculator', 'Google Chrome', 'Firefox', 'Git Bash', 'Visual Studio*', 'File Explorer', '7-Zip File Manager', 'Paint') {
   $found = $start | Where-Object { $_.Name -like $name } | Select-Object -First 1
   if ($found) { $items += @{ q = $at[$i][0]; r = $at[$i][1]; tile = @{ kind = 'App'; name = $found.Name; target = $found.AppID } }; $i++ }
 }
+# One painted underneath, one with a larger logo, and a folder, files and a website.
+$items[1].paint = 4293216333; $items[2].paint = 4293216333; $items += @{ q = 2; r = -1; paint = 4293216333 }
+$items[4].tile.size = 1.4
+New-Item -ItemType Directory -Force C:\Games | Out-Null; 'a' | Set-Content C:\Games\budget.xlsx; 'a' | Set-Content C:\Games\notes.pdf
+$items += @{ q = 3; r = -2; tile = @{ kind = 'Path'; name = 'Games'; target = 'C:\Games' } }, @{ q = 4; r = -2; tile = @{ kind = 'Path'; name = 'budget'; target = 'C:\Games\budget.xlsx' } }, @{ q = 3; r = -1; tile = @{ kind = 'Path'; name = 'notes'; target = 'C:\Games\notes.pdf' } }, @{ q = -3; r = 2; tile = @{ kind = 'Website'; name = 'GitHub'; target = 'https://github.com/' } }
 @{ version = 1; settings = @{ background = 'Windows'; dim = .1; hexSize = 58 }; workspaces = @(); fields = @{ home = $items } } | ConvertTo-Json -Depth 8 | Set-Content "$env:APPDATA\WorkspaceHub\hub.json"
 Remove-Item $log
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $app = Start-Process $Exe -PassThru
 for ($i = 0; $i -lt 40 -and -not ((Test-Path $log) -and (Select-String -Quiet 'Found' $log)); $i++) { Start-Sleep 1 }
 Clear-Warnings
-[W]::SetCursorPos(466, 255); Start-Sleep 2; Shot 'windows-8-wallpaper'
-$was = (Get-Process).Count; [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 7
+[W]::SetCursorPos(512, 386); Start-Sleep 3; Shot 'windows-8-wallpaper'
+$was = (Get-Process).Count; [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 350; Shot 'windows-8b-wave'; Start-Sleep 7
 Shot 'windows-9-opened-app'
 "After clicking an app, front to back:"; Show-Stack
 Get-Content $log

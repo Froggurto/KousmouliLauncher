@@ -8,6 +8,32 @@ public sealed record Look(SKColor Surface, SKColor Raised, SKColor Ink, SKColor 
     public static readonly Look Black = new(
         new(0x0E, 0x10, 0x12), new(0x22, 0x26, 0x2B), new(0xE9, 0xEC, 0xEF), new(0x98, 0xA1, 0xAB), new(0xE9, 0xEC, 0xEF), SKColors.White, false);
 
+    const int Across = 48, Down = 27;
+    SKColor[] _places = [];
+
+    /// <summary>A line color that belongs to one spot of the background picture: the same hue, clearly lighter or darker.</summary>
+    public SKColor Outline(float x, float y, float width, float height)
+    {
+        if (_places.Length == 0) return GridInk;
+        return _places[Math.Clamp((int)(y / height * Down), 0, Down - 1) * Across + Math.Clamp((int)(x / width * Across), 0, Across - 1)];
+    }
+
+    /// <summary>Works out the outline colors for a picture that fills a screen of these proportions.</summary>
+    public Look On(SKImage picture, double dim, double shape)
+    {
+        // The same crop as when it is drawn.
+        double w = Math.Min(picture.Width, picture.Height * shape), h = w / shape;
+        using var small = new SKBitmap(new SKImageInfo(Across, Down));
+        using (var canvas = new SKCanvas(small))
+        using (var paint = new SKPaint { FilterQuality = SKFilterQuality.Medium })
+            canvas.DrawImage(picture, SKRect.Create((float)(picture.Width - w) / 2, (float)(picture.Height - h) / 2, (float)w, (float)h), SKRect.Create(Across, Down), paint);
+        return this with { _places = [.. small.Pixels.Select(p =>
+        {
+            Mix(p, SKColors.Black, (float)dim).ToHsl(out var hue, out var s, out var l);
+            return SKColor.FromHsl(hue, Math.Min(s * 1.1f, 90), l > 62 ? l - 34 : l + 30);
+        })] };
+    }
+
     public static Look From(SKBitmap picture, double dim)
     {
         using var small = picture.Resize(new SKImageInfo(32, 32, SKColorType.Bgra8888), SKFilterQuality.Medium);
@@ -52,112 +78,4 @@ public sealed record Look(SKColor Surface, SKColor Raised, SKColor Ink, SKColor 
         ("White", 0xFFF2F4F6), ("Gray", 0xFF7C8792), ("Red", 0xFFE5574B), ("Orange", 0xFFF08A3C), ("Yellow", 0xFFF2C84B),
         ("Green", 0xFF3DBB6C), ("Teal", 0xFF35B5B0), ("Blue", 0xFF3E8EF0), ("Purple", 0xFF8B5CF0), ("Pink", 0xFFEA6BAE),
     ];
-}
-
-/// <summary>A picture for the top of a block, drawn on a square around the hexagon, and the color of its sides.</summary>
-public sealed record Art(SKImage Image, SKColor Side)
-{
-    public const int Size = 256;
-
-    public static Art Letter(string name, SKColor color)
-    {
-        using var surface = SKSurface.Create(new SKImageInfo(Size, Size));
-        surface.Canvas.Clear(color);
-        var letter = name.EnumerateRunes().FirstOrDefault(r => System.Text.Rune.IsLetterOrDigit(r), new('?')).ToString().ToUpperInvariant();
-        using var face = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold);
-        using var paint = new SKPaint { IsAntialias = true, Typeface = face, TextSize = Size * .42f, Color = Look.Light(color) > .5f ? SKColors.Black : SKColors.White, TextAlign = SKTextAlign.Center };
-        SKRect box = default;
-        paint.MeasureText(letter, ref box);
-        surface.Canvas.DrawText(letter, Size / 2f, Size / 2f - box.MidY, paint);
-        return new(surface.Snapshot(), color);
-    }
-
-    /// <summary>
-    /// Fits an icon to the hexagon. Icons that can cover it are enlarged until they do, with no border.
-    /// Free shapes would lose too much that way, so they sit on a plate in their own color.
-    /// </summary>
-    public static Art FromIcon(SKBitmap icon)
-    {
-        var solid = Bounds(icon);
-        if (solid.IsEmpty) return Letter("?", new(0x30, 0x35, 0x3B));
-        float cx = solid.MidX, cy = solid.MidY, half = Math.Max(solid.Width, solid.Height) / 2f;
-        var color = Average(icon);
-
-        // reach: how many icon pixels the hexagon's radius spans. Smaller means more enlarged.
-        float? covers = null;
-        for (var reach = half * 1.02f; reach >= half * .8f; reach -= half * .02f)
-            if (Covered(icon, cx, cy, reach)) { covers = reach; break; }
-
-        using var surface = SKSurface.Create(new SKImageInfo(Size, Size));
-        var canvas = surface.Canvas;
-        using var paint = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.High };
-        if (covers == null)
-        {
-            // Light glyphs need a dark plate and dark glyphs a light one, or they would vanish.
-            color.ToHsl(out var h, out var s, out var l);
-            var plate = l > 72 ? SKColor.FromHsl(h, Math.Min(s, 45), 26) : l < 22 ? SKColor.FromHsl(h, Math.Min(s, 30), 80) : SKColor.FromHsl(h, Math.Min(s, 55), l > 45 ? 20 : 86);
-            canvas.Clear(plate);
-            color = plate;
-        }
-        else canvas.Clear(color);
-        var scale = Size / 2f / (covers ?? half * 1.62f);
-        canvas.Translate(Size / 2f, Size / 2f);
-        canvas.Scale(scale);
-        canvas.DrawBitmap(icon, -cx, -cy, paint);
-        return new(surface.Snapshot(), color);
-    }
-
-    /// <summary>Whether a large picture is really a small icon in the middle of an empty frame.</summary>
-    public static bool IsPadded(SKBitmap icon)
-    {
-        if (icon.Width < 200) return false;
-        int around = 0, all = 0, middle = 0, half = icon.Width / 2, small = icon.Width / 8 + 2;
-        var pixels = icon.Pixels;
-        for (var y = 0; y < icon.Height; y++)
-            for (var x = 0; x < icon.Width; x++)
-            {
-                var full = pixels[y * icon.Width + x].Alpha > 40;
-                if (Math.Abs(x - half) <= small && Math.Abs(y - half) <= small) middle += full ? 1 : 0;
-                else { all++; around += full ? 1 : 0; }
-            }
-        return middle > 60 && around < all * .05;
-    }
-
-    static SKRectI Bounds(SKBitmap icon)
-    {
-        int left = icon.Width, top = icon.Height, right = 0, bottom = 0;
-        var pixels = icon.Pixels;
-        for (var y = 0; y < icon.Height; y++)
-            for (var x = 0; x < icon.Width; x++)
-                if (pixels[y * icon.Width + x].Alpha > 40)
-                    (left, top, right, bottom) = (Math.Min(left, x), Math.Min(top, y), Math.Max(right, x + 1), Math.Max(bottom, y + 1));
-        return right > left ? new(left, top, right, bottom) : SKRectI.Empty;
-    }
-
-    static bool Covered(SKBitmap icon, float cx, float cy, float reach)
-    {
-        int seen = 0, full = 0;
-        for (var y = -.98f; y <= 1; y += .07f)
-            for (var x = -.85f; x <= .85f; x += .07f)
-            {
-                if (!Hex.Contains(new(x, y), .98f)) continue;
-                seen++;
-                int px = (int)(cx + x * reach), py = (int)(cy + y * reach);
-                if (px >= 0 && py >= 0 && px < icon.Width && py < icon.Height && icon.GetPixel(px, py).Alpha > 200) full++;
-            }
-        return full >= seen * .97f;
-    }
-
-    static SKColor Average(SKBitmap icon)
-    {
-        double r = 0, g = 0, b = 0, sum = .001;
-        foreach (var p in icon.Pixels)
-        {
-            if (p.Alpha < 128) continue;
-            p.ToHsl(out _, out var s, out _);
-            var weight = .15 + s / 100; // Colorful pixels say more about an icon than white ones.
-            (r, g, b, sum) = (r + p.Red * weight, g + p.Green * weight, b + p.Blue * weight, sum + weight);
-        }
-        return new((byte)(r / sum), (byte)(g / sum), (byte)(b / sum));
-    }
 }

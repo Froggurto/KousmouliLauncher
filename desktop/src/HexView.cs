@@ -18,18 +18,19 @@ namespace WorkspaceHub;
 public sealed class HexView : Control
 {
     public Field Field { get => field; set { field = value; InvalidateVisual(); } } = new();
-    public ImmutableDictionary<string, Art> Arts { get => field; set { field = value; InvalidateVisual(); } } = ImmutableDictionary<string, Art>.Empty;
+    public ImmutableDictionary<string, Logo> Logos { get => field; set { field = value; InvalidateVisual(); } } = ImmutableDictionary<string, Logo>.Empty;
     public Look Look { get => field; set { field = value; InvalidateVisual(); } } = Look.Black;
     public SKImage? Backdrop { get => field; set { field = value; InvalidateVisual(); } }
     public float Dim { get => field; set { field = value; InvalidateVisual(); } }
 
-    /// <summary>The home screen: fixed in place, with a blank hexagon in the middle.</summary>
+    /// <summary>The home screen: fixed in place.</summary>
     public bool Home { get => field; set { field = value; InvalidateVisual(); } }
     /// <summary>Shows every name and only the hexagons that hold something. For choosing an app.</summary>
     public bool Gallery { get; set; }
     /// <summary>The size of a grid hexagon before zooming.</summary>
     public double HexSize { get => field; set { field = value; InvalidateVisual(); } } = 62;
-    public double Slope { get => field; set { field = value; InvalidateVisual(); } } = 2.3;
+    /// <summary>How much higher the ground stands at the top of the screen. 0 is flat.</summary>
+    public double Rise { get => field; set { field = value; InvalidateVisual(); } }
     /// <summary>Space kept free at the edges, for the bar and the taskbar.</summary>
     public Thickness Inset { get => field; set { field = value; InvalidateVisual(); } }
     /// <summary>Waiting for a hexagon to be picked, so the grid brightens.</summary>
@@ -82,14 +83,47 @@ public sealed class HexView : Control
         _hold.Tick += (_, _) =>
         {
             _hold.Stop();
-            if (_press != Press.Waiting || _downCell is not { } cell || Choosing || Gallery) return;
+            if (_press != Press.Waiting || _downCell is not { } cell || Choosing) return;
             _press = Press.Done;
             Ask(cell);
         };
     }
 
+    // --- Waves ---
+
+    sealed class Wave { public float X, Y, Strength, Age; }
+
+    const float WaveSeconds = 1.9f;
+    readonly List<Wave> _waves = [];
+    Point _lastWave;
+
+    public int Waves => _waves.Count;
+
+    /// <summary>Sends a ripple out from a point, in pixels from the middle of the screen.</summary>
+    void Ripple(float x, float y, float strength)
+    {
+        if (Paused) return;
+        if (_waves.Count >= 9) _waves.Remove(_waves.MinBy(w => w.Strength * (1 - w.Age / WaveSeconds))!);
+        _waves.Add(new() { X = x, Y = y, Strength = strength });
+        Run();
+    }
+
+    /// <summary>How far the waves push a spot up or down right now, about -1 to 1.</summary>
+    float Crest(float x, float y, float unit)
+    {
+        var sum = 0f;
+        foreach (var wave in _waves)
+        {
+            float dx = (x - wave.X) / unit, dy = (y - wave.Y) / unit;
+            var behind = MathF.Sqrt(dx * dx + dy * dy) - wave.Age * 8;
+            // One swell with a dip on each side of it, fading as it spreads.
+            if (Math.Abs(behind) < 5) sum += wave.Strength * MathF.Pow(1 - wave.Age / WaveSeconds, .9f) * MathF.Cos(behind * 1.15f) * MathF.Exp(-behind * behind * .3f);
+        }
+        return Math.Clamp(sum, -1.3f, 1.3f);
+    }
+
     /// <summary>Whether anything is still moving.</summary>
-    public bool Moving => !(_leanX.Resting && _leanY.Resting && _swell.Resting && _nearX.Resting && _nearY.Resting && _lifts.Values.All(l => l.Resting));
+    public bool Moving => _waves.Count > 0 || !(_leanX.Resting && _leanY.Resting && _swell.Resting && _nearX.Resting && _nearY.Resting && _lifts.Values.All(l => l.Resting));
 
     float Unit => (float)((Home ? Fitted() : HexSize) * Zoom);
     (Field, double, double, Thickness, Size) _fitFor;
@@ -98,12 +132,12 @@ public sealed class HexView : Control
     /// <summary>The home screen can't be moved, so its hexagons shrink if the screen is too small to show every tile.</summary>
     double Fitted()
     {
-        var now = (Field, HexSize, Slope, Inset, Bounds.Size);
+        var now = (Field, HexSize, Rise, Inset, Bounds.Size);
         if (_fitFor == now) return _fit;
         _fitFor = now;
         for (_fit = HexSize; _fit > 24; _fit *= .97)
         {
-            var t = new Terrain((float)Bounds.Width, (float)Bounds.Height, (float)_fit, default, (float)Slope);
+            var t = new Terrain((float)Bounds.Width, (float)Bounds.Height, (float)_fit, default, (float)Rise);
             if (Field.Items.Where(i => i.Value.Tile != null).All(i => Clear(t, i.Key))) break;
         }
         return _fit;
@@ -113,7 +147,7 @@ public sealed class HexView : Control
     bool Clear(in Terrain t, Cell cell)
     {
         float x = cell.Center.X * t.Unit + Origin.X, y = cell.Center.Y * t.Unit + Origin.Y, r = t.Radius;
-        var p = t.Project(x, y, t.Ground(cell, x, y) + t.Block(y));
+        var p = t.Project(x, y, t.Ground(cell, x, y) + t.Block);
         return p.X - r * .8f >= Inset.Left - t.Width / 2 && p.X + r * .8f <= t.Width / 2 - Inset.Right
             && p.Y - r * .97f >= Inset.Top - t.Height / 2 && p.Y + r * 1.1f <= t.Height / 2 - Inset.Bottom;
     }
@@ -130,13 +164,14 @@ public sealed class HexView : Control
         _nearX.Snap(_nearX.Target);
         _nearY.Snap(_nearY.Target);
         _lifts.Clear();
+        _waves.Clear();
     }
 
     // --- Where things are ---
 
     SKPoint Origin => new((float)((Inset.Left - Inset.Right) / 2 + Pan.X), (float)((Inset.Top - Inset.Bottom) / 2 + Pan.Y));
 
-    Terrain Terrain() => new((float)Bounds.Width, (float)Bounds.Height, Unit, new(_leanX.Value, _leanY.Value), (float)Slope);
+    Terrain Terrain() => new((float)Bounds.Width, (float)Bounds.Height, Unit, new(_leanX.Value, _leanY.Value), (float)Rise);
 
     List<Spot> Layout(in Terrain t)
     {
@@ -156,9 +191,10 @@ public sealed class HexView : Control
                 if (_swell.Value > .001f)
                 {
                     float dx = (x - _nearX.Value) / u, dy = (y - _nearY.Value) / u;
-                    lift += _swell.Value * .5f * MathF.Exp(-(dx * dx + dy * dy) / 7);
+                    lift += _swell.Value * .35f * MathF.Exp(-(dx * dx + dy * dy) / 5);
                 }
-                made.Add(new(cell, x, y, t.Ground(cell, x, y), lift));
+                var crest = _waves.Count == 0 ? 0 : Crest(x, y, u);
+                made.Add(new(cell, x, y, t.Ground(cell, x, y) + t.Radius * .3f * crest, lift, crest));
             }
         }
         return made;
@@ -168,7 +204,7 @@ public sealed class HexView : Control
     {
         var terrain = Terrain();
         _spots = Layout(terrain);
-        return new(terrain, _spots, Field, Arts, Look, Backdrop, Dim, Hover, Choosing || Painting, Home,
+        return new(terrain, _spots, Field, Logos, Look, Backdrop, Dim, Hover, Choosing || Painting,
             _press == Press.Carrying ? _downCell : null, new((float)(_at.X - Bounds.Width / 2), (float)(_at.Y - Bounds.Height / 2)), Gallery);
     }
 
@@ -183,13 +219,13 @@ public sealed class HexView : Control
         var close = float.MaxValue;
         foreach (var spot in _spots)
         {
-            var top = spot.Ground + (Field.Tile(spot.Cell) != null ? t.Block(spot.Y) : 0);
+            var top = spot.Ground + (Field.Tile(spot.Cell) != null ? t.Block : 0);
             var d = p - t.Project(spot.X, spot.Y, top);
             if (!Hex.Contains(d, t.Unit * 1.06f) || d.LengthSquared >= close) continue;
             (found, close) = (spot.Cell, d.LengthSquared);
         }
         if (!Home || found is not { } cell || Field.Tile(cell) != null) return found;
-        return cell == default || !Clear(new((float)Bounds.Width, (float)Bounds.Height, Unit, default, (float)Slope), cell) ? null : found;
+        return !Clear(new((float)Bounds.Width, (float)Bounds.Height, Unit, default, (float)Rise), cell) ? null : found;
     }
 
     /// <summary>The middle of a hexagon's top on screen.</summary>
@@ -197,7 +233,7 @@ public sealed class HexView : Control
     {
         var t = Terrain();
         float x = cell.Center.X * Unit + Origin.X, y = cell.Center.Y * Unit + Origin.Y;
-        var p = t.Project(x, y, t.Ground(cell, x, y) + (Field.Tile(cell) != null ? t.Block(y) : 0));
+        var p = t.Project(x, y, t.Ground(cell, x, y) + (Field.Tile(cell) != null ? t.Block : 0));
         return new(p.X + Bounds.Width / 2, p.Y + Bounds.Height / 2);
     }
 
@@ -217,6 +253,12 @@ public sealed class HexView : Control
         if (_swell.Value < .01f) { _nearX.Snap(x); _nearY.Snap(y); }
         (_nearX.Target, _nearY.Target, _swell.Target) = (x, y, 1);
         SetHover(over);
+        // The mouse leaves small ripples behind as it goes.
+        if (Point.Distance(point, _lastWave) > 95)
+        {
+            _lastWave = point;
+            Ripple(x, y, .34f);
+        }
         Run();
     }
 
@@ -266,6 +308,8 @@ public sealed class HexView : Control
             spring.Step(seconds);
             if (spring.Resting && spring.Value == 0) _lifts.Remove(cell);
         }
+        foreach (var wave in _waves) wave.Age += seconds;
+        _waves.RemoveAll(w => w.Age >= WaveSeconds);
         InvalidateVisual();
     }
 
@@ -283,7 +327,7 @@ public sealed class HexView : Control
         SetHover(_downCell);
         if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed)
         {
-            if (_downCell is { } asked && !Choosing && !Gallery && !Painting) Ask(asked);
+            if (_downCell is { } asked && !Choosing && !Painting) Ask(asked);
             return;
         }
         if (Painting && _downCell is { } first && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
@@ -368,7 +412,7 @@ public sealed class HexView : Control
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        var at = Hover ?? (Home ? new Cell(0, 1) : Field.Items.Keys.OrderBy(c => c.R).ThenBy(c => c.Q).FirstOrDefault());
+        var at = Hover ?? (Home ? default : Field.Items.Keys.OrderBy(c => c.R).ThenBy(c => c.Q).FirstOrDefault());
         var first = Hover == null;
         Cell? to = e.Key switch
         {
@@ -380,12 +424,11 @@ public sealed class HexView : Control
         if (to is { } next)
         {
             if (first) next = at;
-            if (Home && next == default) next = e.Key switch { Key.Left => new(-1, 0), Key.Right => new(1, 0), Key.Up => new(1, -1), _ => new(-1, 1) };
-            if (_spots.Any(s => s.Cell == next) && (!Home || Clear(new((float)Bounds.Width, (float)Bounds.Height, Unit, default, (float)Slope), next))) SetHover(next);
+            if (_spots.Any(s => s.Cell == next) && (!Home || Clear(new((float)Bounds.Width, (float)Bounds.Height, Unit, default, (float)Rise), next))) SetHover(next);
             e.Handled = true;
         }
         else if (Hover is { } cell && e.Key is Key.Enter) { Use(cell); e.Handled = true; }
-        else if (Hover is { } asked && !Gallery && (e.Key == Key.Apps || e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift)) { Ask(asked); e.Handled = true; }
+        else if (Hover is { } asked && (e.Key == Key.Apps || e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift)) { Ask(asked); e.Handled = true; }
         if (!e.Handled) base.OnKeyDown(e);
     }
 
@@ -393,12 +436,13 @@ public sealed class HexView : Control
     {
         if (Choosing) { Picked?.Invoke(cell); return; }
         if (Painting) { Change(Field, Field.Brush(cell, BrushColor)); return; }
+        if (_spots.Find(s => s.Cell == cell) is { Cell: var c } at && c == cell) Ripple(at.X, at.Y, 1.15f);
         if (Field.Tile(cell) is { } tile) Opened?.Invoke(tile); else EmptyClicked?.Invoke();
     }
 
     void Ask(Cell cell)
     {
-        if (Field.Tile(cell) != null || Field.Paint(cell) != null) OptionsAsked?.Invoke(cell); else AddAsked?.Invoke(cell);
+        if (Gallery || Field.Tile(cell) != null || Field.Paint(cell) != null) OptionsAsked?.Invoke(cell); else AddAsked?.Invoke(cell);
     }
 
     void Change(Field before, Field after)

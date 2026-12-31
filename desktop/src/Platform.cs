@@ -9,6 +9,10 @@ public interface IPlatform
     /// <summary>The icon for an app, file or folder, or null.</summary>
     Task<SKBitmap?> Icon(Tile tile);
     void Open(Tile tile);
+    /// <summary>Whether something in the list is a console or system tool rather than an everyday app.</summary>
+    bool IsTool(Tile app) => AppList.IsTool(app);
+    /// <summary>A website's own icon, or null.</summary>
+    Task<SKBitmap?> SiteIcon(string address) => WorkspaceHub.SiteIcon.Find(address);
     string? Wallpaper();
     /// <summary>Why the launcher should hold still right now, or null.</summary>
     string? ReasonToPause(Settings settings, IntPtr window);
@@ -21,7 +25,7 @@ public class SamplePlatform : IPlatform
     static readonly string[] Names =
     [
         "Blender", "Calculator", "Calendar", "Clock", "Discord", "Excel", "File Explorer", "Firefox", "GIMP", "Google Chrome",
-        "Microsoft Edge", "Microsoft Store", "Notepad", "OBS Studio", "Outlook", "Paint", "Photos", "PowerPoint", "Settings", "Slack",
+        "Microsoft Edge", "Microsoft Store", "Node.js command prompt", "Notepad", "OBS Studio", "Outlook", "Paint", "Photos", "PowerPoint", "Settings", "Slack",
         "Snipping Tool", "Spotify", "Steam", "Task Manager", "Terminal", "Unity Hub", "Visual Studio Code", "VLC media player", "Word", "Zoom",
     ];
 
@@ -36,6 +40,8 @@ public class SamplePlatform : IPlatform
     public bool StartsWithWindows { get; set; }
     public virtual Task<IReadOnlyList<Tile>> FindApps() => Task.FromResult<IReadOnlyList<Tile>>([.. Names.Select(App)]);
     public Task<SKBitmap?> Icon(Tile tile) => Task.FromResult<SKBitmap?>(null);
+    public SKBitmap? Site { get; set; }
+    public Task<SKBitmap?> SiteIcon(string address) => Task.FromResult(Site);
     public void Open(Tile tile) => OpenedTiles.Add(tile);
     public string? Wallpaper() => null;
     public string? ReasonToPause(Settings settings, IntPtr window) => Reason;

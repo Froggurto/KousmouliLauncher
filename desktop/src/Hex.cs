@@ -80,7 +80,7 @@ public static class Hex
 
 /// <summary>
 /// The tilted landscape of hexagons. Positions are relative to the middle of the screen with z pointing out
-/// of it. Ground rises toward the top of the screen, a little unevenly, so each row stands above the one below.
+/// of it. The ground is flat unless Climb raises it toward the top of the screen, a little unevenly.
 /// </summary>
 public readonly struct Terrain
 {
@@ -95,7 +95,7 @@ public readonly struct Terrain
 
     /// <param name="unit">Radius of a grid hexagon in pixels. Drawn hexagons are a little smaller.</param>
     /// <param name="lean">Which way it tips, from -1 to 1 on each axis.</param>
-    public Terrain(float width, float height, float unit, SKPoint lean, float climb = 2.3f)
+    public Terrain(float width, float height, float unit, SKPoint lean, float climb = 0)
     {
         Climb = climb;
         (Width, Height, Unit) = (width, height, unit);
@@ -113,12 +113,12 @@ public readonly struct Terrain
     public float Ground(Cell cell, float x, float y)
     {
         var up = Up(y);
-        var wave = MathF.Sin(x / Unit * .42f + up * 2.2f) * .12f;
-        return Radius * (.2f + Climb * up + wave + cell.Noise() * .11f);
+        var uneven = MathF.Sin(x / Unit * .42f + up * 2.2f) * .12f + cell.Noise() * .11f;
+        return Radius * (.2f + Climb * up + Math.Min(Climb, 1) * uneven);
     }
 
-    /// <summary>How tall a filled hexagon stands on its ground. Slightly taller higher up.</summary>
-    public float Block(float y) => Radius * (.3f + .15f * Climb * Up(y));
+    /// <summary>How tall a filled hexagon stands on its ground.</summary>
+    public float Block => Radius * .19f;
 
     public SKPoint Project(float x, float y, float z)
     {

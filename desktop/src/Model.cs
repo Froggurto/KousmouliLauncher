@@ -6,13 +6,18 @@ namespace WorkspaceHub;
 
 public enum TileKind { App, Website, Path }
 
-/// <summary>Something a hexagon opens. Workspace names the screen to switch to when it opens, if any.</summary>
-public record Tile(TileKind Kind, string Name, string Target, uint Color = 0xFF30353B, string? Workspace = null)
+/// <summary>
+/// Something a hexagon opens. Workspace names the screen to switch to when it opens, if any. Picture is an
+/// image chosen instead of its own icon, and Size how large the logo is drawn, where 1 just fits.
+/// </summary>
+public record Tile(TileKind Kind, string Name, string Target, uint Color = 0xFF30353B, string? Workspace = null, string? Picture = null, double Size = 1)
 {
     [JsonIgnore] public string Key => $"{Kind}:{Target}";
+    /// <summary>What its picture is kept under.</summary>
+    [JsonIgnore] public string LogoKey => Picture == null ? Key : "Picture:" + Picture;
 }
 
-/// <summary>What is on one hexagon: a tile, or paint.</summary>
+/// <summary>What is on one hexagon: a tile, paint, or a tile standing on paint.</summary>
 public record Item(Tile? Tile = null, uint? Paint = null);
 
 /// <summary>Everything on one screen. Never changes in place, so undo is just keeping the old one.</summary>
@@ -23,21 +28,17 @@ public sealed class Field(ImmutableDictionary<Cell, Item>? items = null)
     public Tile? Tile(Cell cell) => Items.GetValueOrDefault(cell)?.Tile;
     public uint? Paint(Cell cell) => Items.GetValueOrDefault(cell)?.Paint;
 
-    public Field Put(Cell cell, Tile tile) => new(Items.SetItem(cell, new(tile)));
-    public Field Remove(Cell cell) => new(Items.Remove(cell));
+    Field With(Cell cell, Tile? tile, uint? paint) => new(tile == null && paint == null ? Items.Remove(cell) : Items.SetItem(cell, new(tile, paint)));
 
-    /// <summary>Paints a bare hexagon, or rubs it out. Tiles are left alone.</summary>
-    public Field Brush(Cell cell, uint? color) =>
-        Tile(cell) != null || Paint(cell) == color ? this : color == null ? Remove(cell) : new(Items.SetItem(cell, new(Paint: color)));
+    public Field Put(Cell cell, Tile tile) => With(cell, tile, Paint(cell));
+    /// <summary>Takes a tile away. The paint under it stays.</summary>
+    public Field Remove(Cell cell) => With(cell, null, Paint(cell));
+    /// <summary>Paints a hexagon, also under a tile. Null rubs the paint out.</summary>
+    public Field Brush(Cell cell, uint? color) => Paint(cell) == color ? this : With(cell, Tile(cell), color);
 
-    /// <summary>Moves a tile. If another is there, they trade places.</summary>
-    public Field Move(Cell from, Cell to)
-    {
-        if (from == to || !Items.TryGetValue(from, out var moving)) return this;
-        var left = Items.Remove(from);
-        if (Items.TryGetValue(to, out var other) && other.Tile != null) left = left.SetItem(from, other);
-        return new(left.SetItem(to, moving));
-    }
+    /// <summary>Moves a tile, not its paint. If another is there, they trade places.</summary>
+    public Field Move(Cell from, Cell to) =>
+        from == to || Tile(from) is not { } moving ? this : With(from, Tile(to), Paint(from)).With(to, moving, Paint(to));
 }
 
 public enum Background { Black, Windows, Picture }
@@ -49,7 +50,7 @@ public record Settings
     public double Dim { get; init; } = .25;
     public double HexSize { get; init; } = 62;
     /// <summary>How much higher the top of the screen stands than the bottom, in hexagon radii.</summary>
-    public double Slope { get; init; } = 2.3;
+    public double Rise { get; init; }
     public bool ActAsDesktop { get; init; } = true;
     public bool PauseWhenCovered { get; init; } = true;
     public bool PauseOnBattery { get; init; } = true;
@@ -65,8 +66,11 @@ public sealed class Hub
     public List<Workspace> Workspaces { get; } = [];
     public Dictionary<string, Field> Fields { get; } = new() { [Home] = new() };
 
+    /// <summary>Apps you hid from the list or brought back, whatever the launcher would have done by itself.</summary>
+    public Dictionary<string, bool> Hidden { get; } = [];
+
     record SavedItem(int Q, int R, Tile? Tile, uint? Paint);
-    record Saved(int Version, Settings? Settings, List<Workspace>? Workspaces, Dictionary<string, List<SavedItem>>? Fields);
+    record Saved(int Version, Settings? Settings, List<Workspace>? Workspaces, Dictionary<string, List<SavedItem>>? Fields, Dictionary<string, bool>? Hidden = null);
 
     static readonly JsonSerializerOptions Options = new()
     {
@@ -75,7 +79,7 @@ public sealed class Hub
     };
 
     public string ToJson() => JsonSerializer.Serialize(new Saved(1, Settings, Workspaces, Fields.ToDictionary(
-        f => f.Key, f => f.Value.Items.Select(i => new SavedItem(i.Key.Q, i.Key.R, i.Value.Tile, i.Value.Paint)).ToList())), Options);
+        f => f.Key, f => f.Value.Items.Select(i => new SavedItem(i.Key.Q, i.Key.R, i.Value.Tile, i.Value.Paint)).ToList()), Hidden), Options);
 
     public static Hub FromJson(string text)
     {
@@ -84,6 +88,7 @@ public sealed class Hub
         hub.Workspaces.AddRange(saved.Workspaces ?? []);
         foreach (var (id, items) in saved.Fields ?? [])
             hub.Fields[id] = new(items.GroupBy(i => new Cell(i.Q, i.R)).ToImmutableDictionary(g => g.Key, g => new Item(g.Last().Tile, g.Last().Paint)));
+        foreach (var (key, hidden) in saved.Hidden ?? []) hub.Hidden[key] = hidden;
         foreach (var workspace in hub.Workspaces) hub.Fields.TryAdd(workspace.Id, new());
         return hub;
     }

@@ -5,6 +5,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using SkiaSharp;
 using WorkspaceHub;
 using Xunit;
@@ -24,7 +25,7 @@ public class ScreenTests
 
     static readonly (string Name, int Q, int R)[] Home =
     [
-        ("Google Chrome", 0, -1), ("Spotify", 1, -1), ("Discord", -1, 0), ("Unity Hub", 1, 0), ("Visual Studio Code", 0, 1),
+        ("Calculator", 0, 0), ("Google Chrome", 0, -1), ("Spotify", 1, -1), ("Discord", -1, 0), ("Unity Hub", 1, 0), ("Visual Studio Code", 0, 1),
         ("Steam", 5, -3), ("OBS Studio", 6, -3), ("Blender", 5, -2), ("Word", -3, -3), ("Excel", -4, -2), ("Outlook", -3, -2), ("Photos", -6, 3), ("Paint", -5, 3), ("Terminal", 2, 3), ("Notepad", 3, 3), ("Zoom", 3, 2),
     ];
 
@@ -32,7 +33,9 @@ public class ScreenTests
     {
         var hub = new Hub();
         foreach (var (name, q, r) in Home) hub.Fields[Hub.Home] = hub.Fields[Hub.Home].Put(new(q, r), SamplePlatform.App(name));
-        hub.Fields[Hub.Home] = hub.Fields[Hub.Home].Put(new(-1, 1), new(TileKind.Path, "Desktop files", "/tmp", 0xFF3E8EF0));
+        hub.Fields[Hub.Home] = hub.Fields[Hub.Home].Put(new(-1, 1), new(TileKind.Path, "Desktop files", Path.GetTempPath(), 0xFF3E8EF0));
+        foreach (var (name, q, r) in new[] { ("Budget.xlsx", -7, 1), ("Notes.txt", -8, 2), ("Manual.pdf", -7, 2), ("Songs.zip", 5, 1) }) hub.Fields[Hub.Home] = hub.Fields[Hub.Home].Put(new(q, r), new(TileKind.Path, name, Path.Combine(Path.GetTempPath(), name)));
+        hub.Fields[Hub.Home] = hub.Fields[Hub.Home].Put(new(5, 2), new(TileKind.Path, "Projects", Path.GetTempPath(), 0xFFF2C84B));
         hub.Workspaces.Add(new("games", "Games"));
         hub.Fields["games"] = new();
         return hub;
@@ -102,6 +105,102 @@ public class ScreenTests
         Assert.NotEqual(still, window.View.PointOf(new(1, 0)));
         for (var i = 0; i < 600; i++) window.View.Step(1 / 60f);
         Assert.False(window.View.Moving); // Nothing left to draw, so it costs nothing.
+    }
+
+    [AvaloniaFact]
+    public void Clicking_sends_out_a_wave_that_ends_and_pausing_stops_it()
+    {
+        var window = Start(Filled());
+        for (var i = 0; i < 6; i++) { window.MouseMove(new(300 + i * 100, 860)); }
+        var middle = window.View.PointOf(default);
+        window.MouseMove(middle);
+        window.MouseDown(middle, MouseButton.Left);
+        window.MouseUp(middle, MouseButton.Left);
+        Directory.CreateDirectory(Pictures);
+        window.CaptureRenderedFrame()!.Save(Path.Combine(Pictures, "wave.png")); // The middle is a hexagon like any other.
+        Assert.Equal("Calculator", Assert.Single(_platform.OpenedTiles).Name);
+        Assert.True(window.View.Waves > 0);
+        Settle(window, 600);
+        Assert.Equal(0, window.View.Waves);
+        Assert.False(window.View.Moving);
+        for (var x = 300; x < 900; x += 120) window.MouseMove(new(x, 500));
+        Assert.True(window.View.Waves > 0);
+        window.TogglePause();
+        Assert.Equal(0, window.View.Waves);
+        window.MouseMove(new(300, 300));
+        Assert.Equal(0, window.View.Waves);
+    }
+
+    [AvaloniaFact]
+    public void Painting_goes_under_apps()
+    {
+        var window = Start(Filled());
+        window.View.Painting = true;
+        window.View.BrushColor = 0xFFE5484D;
+        foreach (var cell in new Cell[] { new(0, 0), new(1, 0), new(5, -3), new(6, -3), new(5, -2), new(6, -2), new(4, -2) }) Click(window, window.View.PointOf(cell));
+        window.View.Painting = false;
+        Assert.Equal(("Steam", 0xFFE5484Du), (window.View.Field.Tile(new(5, -3))!.Name, window.View.Field.Paint(new(5, -3))!.Value));
+        Settle(window, 200);
+        Snap(window, "painted-under");
+    }
+
+    [AvaloniaFact]
+    public void Changing_one_logo_leaves_the_others()
+    {
+        var window = Start(Filled());
+        window.SizeLogo(new(1, -1));
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        Snap(window, "logo-size");
+        Assert.True(window.View.Field.Tile(new(1, -1))!.Size > 1);
+        Assert.All(window.View.Field.Items.Where(i => i.Key != new Cell(1, -1)), i => Assert.Equal(1, i.Value.Tile!.Size));
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+        Assert.Equal(1, window.View.Field.Tile(new(1, -1))!.Size);
+    }
+
+    static Button Named(MainWindow window, string text) => window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == text);
+
+    static void Press(MainWindow window, string text)
+    {
+        var button = Named(window, text);
+        Click(window, button.TranslatePoint(new(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value);
+    }
+
+    [AvaloniaFact]
+    public void Tools_are_hidden_until_asked_for()
+    {
+        var window = Start(new Hub());
+        Settle(window);
+        Click(window, window.View.PointOf(default), MouseButton.Right);
+        string[] Shown() => [.. window.GalleryView!.Field.Items.Values.Select(i => i.Tile!.Name)];
+        for (var i = 0; i < 50 && Shown().Contains("Terminal"); i++) { Thread.Sleep(20); Settle(window); }
+        Assert.DoesNotContain("Node.js command prompt", Shown());
+        Assert.Contains("Steam", Shown());
+        Press(window, "Show hidden");
+        Assert.Equal(["Node.js command prompt", "Terminal"], Shown().Order());
+        Snap(window, "hidden-apps");
+    }
+
+    [AvaloniaFact]
+    public async Task A_website_can_get_its_own_icon()
+    {
+        _platform.Site = new(180, 180);
+        using (var canvas = new SKCanvas(_platform.Site)) { canvas.Clear(new(255, 92, 0)); canvas.DrawCircle(90, 90, 50, new() { Color = SKColors.White, IsAntialias = true }); }
+        var window = Start(new Hub());
+        Click(window, window.View.PointOf(default), MouseButton.Right);
+        Press(window, "Website");
+        var boxes = window.GetVisualDescendants().OfType<TextBox>().ToArray();
+        (boxes[0].Text, boxes[1].Text) = ("example.com", "Example");
+        Press(window, "Find the site's icon");
+        for (var i = 0; i < 100 && !Named(window, "Find the site's icon").IsEnabled; i++) { await Task.Delay(20); Settle(window); }
+        Snap(window, "website");
+        Press(window, "Add");
+        var tile = window.View.Field.Tile(default)!;
+        Assert.Equal(("Example", "https://example.com/"), (tile.Name, tile.Target));
+        Assert.True(File.Exists(tile.Picture));
+        for (var i = 0; i < 100 && !window.View.Logos.ContainsKey(tile.LogoKey); i++) { await Task.Delay(20); Settle(window); }
+        Assert.True(window.View.Logos.ContainsKey(tile.LogoKey));
+        Snap(window, "website-added");
     }
 
     [AvaloniaFact]

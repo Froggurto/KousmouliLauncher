@@ -66,7 +66,7 @@ public sealed class WindowsPlatform : IPlatform
         {
             var item = (IShellItemImageFactory)ShellItem(tile.Kind == TileKind.App ? @"shell:AppsFolder\" + tile.Target : tile.Target);
             var large = Draw(item, 256);
-            if (large == null || !Art.IsPadded(large)) return large;
+            if (large == null || !Logo.IsPadded(large)) return large;
             // Old programs only have a small icon, which Windows centers in a big empty frame. Ask for it at its own size.
             using (large) return Draw(item, 48);
         }
@@ -215,8 +215,64 @@ public sealed class WindowsPlatform : IPlatform
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
 }
 
-public static class AppList
+public static partial class AppList
 {
+    // Folders that Windows writes as a code at the start of an app's address.
+    static readonly Dictionary<string, Environment.SpecialFolder> Known = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["{6D809377-6AF0-444B-8957-A3773F02200E}"] = Environment.SpecialFolder.ProgramFiles, ["{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}"] = Environment.SpecialFolder.ProgramFilesX86,
+        ["{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}"] = Environment.SpecialFolder.System, ["{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}"] = Environment.SpecialFolder.SystemX86,
+        ["{F38BF404-1D43-42F2-9305-67DE0B28FC23}"] = Environment.SpecialFolder.Windows,
+    };
+
+    /// <summary>
+    /// Whether something in the Start menu is a console, a developer or system tool, or a document rather than an
+    /// everyday app. These start out hidden and can be brought back.
+    /// </summary>
+    public static bool IsTool(Tile app)
+    {
+        if (ToolNames().IsMatch(app.Name)) return true;
+        var (target, file) = (app.Target, app.Target);
+        foreach (var (code, folder) in Known)
+        {
+            if (!target.StartsWith(code, StringComparison.OrdinalIgnoreCase)) continue;
+            // Only a few programs in Windows' own folders are for everyday use.
+            if (folder is Environment.SpecialFolder.System or Environment.SpecialFolder.SystemX86 or Environment.SpecialFolder.Windows)
+                return !(Path.GetFileNameWithoutExtension(target[(target.LastIndexOf('\\') + 1)..]).ToLowerInvariant() is "calc" or "win32calc" or "notepad" or "mspaint" or "snippingtool" or "explorer");
+            file = Environment.GetFolderPath(folder) + target[code.Length..];
+        }
+        return file.EndsWith(".msc", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".bat", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || IsConsole(file);
+    }
+
+    /// <summary>Programs say in their file whether they run in a text window.</summary>
+    static bool IsConsole(string file)
+    {
+        if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) return false;
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new BinaryReader(stream);
+            stream.Position = 0x3C;
+            stream.Position = reader.ReadInt32();
+            if (reader.ReadUInt32() != 0x4550) return false;
+            stream.Position += 20 + 68;
+            return reader.ReadUInt16() == 3;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"command prompt|command line|powershell|\bcmd\b|\bnode\.?js\b|^terminal$|windows terminal|^IDLE \(python|^python\b|\bperl\b|\bCPAN\b|^R(gui| i386| x64)?( \d[\d.]*)?$|^git (bash|cmd|gui|faq|release)|^WSL\b|\bubuntu\b.*\d\d\.\d\d|" +
+        @"\b(sql|native tools|developer|tool) (shell|command|prompt)|\bshell$|install additional tools|application verifier|global flags|windbg|gpuview|\bdebug|\bODBC\b|\biSCSI\b|reload configuration|inno setup (compiler|documentation|example)|create inno setup|win64 openssl|" +
+        @"windows app cert|windows software development kit|\bsample(s| desktop| uwp)?\b.*(app|kit)|\bkit\b.*\bsdk\b|\bSDK\b|" +
+        @"documentation|\bmanuals?\b|\bmodule docs\b|\breadme\b|read me|release notes|what'?s new|\blicen[cs]e|\bFAQs?\b|\bhelp$|^get help$|^get started$|^tips$|feedback hub|web ?site$|homepage|\bon the web\b|\bsupport center\b|" +
+        @"^(un)?install\b|\buninstall|^(modify|repair|remove)\b|\bupdater?$|check for updates|crash report|safe mode|private browsing|" +
+        @"component services|computer management|^control panel$|defragment|disk cleanup|event viewer|local security|performance monitor|print management|recovery drive|registry editor|remote desktop connection|resource monitor|^run$|server manager|^services$|steps recorder|" +
+        @"system (configuration|information)|task scheduler|windows (tools|administrative|memory|fax|media player legacy|server|backup)|administrative tools|character map|xps viewer|quick assist|math input|azure arc|" +
+        @"^(live captions|magnifier|narrator|on-screen keyboard|speech recognition|voice access)$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex ToolNames();
+
     /// <summary>The Start menu also holds uninstallers, web links and help files. Those are not apps.</summary>
     public static IReadOnlyList<Tile> Clean(IEnumerable<Tile> found) =>
     [

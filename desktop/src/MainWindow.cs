@@ -28,12 +28,15 @@ public sealed class MainWindow : Window
     readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(1) };
     IReadOnlyList<Tile> _apps = [];
     readonly HashSet<string> _asked = [];
-    ImmutableDictionary<string, Art> _arts = ImmutableDictionary<string, Art>.Empty;
+    ImmutableDictionary<string, Logo> _logos = ImmutableDictionary<string, Logo>.Empty;
+    HashSet<string> _tools = [];
     string _screen = Hub.Home;
     bool _held;
     Look _look = Look.Black;
     HexView? _gallery;
     TextBox? _search;
+    /// <summary>Lists the apps again while they are on screen.</summary>
+    Action? _refill;
 
     public event Action? ExitAsked;
     public bool IsDesktop { get; }
@@ -69,6 +72,12 @@ public sealed class MainWindow : Window
         _view.OptionsAsked += Options;
         _view.EmptyClicked += () => Toast("Hold or right-click a hexagon to add something");
         _view.Changed += after => Store(after, remember: true);
+
+        // The outlines take their color from what is behind them, which depends on how the picture is cropped.
+        _view.SizeChanged += (_, e) =>
+        {
+            if (_view.Backdrop is { } behind && e.NewSize is { Width: > 0, Height: > 0 }) _view.Look = _look = _look.On(behind, _hub.Settings.Dim, e.NewSize.Width / e.NewSize.Height);
+        };
 
         if (IsDesktop) BecomeDesktop();
         _view.Inset = new(0, BarHeight, 0, 0);
@@ -130,23 +139,83 @@ public sealed class MainWindow : Window
     {
         try { _apps = await _platform.FindApps(); }
         catch (Exception e) { Log.Write("Could not list apps", e); Toast("Your apps could not be listed"); }
+        _tools = await Task.Run(() => _apps.Where(_platform.IsTool).Select(a => a.Key).ToHashSet());
+        Log.Write($"Hidden from the list: {string.Join(", ", _apps.Where(IsHidden).Select(a => a.Name))}");
+        _refill?.Invoke();
         foreach (var tile in _hub.Fields.Values.SelectMany(f => f.Items.Values).Select(i => i.Tile).OfType<Tile>().Concat(_apps).ToList()) await LoadIcon(tile);
-        Log.Write($"Found {_apps.Count} apps and {_arts.Count} icons");
+        Log.Write($"Found {_apps.Count} apps and {_logos.Count} icons");
     }
+
+    bool IsHidden(Tile app) => _hub.Hidden.TryGetValue(app.Key, out var hidden) ? hidden : _tools.Contains(app.Key);
 
     async Task LoadIcon(Tile tile)
     {
-        if (!_asked.Add(tile.Key)) return;
+        if (!_asked.Add(tile.LogoKey)) return;
         try
         {
-            using var icon = await _platform.Icon(tile);
-            if (icon == null) return;
-            var art = await Task.Run(() => Art.FromIcon(icon));
-            _arts = _arts.SetItem(tile.Key, art);
-            _view.Arts = _arts;
-            if (_gallery != null) _gallery.Arts = _arts;
+            var logo = tile.Picture is { } own
+                ? await Task.Run(() => { using var picture = Logo.Read(own); return picture == null ? null : Logo.FromPicture(picture); })
+                : tile.Kind == TileKind.Path ? await Task.Run(() => Logo.ForPath(tile)) : null;
+            if (logo == null && tile.Picture == null && tile.Kind != TileKind.Website)
+            {
+                using var icon = await _platform.Icon(tile);
+                if (icon != null) logo = await Task.Run(() => Logo.FromIcon(icon));
+            }
+            if (logo == null) return;
+            _logos = _logos.SetItem(tile.LogoKey, logo);
+            _view.Logos = _logos;
+            if (_gallery != null) _gallery.Logos = _logos;
         }
         catch (Exception e) { Log.Write($"No icon for {tile.Name}", e); }
+    }
+
+    /// <summary>Keeps a copy of a picture beside the saved settings, so it stays if the original goes.</summary>
+    string Keep(SKBitmap picture)
+    {
+        var folder = Path.Combine(Path.GetDirectoryName(_file)!, "pictures");
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
+        using var data = picture.Encode(SKEncodedImageFormat.Png, 100);
+        using var stream = File.Create(file);
+        data.SaveTo(stream);
+        return file;
+    }
+
+    /// <summary>Asks for a picture and keeps a copy. Null if none was chosen or it can't be read.</summary>
+    async Task<string?> PickPicture()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new() { Title = "Choose a picture", FileTypeFilter = [new("Pictures") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif", "*.ico"] }] });
+        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } file) return null;
+        try
+        {
+            using var picture = await Task.Run(() => Logo.Read(file));
+            if (picture != null) return Keep(picture);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Could not keep the picture", e); }
+        Toast("That picture could not be read");
+        return null;
+    }
+
+    /// <summary>Looks on a website for its icon and keeps it. Null if there is none.</summary>
+    async Task<string?> FindSiteIcon(string address)
+    {
+        try
+        {
+            using var icon = await Task.Run(() => _platform.SiteIcon(address));
+            return icon == null ? null : Keep(icon);
+        }
+        catch (Exception e) { Log.Write("Could not find the site's icon", e); return null; }
+    }
+
+    /// <summary>Changes a tile where it is, unless something else has taken its place meanwhile.</summary>
+    void Replace(string screen, Cell cell, Tile old, Tile now)
+    {
+        if (!_hub.Fields.TryGetValue(screen, out var field) || field.Tile(cell) != old) return;
+        _undo.Push((screen, field));
+        _hub.Fields[screen] = field.Put(cell, now);
+        if (screen == _screen) _view.Field = _hub.Fields[screen];
+        Save();
+        _ = LoadIcon(now);
     }
 
     void Open(Tile tile)
@@ -269,12 +338,13 @@ public sealed class MainWindow : Window
             {
                 _look = Look.From(picture, s.Dim);
                 _view.Backdrop = SKImage.FromBitmap(picture);
+                if (_view.Bounds is { Width: > 0, Height: > 0 } area) _look = _look.On(_view.Backdrop, s.Dim, area.Width / area.Height);
             }
             else Toast("That picture could not be read");
         }
         _view.Look = _look;
         _view.Dim = (float)s.Dim;
-        (_view.HexSize, _view.Slope) = (s.HexSize, s.Slope);
+        (_view.HexSize, _view.Rise) = (s.HexSize, s.Rise);
         BuildBar();
     }
 
@@ -398,7 +468,7 @@ public sealed class MainWindow : Window
 
     void CloseLayer()
     {
-        (_gallery, _search) = (null, null);
+        (_gallery, _search, _refill) = (null, null, null);
         _layer.Children.Clear();
         _layer.IsVisible = false;
         _view.Focus();
@@ -477,7 +547,7 @@ public sealed class MainWindow : Window
         }
         Slider Slide(double from, double to, double at, Action<double> set, string name)
         {
-            var slider = new Slider { Minimum = from, Maximum = to, Value = at };
+            var slider = new Slider { Minimum = from, Maximum = to, Value = at, SmallChange = (to - from) / 20, LargeChange = (to - from) / 5 };
             Avalonia.Automation.AutomationProperties.SetName(slider, name);
             // Reading a large picture again for each small step would stutter, so wait for the slider to rest.
             var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -513,7 +583,7 @@ public sealed class MainWindow : Window
         list.Children.Add(Slide(40, 100, s.HexSize, v => Change(_hub.Settings with { HexSize = v }), "Hexagon size"));
 
         list.Children.Add(Title("Height toward the top"));
-        list.Children.Add(Slide(0, 4, s.Slope, v => Change(_hub.Settings with { Slope = v }), "Height toward the top"));
+        list.Children.Add(Slide(0, 2.5, s.Rise, v => Change(_hub.Settings with { Rise = v }), "Height toward the top"));
 
         list.Children.Add(Title("Pause movement by itself"));
         list.Children.Add(Switch("When an app fills the screen", s.PauseWhenCovered, on => Change(_hub.Settings with { PauseWhenCovered = on })));
@@ -535,7 +605,7 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>A small form with one or more lines to fill in.</summary>
-    void Ask(string title, string button, (string Label, string Value)[] lines, Action<string[]> done)
+    void Ask(string title, string button, (string Label, string Value)[] lines, Action<string[]> done, Func<TextBox[], Control>? more = null)
     {
         var list = new StackPanel { Spacing = 10 };
         list.Children.Add(Words(title, 20, weight: FontWeight.SemiBold));
@@ -546,6 +616,7 @@ public sealed class MainWindow : Window
             Avalonia.Automation.AutomationProperties.SetName(boxes[i], lines[i].Label);
             list.Children.Add(boxes[i]);
         }
+        if (more != null) list.Children.Add(more(boxes));
         void Finish()
         {
             var values = boxes.Select(b => (b.Text ?? "").Trim()).ToArray();
@@ -586,6 +657,20 @@ public sealed class MainWindow : Window
         {
             items.Add(("Open", () => Open(tile)));
             items.Add(("Rename", () => Ask("Rename", "Rename", [("Name", tile.Name)], v => { CloseLayer(); Store(_hub.Fields[_screen].Put(cell, tile with { Name = v[0] }), true); })));
+            items.Add(("Logo size", () => SizeLogo(cell)));
+            var screen = _screen;
+            if (tile.Kind == TileKind.Website)
+            {
+                items.Add(("Change address or icon", () => AskWebsite(now => { CloseLayer(); Replace(screen, cell, tile, now); }, tile)));
+                items.Add(("Find the site's icon", async () =>
+                {
+                    Toast($"Looking for the icon of {tile.Name}");
+                    if (await FindSiteIcon(tile.Target) is { } found) { Replace(screen, cell, tile, tile with { Picture = found }); Toast("Found it", "Undo", Undo); }
+                    else Toast("No icon could be found there. You can choose a picture instead.");
+                }));
+            }
+            items.Add(("Choose a picture", async () => { if (await PickPicture() is { } own) Replace(screen, cell, tile, tile with { Picture = own }); }));
+            if (tile.Picture != null) items.Add((tile.Kind == TileKind.Website ? "Use a letter instead" : "Use its own icon", () => Replace(screen, cell, tile, tile with { Picture = null })));
             if (tile.Workspace is { } id && _hub.Workspaces.Find(w => w.Id == id) is { } linked)
             {
                 items.Add(($"Go to {linked.Name}", () => GoTo(id)));
@@ -597,16 +682,42 @@ public sealed class MainWindow : Window
                 Toast($"{tile.Name} now opens over its own workspace", "Go there", () => GoTo(w.Id));
             })));
             items.Add(("Remove", () => { Store(_hub.Fields[_screen].Remove(cell), true); Toast($"Removed {tile.Name}", "Undo", Undo); }));
+            if (field.Paint(cell) != null) items.Add(("Rub out the paint under it", () => Store(_hub.Fields[_screen].Brush(cell, null), true)));
         }
         else
         {
             items.Add(("Add something here", () => ChooseApp(made => Put(cell, made))));
-            items.Add(("Rub out the paint", () => Store(_hub.Fields[_screen].Remove(cell), true)));
+            items.Add(("Rub out the paint", () => Store(_hub.Fields[_screen].Brush(cell, null), true)));
         }
         var menu = Menu([.. items]);
         menu.Placement = PlacementMode.AnchorAndGravity;
         menu.PlacementRect = new Rect(_view.PointOf(cell), new Size(1, 1));
         menu.Open(_view);
+    }
+
+    /// <summary>A slider that changes one hexagon's logo while you watch.</summary>
+    public void SizeLogo(Cell cell)
+    {
+        if (_hub.Fields[_screen].Tile(cell) is not { } tile) return;
+        _undo.Push((_screen, _hub.Fields[_screen]));
+        var slider = new Slider { Minimum = .5, Maximum = 2, Value = tile.Size, SmallChange = .05, LargeChange = .2, Width = 300, VerticalAlignment = VerticalAlignment.Center };
+        Avalonia.Automation.AutomationProperties.SetName(slider, $"Logo size of {tile.Name}");
+        slider.ValueChanged += (_, _) =>
+        {
+            if (_hub.Fields[_screen].Tile(cell) is { } now) Store(_hub.Fields[_screen].Put(cell, now with { Size = Math.Round(slider.Value, 2) }), remember: false);
+        };
+        ShowLayer(new Border
+        {
+            Background = B(_look.Surface), CornerRadius = new(14), Padding = new(20, 12), Margin = new(24), HorizontalAlignment = HorizontalAlignment.Center,
+            // Out of the way of the hexagon it changes.
+            VerticalAlignment = _view.PointOf(cell).Y > _view.Bounds.Height * .6 ? VerticalAlignment.Top : VerticalAlignment.Bottom,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 14,
+                Children = { new TextBlock { Text = $"Logo size of {tile.Name}", MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = B(_look.Ink), VerticalAlignment = VerticalAlignment.Center }, slider, Push("Reset", () => slider.Value = 1), Push("Done", CloseLayer, strong: true) },
+            },
+        }, dim: false);
+        slider.Focus();
     }
 
     // --- All apps, for opening one or placing one ---
@@ -615,7 +726,7 @@ public sealed class MainWindow : Window
 
     void ShowApps(string text, Action<Tile>? pick = null)
     {
-        var gallery = new HexView { Gallery = true, Look = _look with { Picture = false }, Arts = _arts, Paused = _view.Paused };
+        var gallery = new HexView { Gallery = true, Look = _look with { Picture = false }, Logos = _logos, Paused = _view.Paused };
         var search = new TextBox
         {
             Text = text, Watermark = pick == null ? "Search your apps" : "Search for an app to add", MinHeight = 46, FontSize = 18, MaxWidth = 520, CornerRadius = new(10),
@@ -624,16 +735,16 @@ public sealed class MainWindow : Window
         var none = Words("", 17, quiet: true);
         none.HorizontalAlignment = HorizontalAlignment.Center;
         none.IsHitTestVisible = false;
-        var byColor = false;
+        bool byColor = false, hidden = false;
         IReadOnlyList<Tile> shown = [];
         void Use(Tile tile) { CloseLayer(); if (pick != null) pick(tile); else Open(tile); }
 
         void Fill()
         {
             var query = search.Text ?? "";
-            shown = AppList.Search(_apps, query);
-            if (byColor && query.Trim() == "") shown = [.. shown.OrderBy(t => ColorPlace(_arts.TryGetValue(t.Key, out var art) ? art.Side : new(t.Color)))];
-            none.Text = shown.Count > 0 ? "" : _apps.Count == 0 ? "Looking for your apps" : $"No app matches “{query.Trim()}”";
+            shown = AppList.Search([.. _apps.Where(a => IsHidden(a) == hidden)], query);
+            if (byColor && query.Trim() == "") shown = [.. shown.OrderBy(t => ColorPlace(_logos.TryGetValue(t.LogoKey, out var logo) ? logo.At(1).Side : new(t.Color)))];
+            none.Text = shown.Count > 0 ? "" : _apps.Count == 0 ? "Looking for your apps" : query.Trim() == "" ? "Nothing is hidden" : !hidden && AppList.Search(_apps, query).Count > 0 ? "Only hidden apps match. Press Show hidden to see them." : $"No app matches “{query.Trim()}”";
             if (gallery.Bounds.Width <= 0) return;
             (gallery.Field, gallery.HexSize) = AppList.Honeycomb(shown, gallery.Bounds.Width - 60, gallery.Bounds.Height - 20, 88);
             // The last row is often short, so center what is really there.
@@ -643,6 +754,19 @@ public sealed class MainWindow : Window
         search.TextChanged += (_, _) => Fill();
         gallery.SizeChanged += (_, _) => Fill();
         gallery.Opened += Use;
+        gallery.OptionsAsked += cell =>
+        {
+            if (gallery.Field.Tile(cell) is not { } app) return;
+            var menu = Menu((pick == null ? "Open" : "Add", () => Use(app)), (hidden ? "Bring back to the list" : "Hide from the list", () =>
+            {
+                _hub.Hidden[app.Key] = !hidden;
+                Save();
+                Fill();
+            }));
+            menu.Placement = PlacementMode.AnchorAndGravity;
+            menu.PlacementRect = new Rect(gallery.PointOf(cell), new Size(1, 1));
+            menu.Open(gallery);
+        };
         search.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter && shown.Count > 0) { e.Handled = true; Use(shown[0]); }
@@ -655,6 +779,7 @@ public sealed class MainWindow : Window
             tools.Children.Clear();
             tools.Children.Add(Push("A to Z", () => { byColor = false; Tools(); Fill(); }, strong: !byColor));
             tools.Children.Add(Push("Color", () => { byColor = true; Tools(); Fill(); }, strong: byColor));
+            tools.Children.Add(Push(hidden ? "Back to my apps" : "Show hidden", () => { hidden = !hidden; Tools(); Fill(); }, strong: hidden));
             if (pick == null) return;
             tools.Children.Add(new Border { Width = 1, Background = B(_look.Ink, 50), Margin = new(8, 6) });
             tools.Children.Add(Push("Website", () => AskWebsite(pick)));
@@ -680,7 +805,7 @@ public sealed class MainWindow : Window
         Grid.SetRow(gallery, 1);
         Grid.SetRow(none, 1);
         ShowLayer(page);
-        (_gallery, _search) = (gallery, search);
+        (_gallery, _search, _refill) = (gallery, search, Fill);
         Dispatcher.UIThread.Post(() => { search.Focus(); search.CaretIndex = search.Text?.Length ?? 0; }, DispatcherPriority.Input);
     }
 
@@ -691,12 +816,51 @@ public sealed class MainWindow : Window
         return s < 14 || l < 8 || l > 94 ? -l : 1 + (h + 15) % 360;
     }
 
-    void AskWebsite(Action<Tile> pick) => Ask("Add a website", "Add", [("Address", "https://"), ("Name", "")], v =>
+    static string? Address(string text) =>
+        Uri.TryCreate(text.Contains("://") ? text : "https://" + text, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Host != "" ? uri.AbsoluteUri : null;
+
+    /// <summary>Asks for a website's address, name and icon, for a new tile or to change one.</summary>
+    void AskWebsite(Action<Tile> done, Tile? old = null)
     {
-        var address = v[0].Contains("://") ? v[0] : "https://" + v[0];
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.Host == "") { Toast("That address doesn't look right"); return; }
-        pick(new(TileKind.Website, v[1], uri.AbsoluteUri, Look.Paints[1 + (int)((uint)v[1].Aggregate(7, (a, c) => a * 31 + c) % 9)].Color));
-    });
+        var picture = old?.Picture;
+        uint ColorOf(string name) => old?.Color ?? Look.Paints[1 + (int)((uint)name.Aggregate(7, (a, c) => a * 31 + c) % 9)].Color;
+        Ask(old == null ? "Add a website" : "Change website", old == null ? "Add" : "Save", [("Address", old?.Target ?? "https://"), ("Name", old?.Name ?? "")], v =>
+        {
+            if (Address(v[0]) is not { } address) { Toast("That address doesn't look right"); return; }
+            done((old ?? new(TileKind.Website, "", "")) with { Name = v[1], Target = address, Color = ColorOf(v[1]), Picture = picture });
+        }, boxes =>
+        {
+            var preview = new Avalonia.Controls.Shapes.Path { Data = HexShape, Width = 80, Height = 80, Stretch = Stretch.Uniform };
+            var note = Words("", 13, quiet: true);
+            void Show()
+            {
+                var name = boxes[1].Text ?? "";
+                Logo? logo = null;
+                if (picture != null) using (var own = Logo.Read(picture)) logo = own == null ? null : Logo.FromPicture(own);
+                using var data = (logo ?? Logo.Letter(name, new(ColorOf(name)))).At(old?.Size ?? 1).Image.Encode(SKEncodedImageFormat.Png, 100);
+                // The picture is a square around the hexagon, which is narrower than it is tall.
+                preview.Fill = new ImageBrush(new Avalonia.Media.Imaging.Bitmap(data.AsStream())) { Stretch = Stretch.UniformToFill };
+            }
+            boxes[1].TextChanged += (_, _) => { if (picture == null) Show(); };
+            Button find = null!;
+            find = Push("Find the site's icon", async () =>
+            {
+                if (Address((boxes[0].Text ?? "").Trim()) is not { } address) { note.Text = "Type the address first"; return; }
+                (find.IsEnabled, note.Text) = (false, "Looking");
+                var found = await FindSiteIcon(address);
+                (find.IsEnabled, note.Text) = (true, found == null ? "No icon could be found there" : "");
+                if (found != null) { picture = found; Show(); }
+            });
+            var choose = Push("Choose a picture", async () => { if (await PickPicture() is { } own) { picture = own; note.Text = ""; Show(); } });
+            find.HorizontalAlignment = choose.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Show();
+            return new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 18, Margin = new(0, 6, 0, 0),
+                Children = { preview, new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { find, choose, note } } },
+            };
+        });
+    }
 
     // --- Short messages and keys ---
 
