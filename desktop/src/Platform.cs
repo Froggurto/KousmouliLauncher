@@ -1,0 +1,42 @@
+using SkiaSharp;
+
+namespace WorkspaceHub;
+
+/// <summary>What the launcher needs from the computer. Windows has the real one.</summary>
+public interface IPlatform
+{
+    Task<IReadOnlyList<Tile>> FindApps();
+    /// <summary>The icon for an app, file or folder, or null.</summary>
+    Task<SKBitmap?> Icon(Tile tile);
+    void Open(Tile tile);
+    string? Wallpaper();
+    /// <summary>Why the launcher should hold still right now, or null.</summary>
+    string? ReasonToPause(Settings settings, IntPtr window);
+    bool StartsWithWindows { get; set; }
+}
+
+/// <summary>Made-up apps, for trying the launcher anywhere and for tests.</summary>
+public class SamplePlatform : IPlatform
+{
+    static readonly string[] Names =
+    [
+        "Blender", "Calculator", "Calendar", "Clock", "Discord", "Excel", "File Explorer", "Firefox", "GIMP", "Google Chrome",
+        "Microsoft Edge", "Microsoft Store", "Notepad", "OBS Studio", "Outlook", "Paint", "Photos", "PowerPoint", "Settings", "Slack",
+        "Snipping Tool", "Spotify", "Steam", "Task Manager", "Terminal", "Unity Hub", "Visual Studio Code", "VLC media player", "Word", "Zoom",
+    ];
+
+    public static Tile App(string name)
+    {
+        var sum = name.Aggregate(7, (a, c) => (a * 31 + c) % 9973);
+        return new(TileKind.App, name, "sample." + name, Look.Paints[1 + sum % 9].Color);
+    }
+
+    public List<Tile> OpenedTiles { get; } = [];
+    public string? Reason { get; set; }
+    public bool StartsWithWindows { get; set; }
+    public virtual Task<IReadOnlyList<Tile>> FindApps() => Task.FromResult<IReadOnlyList<Tile>>([.. Names.Select(App)]);
+    public Task<SKBitmap?> Icon(Tile tile) => Task.FromResult<SKBitmap?>(null);
+    public void Open(Tile tile) => OpenedTiles.Add(tile);
+    public string? Wallpaper() => null;
+    public string? ReasonToPause(Settings settings, IntPtr window) => Reason;
+}

@@ -1,0 +1,31 @@
+name: Windows launcher
+on:
+  push:
+    branches: [desktop]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      AVALONIA_TELEMETRY_OPTOUT: 1
+      PICTURES: ${{ github.workspace }}\pictures
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet publish desktop/src -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o dist
+      - name: Run it as the desktop
+        shell: powershell
+        run: desktop/tests/smoke.ps1 -Exe dist/WorkspaceHub.exe -Out pictures
+      - name: Tests
+        if: always()
+        run: dotnet test desktop/tests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows, path: "pictures", retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: WorkspaceHub, path: "dist/WorkspaceHub.exe", retention-days: 7 }

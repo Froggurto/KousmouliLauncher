@@ -1,0 +1,76 @@
+# Starts the real program on real Windows and checks that it behaves like the desktop.
+param([string]$Exe, [string]$Out)
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force $Out | Out-Null
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class W {
+  public delegate bool Each(IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint id);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr w, uint c);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr w, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out R r);
+  public static string Name(IntPtr w) { var s = new StringBuilder(200); GetClassName(w, s, 200); return s.ToString(); }
+  public static string Title(IntPtr w) { var s = new StringBuilder(200); GetWindowText(w, s, 200); return s.ToString(); }
+}
+'@
+function Shot($name) {
+  $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $p = New-Object Drawing.Bitmap $b.Width, $b.Height
+  $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+  $p.Save((Join-Path (Resolve-Path $Out) "$name.png")); $g.Dispose(); $p.Dispose()
+}
+# Visible windows from the front to the back.
+function Stack { $script:all = @(); [W]::EnumWindows({ param($w, $l) if ([W]::IsWindowVisible($w)) { $script:all += $w }; $true }, [IntPtr]::Zero) | Out-Null; $script:all }
+function Mine($id) { Stack | Where-Object { $o = 0; [W]::GetWindowThreadProcessId($_, [ref]$o) | Out-Null; $o -eq $id -and [W]::Title($_) -eq 'WorkspaceHub' } | Select-Object -First 1 }
+function Show-Stack { Stack | ForEach-Object { "  $([W]::Name($_)) | $([W]::Title($_))" } }
+
+"Windows: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version), Explorer running: $([bool](Get-Process explorer -ErrorAction SilentlyContinue))"
+$log = "$env:APPDATA\WorkspaceHub\log.txt"
+$app = Start-Process $Exe -PassThru
+for ($i = 0; $i -lt 40 -and -not ((Test-Path $log) -and (Select-String -Quiet 'Found' $log)); $i++) { Start-Sleep 1 }
+Shot 'windows-1-desktop'
+"Log:"; Get-Content $log -ErrorAction SilentlyContinue
+if ($app.HasExited) { throw "It stopped by itself with code $($app.ExitCode)" }
+$me = Mine $app.Id
+if (-not $me) { throw 'No visible window' }
+$r = New-Object W+R; [W]::GetWindowRect($me, [ref]$r) | Out-Null
+"Window: $($r.L),$($r.T) to $($r.Rt),$($r.B). Owner: $([W]::Name([W]::GetWindow($me, 4)))"
+"Memory: $([int]($app.WorkingSet64/1MB)) MB"
+$a = $app.TotalProcessorTime; Start-Sleep 5; $app.Refresh()
+"Processor time over 5 idle seconds: $(($app.TotalProcessorTime - $a).TotalMilliseconds) ms"
+
+$note = Start-Process notepad -PassThru; Start-Sleep 4
+[W]::SetCursorPos($r.Rt - 200, $r.B - 200); [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 2
+Shot 'windows-2-under-notepad'
+"After clicking the launcher beside Notepad, front to back:"; Show-Stack
+$order = @(Stack); $pad = $order | Where-Object { [W]::Name($_) -match 'Notepad' } | Select-Object -First 1
+if ($pad -and $order.IndexOf($pad) -gt $order.IndexOf($me)) { throw 'The launcher came in front of Notepad' }
+
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+(New-Object -ComObject Shell.Application).ToggleDesktop(); Start-Sleep 3
+Shot 'windows-3-show-desktop'
+"After Show desktop, front to back:"; Show-Stack
+if ($app.HasExited -or -not (Mine $app.Id)) { throw 'The launcher vanished after Show desktop' }
+
+# The Desktop files hexagon, just below and right of the middle.
+$before = @(Stack | Where-Object { [W]::Name($_) -eq 'CabinetWClass' }).Count
+$x = [int](($r.L + $r.Rt) / 2 + 54); $y = [int](($r.T + $r.B) / 2 + 100)
+[W]::SetCursorPos($x, $y); Start-Sleep 1; [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 6
+Shot 'windows-4-opened-desktop-files'
+"Folder windows before and after clicking Desktop files: $before, $(@(Stack | Where-Object { [W]::Name($_) -eq 'CabinetWClass' }).Count)"
+
+Stop-Process -Name explorer -Force; Start-Sleep 12
+if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 8 }
+Shot 'windows-5-explorer-restarted'
+"After Explorer restarted: running $(-not $app.HasExited), window $([bool](Mine $app.Id)), owner $([W]::Name([W]::GetWindow((Mine $app.Id), 4)))"
+"Log:"; Get-Content $log
+if ($app.HasExited) { throw 'It did not survive Explorer restarting' }
+Stop-Process $app
