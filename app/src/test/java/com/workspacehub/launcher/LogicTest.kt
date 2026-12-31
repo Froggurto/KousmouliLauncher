@@ -54,25 +54,34 @@ class LogicTest {
         assertEquals(FIELD_SIDE, Cell.all.count { it.r == -(FIELD_SIDE - 1) })
         for (cell in Cell.all) for (corner in corners) assertEquals(cell, Cell.at(cell.center + corner * .95f))
         assertNull(Cell.at(Offset(40f, 0f)))
-        for (i in 0 until 6) assertEquals(i, triangleAt((corners[i] + corners[(i + 1) % 6]) / 2f))
     }
 
-    @Test fun `painting breaks empty hexagons and leaves apps alone`() {
+    @Test fun `painting leaves apps alone and can be rubbed out`() {
         val here = Cell(0, 0)
         val app = Field().put(here, Tile.App("a"))
-        assertEquals(app, app.paint(here, 0, 5))
-        assertEquals(app, app.setBroken(here, true))
-        assertEquals(Field(), Field().paint(here, 0, 0))
-        val painted = Field().paint(here, 2, 5)
-        assertEquals(FieldItem.Broken(listOf(0, 0, 5, 0, 0, 0)), painted.items[here])
-        assertEquals(Field(), painted.setBroken(here, false))
+        assertEquals(app, app.paint(here, 5))
+        assertEquals(Field(), Field().paint(here, null))
+        val painted = Field().paint(here, 5)
+        assertEquals(FieldItem.Painted(5), painted.items[here])
+        assertEquals(Field(), painted.paint(here, null))
         val moved = painted.put(Cell(1, 0), Tile.App("a")).swap(here, Cell(1, 0))
         assertEquals(Tile.App("a"), moved.tile(here))
         assertEquals(painted.items[here], moved.items[Cell(1, 0)])
     }
 
+    @Test fun `grids from before 0_5 keep their widgets, and triangles become whole hexagons`() {
+        val old = """[{"q":0,"r":0,"triangles":[7,7,9,0,0,0]},{"q":1,"r":0,"triangles":[0,0,0,0,0,0]},{"q":-3,"r":2,"widget":"Search","width":4,"tall":false,"color":3,"data":{"engine":"Bing"}},{"q":2,"r":3,"app":"a"}]"""
+        assertTrue(Field.hasTriangles(old))
+        val field = Field.fromJson(old)
+        assertEquals(FieldItem.Painted(7), field.items[Cell(0, 0)])
+        assertNull(field.items[Cell(1, 0)])
+        assertEquals(FieldItem.Widget(WidgetKind.Search, footprint(4, false), 3, mapOf("engine" to "Bing")), field.items[Cell(-3, 2)])
+        assertEquals(Tile.App("a"), field.tile(Cell(2, 3)))
+        assertFalse(Field.hasTriangles(field.toJson()))
+    }
+
     @Test fun `a saved grid survives a round trip and one bad entry doesn't lose the rest`() {
-        val field = Field().put(Cell(-9, 0), Tile.App("a")).put(Cell(0, 9), Tile.Link("n", "https://a.com", 1, "i.png")).paint(Cell(2, 2), 3, Paints[2].second)
+        val field = Field().put(Cell(-9, 0), Tile.App("a")).put(Cell(0, 9), Tile.Link("n", "https://a.com", 1, "i.png")).paint(Cell(2, 2), Paints[2].second)
         assertEquals(field, Field.fromJson(field.toJson()))
         assertEquals(Field(), Field.fromJson("nope"))
         assertEquals(setOf(Cell(1, 1)), Field.fromJson("""[{"q":0},{"q":99,"r":0,"app":"a"},{"q":1,"r":1,"app":"a"}]""").items.keys)
@@ -114,21 +123,44 @@ class LogicTest {
         assertTrue(right.project(0f, 0f, 42f).x > right.project(0f, 0f, 0f).x)
     }
 
-    @Test fun `a widget covers its cells, and only fits where they are free`() {
-        val bar = FieldItem.Widget(WidgetKind.Search, 4, false)
-        val field = Field().put(Cell(0, 0), Tile.App("a"))
-        val placed = field.putWidget(Cell(0, 0), bar)!!
-        val at = placed.widgets.single().first
-        assertEquals(Tile.App("a"), placed.tile(Cell(0, 0)))
-        assertEquals(4, bar.cells(at).size)
-        for (cell in bar.cells(at)) assertEquals(at, placed.owner(cell))
-        assertEquals(placed, placed.paint(bar.cells(at).last(), 0, 5))
+    @Test fun `a widget covers exactly its hexagons, in any solid shape`() {
+        val bar = FieldItem.Widget(WidgetKind.Search)
+        val field = Field().put(Cell(0, 0), Tile.App("a")).paint(Cell(3, 0), 5)
+        val bend = setOf(Cell(1, 0), Cell(2, 0), Cell(3, 0), Cell(3, -1), Cell(3, -2))
+        val placed = field.placeWidget(bend, bar)!!
+        val (at, widget) = placed.widgets.single()
+        assertEquals(bend, widget.cells(at).toSet())
+        for (cell in bend) assertEquals(at, placed.owner(cell))
+        assertEquals(placed, placed.paint(Cell(2, 0), 5))
         assertEquals(placed, Field.fromJson(placed.toJson()))
-        assertEquals(field, placed.remove(at))
-        // Covering part of it with an app takes the whole widget away.
-        assertTrue(placed.put(bar.cells(at).last(), Tile.App("b")).widgets.isEmpty())
-        val full = Cell.all.filter { it.q % 2 == 0 }.fold(Field()) { f, c -> f.put(c, Tile.App("a")) }
-        assertNull(full.putWidget(Cell(0, 0), bar))
+        // Moving keeps the shape.
+        assertEquals(widget.shape, placed.swap(Cell(2, 0), Cell(-3, 5)).widgets.single().second.shape)
+        assertTrue(placed.put(Cell(3, -2), Tile.App("b")).widgets.isEmpty())
+        assertNull(field.placeWidget(setOf(Cell(0, 0), Cell(1, 0)), bar))
+        assertNull(field.placeWidget(setOf(Cell(4, 0), Cell(6, 0)), bar))
+        assertNull(field.placeWidget(emptySet(), bar))
+        // A ring is filled in, unless something is inside it.
+        fun ring(around: Cell) = (0 until 6).map(around::neighbor).toSet()
+        assertEquals(7, field.placeWidget(ring(Cell(-4, 0)), bar)!!.widgets.single().second.shape.size)
+        assertNull(field.placeWidget(ring(Cell(0, 0)), bar))
+    }
+
+    @Test fun `words fit inside every shape`() {
+        for (shape in listOf(listOf(Cell(0, 0)), footprint(2, false), footprint(10, false), footprint(3, true), footprint(9, true), listOf(Cell(0, 0), Cell(0, 1), Cell(0, 2), Cell(1, 2)))) {
+            val box = contentBox(shape)
+            assertTrue("$shape: $box", box.width > .9f && box.height > .7f)
+            for (x in 0..10) for (y in 0..10) assertTrue("$shape", Cell.nearest(Offset(box.left + .01f + (box.width - .02f) * x / 10, box.top + .01f + (box.height - .02f) * y / 10)) in shape)
+            assertTrue(joinedOutline(shape, Cell(0, 0)).size >= 42)
+        }
+    }
+
+    @Test fun `both home rings are found where they are drawn, without overlapping`() {
+        val plate = HexPlate(60f, Offset(.4f, -.3f), 900f)
+        for (slot in 0 until ALL_SLOTS) {
+            val c = plate.center(slot)
+            assertEquals(slot, plate.slotAt(plate.project(c.x, c.y, 25f), 25f, ALL_SLOTS))
+            for (other in 0 until slot) assertTrue((plate.center(other) - c).getDistance() > 60 * 1.73f)
+        }
     }
 
     @Test fun `searches and addresses are told apart`() {
@@ -144,6 +176,9 @@ class LogicTest {
         assertEquals(emptyList<Task>(), readTasks(null))
         val today = java.time.LocalDate.of(2026, 12, 31)
         assertNull(countdown("nope", today))
+        assertEquals(.5f, countdownShare("2026-12-21", "2027-01-10", today), .001f)
+        assertEquals(1f, countdownShare(null, "2026-12-01", today), 0f)
+        assertEquals(0f, countdownShare(null, null, today), 0f)
         println(listOf("2026-12-31", "2027-01-01", "2027-01-10", "2026-12-30").map { countdown(it, today) })
         val rows = monthRows(java.time.YearMonth.of(2027, 2), java.time.DayOfWeek.MONDAY)
         assertEquals((1..28).toList(), rows.flatten().filterNotNull())

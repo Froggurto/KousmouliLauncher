@@ -3,15 +3,10 @@ package com.workspacehub.launcher
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.ImageDecoder
-import android.graphics.Paint
-import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.toArgb
 import java.net.URL
 
 /** Addresses where a page says its icons are, best first, then the two places sites usually keep one. */
@@ -42,42 +37,28 @@ fun fetchSiteIcon(page: String): Bitmap? {
     }
 }
 
-private fun readBitmap(bytes: ByteArray): Bitmap? {
+private fun readBitmap(bytes: ByteArray, side: Int = 900): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    val options = BitmapFactory.Options().apply { inSampleSize = maxOf(1, minOf(bounds.outWidth, bounds.outHeight) / 900) }
+    val options = BitmapFactory.Options().apply { inSampleSize = maxOf(1, minOf(bounds.outWidth, bounds.outHeight) / side) }
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
 }
 
 /** Reads a picture chosen from the phone, shrunk to a sensible size. */
-fun readPicture(context: Context, uri: Uri): Bitmap? = runCatching {
+fun readPicture(context: Context, uri: Uri, side: Int = 900): Bitmap? = runCatching {
     if (Build.VERSION.SDK_INT >= 28) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.setTargetSampleSize(maxOf(1, minOf(info.size.width, info.size.height) / 900))
+            decoder.setTargetSampleSize(maxOf(1, minOf(info.size.width, info.size.height) / side))
         }
-    } else context.contentResolver.openInputStream(uri)!!.use { readBitmap(it.readBytes()) }
+    } else context.contentResolver.openInputStream(uri)!!.use { readBitmap(it.readBytes(), side) }
 }.getOrNull()
 
-/**
- * Fits a picture to a hexagon. One that fills its square is cropped to cover the hexagon. One with
- * see-through corners, like most logos, sits on [color] with room around it.
- */
+/** Fits a picture to a hexagon. A logo with see-through edges sits on [color], enlarged to nearly fill it. */
 fun linkIcon(picture: Bitmap, color: Color, size: Int): HexIcon {
     val source = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)
     val side = minOf(source.width, source.height)
-    val left = (source.width - side) / 2
-    val top = (source.height - side) / 2
-    val edge = side / 12
-    val solid = listOf(edge to edge, side - 1 - edge to edge, edge to side - 1 - edge, side - 1 - edge to side - 1 - edge)
-        .all { (x, y) -> source.getPixel(left + x, top + y) ushr 24 > 200 }
-    val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(result)
-    canvas.drawColor(lerp(color, Color.Black, .45f).toArgb())
-    val inset = if (solid) 0 else (size * .23f).toInt()
-    canvas.drawBitmap(
-        source, Rect(left, top, left + side, top + side), Rect(inset, inset, size - inset, size - inset),
-        Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG),
-    )
+    val square = Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side)
+    val result = fillHexagon(square, size, behind = color)
     return HexIcon(result, mainColor(result))
 }

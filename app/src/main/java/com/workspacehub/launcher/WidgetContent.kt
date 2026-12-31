@@ -6,6 +6,19 @@ import android.media.AudioManager
 import android.text.format.DateFormat
 import android.text.format.Formatter
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Path
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.foundation.border
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -19,14 +32,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +46,6 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.ZoneId
-import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
@@ -45,190 +55,220 @@ import kotlin.math.sin
 
 /** One line that never wraps. */
 @Composable
-private fun Line(text: String, size: TextUnit, faint: Boolean = false, weight: FontWeight? = null, modifier: Modifier = Modifier, align: TextAlign? = null, struck: Boolean = false) = Text(
-    text, modifier, color = LocalContentColor.current.copy(alpha = if (faint) .72f else 1f), fontSize = size, lineHeight = size * 1.2f, fontWeight = weight,
-    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = align, textDecoration = if (struck) TextDecoration.LineThrough else null,
+private fun Line(text: String, size: Float, faint: Boolean = false, weight: FontWeight? = null, modifier: Modifier = Modifier, struck: Boolean = false) = Text(
+    text, modifier, color = LocalContentColor.current.copy(alpha = if (faint) .82f else 1f), fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    textDecoration = if (struck) TextDecoration.LineThrough else null, style = lettering(size),
 )
 
-/** Two pieces of text: stacked in a tall widget, side by side in a bar. */
+/** Sized in dp, so that text keeps its place in the artwork whatever the phone's font size. */
 @Composable
-private fun Two(tall: Boolean, first: @Composable () -> Unit, second: @Composable () -> Unit) =
-    if (tall) Column(horizontalAlignment = Alignment.CenterHorizontally) { first(); second() }
-    else Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { first(); second() }
+private fun lettering(size: Float): androidx.compose.ui.text.TextStyle {
+    val fit = (size / LocalDensity.current.fontScale).sp
+    return LocalTextStyle.current.copy(fontSize = fit, lineHeight = fit * 1.18f)
+}
 
-/** What a widget shows. Touches are handled by the grid, so nothing in here is tappable by itself. */
+/** The room a widget has for words, in dp at normal zoom. */
+private class Room(val width: Float, val height: Float) {
+    val tall get() = height > 78
+    /** As large as fits, for [letters] characters taking [share] of the height. */
+    fun big(letters: Int, share: Float) = minOf(height * share, width / letters / .6f)
+}
+
+/** The picture for a widget's top face, drawn again when what it shows changes. */
 @Composable
-fun WidgetContent(widget: FieldItem.Widget, minute: State<LocalDateTime>, modifier: Modifier = Modifier) {
-    val ink = if (Color(widget.color).luminance() > .5f) Color(0xFF101418) else Color(0xFFF2F4F6)
-    CompositionLocalProvider(LocalContentColor provides ink) {
-        Box(modifier, Alignment.Center) {
-            when (widget.kind) {
-                WidgetKind.Search -> SearchFace(widget)
-                WidgetKind.Clock -> ClockFace(widget, minute.value)
-                WidgetKind.Analog -> AnalogFace(minute.value)
-                WidgetKind.Date -> if (!widget.tall) DateBar(widget, minute.value) else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Line(minute.value.format(DateTimeFormatter.ofPattern("EEEE")), 17.sp, weight = FontWeight.Medium)
-                    Line("${minute.value.dayOfMonth}", 58.sp, weight = FontWeight.Light)
-                    Line(minute.value.format(DateTimeFormatter.ofPattern("MMMM")), 15.sp, faint = true)
-                }
-                WidgetKind.Month -> MonthFace(minute.value)
-                WidgetKind.Weather -> WeatherFace(widget, minute.value)
-                WidgetKind.Events -> EventsFace(widget, minute.value)
-                WidgetKind.Note -> Text(
-                    widget.data["text"].orEmpty().ifBlank { "Tap to write" }, fontSize = 15.sp, lineHeight = 20.sp, textAlign = TextAlign.Center,
-                    maxLines = if (widget.tall) 7 else 2, overflow = TextOverflow.Ellipsis,
-                )
-                WidgetKind.Todo -> TodoFace(widget)
-                WidgetKind.Countdown -> Two(
-                    widget.tall,
-                    { Line(countdown(widget.data["date"], minute.value.toLocalDate()) ?: "Pick a date", if (widget.tall) 26.sp else 20.sp, weight = FontWeight.Medium) },
-                    { Line(widget.data["title"].orEmpty(), 14.sp, faint = true) },
-                )
-                WidgetKind.Photo -> if (widget.data["picture"] == null) Line("Pick a photo", 14.sp)
-                WidgetKind.Music -> MusicFace()
-                WidgetKind.Battery -> batteryCharge()?.let { charge ->
-                    Row(Modifier, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-                        if (charge.charging) Icon(painterResource(R.drawable.ic_bolt), "Charging", Modifier.size(18.dp))
-                        Line("${charge.percent}%", 20.sp, weight = FontWeight.Medium)
-                        if (widget.width > 2) Line("battery", 14.sp, faint = true)
-                    }
-                }
-                WidgetKind.Torch -> {
-                    val context = LocalContext.current
-                    LaunchedEffect(Unit) { Torch.watch(context) }
-                    Box(Modifier.size(42.dp).background(if (Torch.on) Color(0xFFF2C84B) else Color.Transparent, CircleShape), Alignment.Center) {
-                        Icon(painterResource(R.drawable.ic_torch), if (Torch.on) "On" else "Off", tint = if (Torch.on) Color.Black else ink)
-                    }
-                }
-                WidgetKind.Contact -> Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                    Icon(painterResource(R.drawable.ic_call), null, Modifier.size(20.dp))
-                    if (widget.width > 1) Line(widget.data["name"] ?: "Pick someone", 15.sp)
-                }
-                WidgetKind.Storage -> {
-                    val context = LocalContext.current
-                    val space by refreshed<Pair<Long, Long>?>(null, wait = { 300_000 }) { withContext(Dispatchers.IO) { storageSpace() } }
-                    space?.let { (free, all) ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Line("${Formatter.formatShortFileSize(context, free)} free", 15.sp, weight = FontWeight.Medium)
-                            if (all > 0) Meter(1 - free.toFloat() / all)
-                        }
-                    }
-                }
-            }
+fun widgetArt(widget: FieldItem.Widget, minute: State<LocalDateTime>, unit: Float): HexIcon {
+    val context = LocalContext.current
+    val charge = if (widget.kind == WidgetKind.Battery) batteryCharge() else null
+    val space = if (widget.kind == WidgetKind.Storage) freeSpace() else null
+    val report = if (widget.kind == WidgetKind.Weather) WeatherReports.of(widget.data["city"].orEmpty()) as? WeatherReports.Report.Known else null
+    if (widget.kind == WidgetKind.Torch) LaunchedEffect(Unit) { Torch.watch(context) }
+    val scene = sceneFor(widget, minute.value, report?.weather?.code, charge, space, Torch.on)
+    return remember(scene, unit) { paintScene(scene, unit) }
+}
+
+@Composable
+private fun freeSpace() = refreshed<Pair<Long, Long>?>(null, wait = { 300_000 }) { withContext(Dispatchers.IO) { storageSpace() } }.value
+
+/** The words over a widget's artwork, in a box of [width] by [height] dp. Touches are handled by the grid. */
+@Composable
+fun WidgetContent(widget: FieldItem.Widget, minute: State<LocalDateTime>, width: Float, height: Float, modifier: Modifier = Modifier) {
+    val room = Room(width, height)
+    val paper = widget.kind == WidgetKind.Note || widget.kind == WidgetKind.Torch && Torch.on
+    val shade = if (paper) null else Shadow(Color.Black.copy(alpha = .55f), Offset(0f, 2f), 7f)
+    CompositionLocalProvider(LocalContentColor provides if (paper) Color(0xFF33260F) else Color.White) {
+        ProvideTextStyle(LocalTextStyle.current.copy(shadow = shade)) {
+            Box(modifier, Alignment.Center) { Face(widget, minute.value, room) }
         }
     }
 }
 
 @Composable
-private fun Meter(full: Float) {
-    val ink = LocalContentColor.current
-    Canvas(Modifier.padding(top = 5.dp).width(76.dp).height(5.dp)) {
-        fun line(to: Float, alpha: Float) = drawLine(ink.copy(alpha = alpha), Offset(size.height / 2, size.height / 2), Offset(to, size.height / 2), size.height, StrokeCap.Round)
-        line(size.width - size.height / 2, .25f)
-        line((size.width * full).coerceIn(size.height / 2, size.width - size.height / 2), 1f)
+private fun Face(widget: FieldItem.Widget, now: LocalDateTime, room: Room) = when (widget.kind) {
+    WidgetKind.Search -> Row(Modifier.fillMaxWidth().padding(horizontal = if (room.width < 100) 0.dp else 12.dp), if (room.width < 100) Arrangement.Center else Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_search), null)
+        if (room.width >= 100) Line(if (room.width > 180) "Search ${widget.data["engine"] ?: SearchEngines.keys.first()}" else "Search", 16f, faint = true)
+    }
+    WidgetKind.Clock -> ClockFace(widget, now, room)
+    WidgetKind.Analog -> AnalogFace(now, room)
+    WidgetKind.Date -> DateFace(now, room)
+    WidgetKind.Month -> MonthFace(now, room)
+    WidgetKind.Weather -> WeatherFace(widget, now, room)
+    WidgetKind.Events -> EventsFace(now, room)
+    WidgetKind.Note -> Text(
+        widget.data["text"].orEmpty().ifBlank { "Tap to write" }, textAlign = TextAlign.Center, maxLines = (room.height / 21).toInt().coerceAtLeast(1),
+        overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Cursive, style = lettering(if (room.tall) 19f else 16f),
+    )
+    WidgetKind.Todo -> TodoFace(widget, room)
+    WidgetKind.Countdown -> {
+        val words = countdown(widget.data["date"], now.toLocalDate()) ?: "Pick a date"
+        val number = words.substringBefore(' ')
+        if (room.tall && number.toIntOrNull() != null) Stack {
+            Line(number, room.big(number.length.coerceAtLeast(2), .5f).coerceAtMost(96f), weight = FontWeight.Light)
+            Line(words.substringAfter(' '), 14f)
+            Line(widget.data["title"].orEmpty(), 14f, faint = true)
+        } else Stack {
+            Line(words, room.big(words.length, .42f).coerceAtMost(24f), weight = FontWeight.Medium)
+            if (!widget.data["title"].isNullOrBlank()) Line(widget.data["title"]!!, 12f, faint = true)
+        }
+    }
+    WidgetKind.Photo -> if (widget.data["picture"] == null) Line("Pick a photo", 14f) else Unit
+    WidgetKind.Music -> MusicFace(room)
+    WidgetKind.Battery -> batteryCharge()?.let { charge ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (charge.charging) Icon(painterResource(R.drawable.ic_bolt), "Charging", Modifier.size(20.dp))
+            Line("${charge.percent}%", room.big(4, .56f).coerceAtMost(64f), weight = FontWeight.SemiBold)
+        }
+    } ?: Unit
+    WidgetKind.Torch -> Icon(painterResource(R.drawable.ic_torch), if (Torch.on) "On" else "Off", Modifier.size((room.height * .7f).coerceIn(24f, 80f).dp))
+    WidgetKind.Contact -> {
+        val name = widget.data["name"] ?: "Pick someone"
+        Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Box(Modifier.size((room.height * .8f).coerceIn(28f, 72f).dp).background(Color.White.copy(alpha = .24f), HexShape), Alignment.Center) {
+                if (widget.data["name"] == null) Icon(painterResource(R.drawable.ic_call), null, Modifier.size(18.dp)) else Line(name.take(1).uppercase(), 18f, weight = FontWeight.SemiBold)
+            }
+            if (room.width > 100) Line(name, 16f, weight = FontWeight.Medium)
+        }
+    }
+    WidgetKind.Storage -> {
+        val context = LocalContext.current
+        freeSpace()?.let { (free, _) ->
+            Stack {
+                Line(Formatter.formatShortFileSize(context, free), room.big(6, .5f).coerceAtMost(40f), weight = FontWeight.SemiBold)
+                Line("free", 12f, faint = true)
+            }
+        } ?: Unit
     }
 }
 
 @Composable
-private fun SearchFace(widget: FieldItem.Widget) = Row(
-    Modifier.fillMaxWidth(), if (widget.width == 1) Arrangement.Center else Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-) {
-    Icon(painterResource(R.drawable.ic_search), null)
-    if (widget.width > 1) Line(if (widget.width > 3) "Search ${widget.data["engine"] ?: SearchEngines.keys.first()}" else "Search", 16.sp, faint = true)
+private fun Stack(content: @Composable ColumnScope.() -> Unit) = Column(horizontalAlignment = Alignment.CenterHorizontally, content = content)
+
+@Composable
+private fun DateFace(now: LocalDateTime, room: Room) {
+    fun say(pattern: String) = now.format(DateTimeFormatter.ofPattern(pattern))
+    if (!room.tall) Line(say(if (room.width > 220) "EEEE, d MMMM" else if (room.width > 130) "EEE, d MMM" else "d MMM"), 20f, weight = FontWeight.Medium)
+    else Stack {
+        Line(say("EEEE"), 17f, weight = FontWeight.Medium)
+        Line("${now.dayOfMonth}", room.big(2, .52f).coerceAtMost(110f), weight = FontWeight.Light)
+        Line(say("MMMM"), 15f)
+    }
 }
 
 @Composable
-private fun DateBar(widget: FieldItem.Widget, now: LocalDateTime) =
-    Line(now.format(DateTimeFormatter.ofPattern(if (widget.width > 3) "EEEE, d MMMM" else if (widget.width == 3) "EEE, d MMM" else "d MMM")), 19.sp, weight = FontWeight.Medium)
-
-@Composable
-private fun ClockFace(widget: FieldItem.Widget, now: LocalDateTime) {
-    val zone = widget.data["zone"]?.let { runCatching { ZoneId.of(it) }.getOrNull() }
-    val there = if (zone == null) now else ZonedDateTime.of(now, ZoneId.systemDefault()).withZoneSameInstant(zone).toLocalDateTime()
-    val pattern = if (DateFormat.is24HourFormat(LocalContext.current)) "HH:mm" else "h:mm"
-    val city = zone?.let { cityName(it.id) }
-    Two(
-        widget.tall, { Line(there.format(DateTimeFormatter.ofPattern(pattern)), if (widget.tall) 46.sp else 30.sp, weight = FontWeight.Light) },
-        { if (city != null && (widget.tall || widget.width > 2)) Line(city, 14.sp, faint = true) else if (widget.tall) Line(there.format(DateTimeFormatter.ofPattern("EEE, d MMM")), 14.sp, faint = true) },
-    )
+private fun ClockFace(widget: FieldItem.Widget, now: LocalDateTime, room: Room) {
+    val there = timeIn(widget.data["zone"], now)
+    val time = there.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(LocalContext.current)) "HH:mm" else "h:mm"))
+    val under = widget.data["zone"]?.let(::cityName) ?: there.format(DateTimeFormatter.ofPattern("EEE, d MMM"))
+    Stack {
+        Line(time, room.big(5, if (room.tall) .56f else .72f).coerceAtMost(110f), weight = FontWeight.Light)
+        if (room.tall) Line(under, 15f)
+    }
 }
 
 /** "Europe/Nicosia" becomes "Nicosia". */
 fun cityName(zone: String) = zone.substringAfterLast('/').replace('_', ' ')
 
 @Composable
-private fun AnalogFace(now: LocalDateTime) {
-    val ink = LocalContentColor.current
-    Canvas(Modifier.size(140.dp)) {
-        fun hand(turn: Float, from: Float, to: Float, width: Float, alpha: Float = 1f) {
-            val a = (turn * 2 * PI).toFloat()
-            val way = Offset(sin(a), -cos(a)) * (size.minDimension / 2)
-            drawLine(ink.copy(alpha = alpha), size.center + way * from, size.center + way * to, width.dp.toPx(), StrokeCap.Round)
+private fun AnalogFace(now: LocalDateTime, room: Room) = Canvas(Modifier.size(minOf(room.width, room.height * 1.12f).dp)) {
+    val reach = size.minDimension / 2
+    fun hand(turn: Float, from: Float, to: Float, width: Float, color: Color = Color.White) {
+        val a = (turn * 2 * PI).toFloat()
+        val way = Offset(sin(a), -cos(a)) * reach
+        drawLine(color, size.center + way * from, size.center + way * to, width * reach, StrokeCap.Round)
+    }
+    // A dim hexagonal dial, with its corners at the even hours.
+    val dial = Path().apply { corners.forEachIndexed { i, p -> (size.center + p * reach).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }; close() }
+    drawPath(dial, Color.Black.copy(alpha = .3f))
+    drawPath(dial, Color.White.copy(alpha = .5f), style = Stroke(.025f * reach))
+    for (i in 0 until 12) hand(i / 12f, if (i % 2 == 0) .78f else .74f, if (i % 2 == 0) .88f else .78f, if (i % 2 == 0) .05f else .025f, Color.White.copy(alpha = .8f))
+    hand((now.hour % 12 + now.minute / 60f) / 12, 0f, .42f, .085f)
+    hand(now.minute / 60f, 0f, .68f, .055f)
+    drawCircle(Color(0xFFFFC25C), .075f * reach)
+}
+
+@Composable
+private fun MonthFace(now: LocalDateTime, room: Room) {
+    val rows = monthRows(YearMonth.from(now))
+    val high = ((room.height - 20) / rows.size).coerceIn(12f, 34f)
+    val wide = (room.width / 7).coerceIn(14f, 44f)
+    val letters = minOf(high * .62f, wide * .5f)
+    Stack {
+        Line(now.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()), 15f, weight = FontWeight.SemiBold)
+        for (week in rows) Row {
+            for (day in week) Box(Modifier.size(wide.dp, high.dp), Alignment.Center) {
+                val today = day == now.dayOfMonth
+                if (today) Box(Modifier.size(minOf(high * 1.12f, wide).dp).background(Color.White, HexShape))
+                if (day != null) Text("$day", color = if (today) Color.Black else Color.White, style = lettering(letters).copy(shadow = if (today) null else LocalTextStyle.current.shadow), softWrap = false)
+            }
         }
-        for (i in 0 until 12) hand(i / 12f, if (i % 3 == 0) .86f else .92f, .98f, if (i % 3 == 0) 3f else 1.5f, .7f)
-        hand((now.hour % 12 + now.minute / 60f) / 12, 0f, .5f, 5f)
-        hand(now.minute / 60f, 0f, .78f, 3f)
-        drawCircle(ink, 4.dp.toPx())
     }
 }
 
 @Composable
-private fun MonthFace(now: LocalDateTime) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
-    val ink = LocalContentColor.current
-    val paper = if (ink.luminance() > .5f) Color.Black else Color.White
-    Line(now.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()), 14.sp, weight = FontWeight.Medium)
-    Spacer(Modifier.height(2.dp))
-    for (week in monthRows(YearMonth.from(now))) Row {
-        for (day in week) Box(Modifier.size(24.dp, 20.dp), Alignment.Center) {
-            val today = day == now.dayOfMonth
-            if (today) Box(Modifier.size(20.dp).background(ink, CircleShape))
-            if (day != null) Text("$day", color = if (today) paper else ink, fontSize = 11.sp, lineHeight = 12.sp)
-        }
-    }
-}
-
-@Composable
-private fun WeatherFace(widget: FieldItem.Widget, now: LocalDateTime) {
+private fun WeatherFace(widget: FieldItem.Widget, now: LocalDateTime, room: Room) {
     val city = widget.data["city"].orEmpty()
     LaunchedEffect(city, now) { if (city.isNotBlank()) WeatherReports.refresh(city) }
     val fahrenheit = widget.data["units"] == "F"
     when (val report = WeatherReports.of(city)) {
         is WeatherReports.Report.Known -> {
             val w = report.weather
-            Two(
-                widget.tall, { Line(degrees(w.now, fahrenheit), if (widget.tall) 44.sp else 28.sp, weight = FontWeight.Light) },
-                {
-                    Column(horizontalAlignment = if (widget.tall) Alignment.CenterHorizontally else Alignment.Start) {
-                        if (widget.tall) Line(w.place, 15.sp, weight = FontWeight.Medium)
-                        if (widget.tall || widget.width > 2) Line(w.words, 13.sp)
-                        Line("${degrees(w.high, fahrenheit)} / ${degrees(w.low, fahrenheit)}", 13.sp, faint = true)
-                    }
-                },
-            )
+            val range = "${degrees(w.high, fahrenheit)} / ${degrees(w.low, fahrenheit)}"
+            if (room.tall) Stack {
+                Line(w.place, 15f, weight = FontWeight.Medium)
+                Line(degrees(w.now, fahrenheit), room.big(3, .5f).coerceAtMost(110f), weight = FontWeight.Light)
+                Line(if (room.width > 150) "${w.words}, $range" else w.words, 14f)
+                if (room.width <= 150) Line(range, 13f, faint = true)
+            } else Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Line(degrees(w.now, fahrenheit), 28f)
+                if (room.width > 130) Column { Line(w.words, 13f); Line(range, 12f, faint = true) }
+            }
         }
-        WeatherReports.Report.NoSuchPlace -> Text("Can't find $city", fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 2)
-        WeatherReports.Report.Offline -> Text("Weather is offline", fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 2)
-        null -> Line("Weather", 14.sp, faint = true)
+        WeatherReports.Report.NoSuchPlace -> Text("Can't find $city", textAlign = TextAlign.Center, maxLines = 2, style = lettering(14f))
+        WeatherReports.Report.Offline -> Text("Weather is offline", textAlign = TextAlign.Center, maxLines = 2, style = lettering(14f))
+        null -> Line("Weather", 14f)
     }
 }
 
 @Composable
-private fun EventsFace(widget: FieldItem.Widget, now: LocalDateTime) {
+private fun EventsFace(now: LocalDateTime, room: Room) {
     val context = LocalContext.current
     val allowed = remember(now, CalendarAccess.version) { context.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED }
-    if (!allowed) return Text("Tap to show your calendar", fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2)
-    val limit = if (widget.tall) 3 else 1
+    if (!allowed) return Text("Tap to show your calendar", textAlign = TextAlign.Center, maxLines = 2, style = lettering(15f))
+    val limit = (room.height / 40).toInt().coerceIn(1, 12)
     val events by refreshed<List<Event>?>(null, limit, wait = { 120_000 }) { withContext(Dispatchers.IO) { nextEvents(context, limit) } }
     val list = events ?: return
-    if (list.isEmpty()) return Line("Nothing this week", 14.sp, faint = true)
+    if (list.isEmpty()) return Line("Nothing this week", 15f)
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(5.dp)) {
-        for (event in list) Column {
-            // All-day events are stored at midnight UTC, whatever the phone's time zone.
-            val start = Instant.ofEpochMilli(event.start).atZone(if (event.allDay) ZoneId.of("UTC") else ZoneId.systemDefault())
-            val day = if (start.toLocalDate() == now.toLocalDate()) "Today" else start.format(DateTimeFormatter.ofPattern("EEE"))
-            val time = if (event.allDay) "" else start.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) " HH:mm" else " h:mm a"))
-            Line(event.title, 14.sp, weight = FontWeight.Medium)
-            Line(day + time, 12.sp, faint = true)
+        for (event in list) Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(4.dp, 28.dp).background(Color(0xFFFFC25C), CircleShape))
+            Column(Modifier.padding(start = 8.dp)) {
+                // All-day events are stored at midnight UTC, whatever the phone's time zone.
+                val start = Instant.ofEpochMilli(event.start).atZone(if (event.allDay) ZoneId.of("UTC") else ZoneId.systemDefault())
+                val day = if (start.toLocalDate() == now.toLocalDate()) "Today" else start.format(DateTimeFormatter.ofPattern("EEE"))
+                val time = if (event.allDay) "" else start.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) " HH:mm" else " h:mm a"))
+                Line(event.title, 14f, weight = FontWeight.Medium)
+                Line(day + time, 12f, faint = true)
+            }
         }
     }
 }
@@ -239,27 +279,41 @@ object CalendarAccess {
 }
 
 @Composable
-private fun TodoFace(widget: FieldItem.Widget) {
+private fun TodoFace(widget: FieldItem.Widget, room: Room) {
     val tasks = readTasks(widget.data["tasks"]).sortedBy { it.done }
-    val room = if (widget.tall) 6 else 1
-    if (tasks.isEmpty()) return Line("Tap to add a task", 14.sp, faint = true)
-    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(3.dp)) {
-        for (task in tasks.take(if (tasks.size > room && widget.tall) room - 1 else room)) Row(verticalAlignment = Alignment.CenterVertically) {
-            val ink = LocalContentColor.current
-            Canvas(Modifier.size(9.dp)) { if (task.done) drawCircle(ink.copy(alpha = .5f)) else drawCircle(ink, style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx())) }
-            Line(task.text, 14.sp, faint = task.done, modifier = Modifier.padding(start = 8.dp), struck = task.done)
+    if (tasks.isEmpty()) return Line("Tap to add a task", 15f)
+    val fits = (room.height / 20).toInt().coerceAtLeast(1)
+    val more = tasks.size > fits && fits > 1
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(2.dp)) {
+        for (task in tasks.take(if (more) fits - 1 else fits)) Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(11.dp).then(if (task.done) Modifier.background(Color.White.copy(alpha = .7f), HexShape) else Modifier.border(1.5.dp, Color.White, HexShape)))
+            Line(task.text, 14.5f, faint = task.done, modifier = Modifier.padding(start = 8.dp), struck = task.done)
         }
-        if (tasks.size > room && widget.tall) Line("${tasks.size - room + 1} more", 12.sp, faint = true, modifier = Modifier.padding(start = 17.dp))
+        if (more) Line("${tasks.size - fits + 1} more", 12f, faint = true, modifier = Modifier.padding(start = 19.dp))
     }
 }
 
 @Composable
-private fun MusicFace() {
+private fun MusicFace(room: Room) {
     val context = LocalContext.current
     val playing by refreshed(false, wait = { 1_500 }) { context.getSystemService(AudioManager::class.java).isMusicActive }
-    Row(Modifier.fillMaxWidth()) {
-        for ((icon, label) in listOf(
-            R.drawable.ic_previous to "Previous", (if (playing) R.drawable.ic_pause else R.drawable.ic_play) to if (playing) "Pause" else "Play", R.drawable.ic_next to "Next",
-        )) Box(Modifier.weight(1f), Alignment.Center) { Icon(painterResource(icon), label, Modifier.size(30.dp)) }
+    Box(contentAlignment = Alignment.Center) {
+        if (playing) {
+            val beat by rememberInfiniteTransition(label = "beat").animateFloat(0f, 2 * PI.toFloat(), infiniteRepeatable(tween(2_400, easing = LinearEasing)), label = "beat")
+            Canvas(Modifier.fillMaxSize()) {
+                val bars = (size.width / 9.dp.toPx()).toInt()
+                for (i in 0 until bars) {
+                    // Whole-number speeds, so that the loop has no jump in it.
+                    val tall = size.height * (.12f + .3f * (1 + sin(beat * (1 + i % 3) + i * 1.7f)) / 2)
+                    val x = (i + .5f) * size.width / bars
+                    drawLine(Color.White.copy(alpha = .35f), Offset(x, size.height), Offset(x, size.height - tall), 4.dp.toPx(), StrokeCap.Round)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            for ((icon, label) in listOf(
+                R.drawable.ic_previous to "Previous", (if (playing) R.drawable.ic_pause else R.drawable.ic_play) to if (playing) "Pause" else "Play", R.drawable.ic_next to "Next",
+            )) Box(Modifier.weight(1f), Alignment.Center) { Icon(painterResource(icon), label, Modifier.size(minOf(room.height * .8f, room.width / 4).coerceIn(18f, 64f).dp)) }
+        }
     }
 }

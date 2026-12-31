@@ -148,9 +148,10 @@ fun joinedOutline(cells: List<Cell>, from: Cell): List<Offset> = outlines.getOrP
             center + corners[i] to center + corners[(i + 1) % 6]
         }
     }.toMutableList()
-    // Follow the outer sides end to end. They were found hexagon by hexagon, so in no useful order.
-    val loop = mutableListOf(sides.removeAt(0))
-    while (sides.isNotEmpty()) loop += sides.removeAt(sides.indices.minBy { (sides[it].first - loop.last().second).getDistanceSquared() })
+    // Follow the outer sides end to end, starting from one at the very top, until they meet again.
+    val loop = mutableListOf(sides.minBy { it.first.y }.also(sides::remove))
+    while ((loop.last().second - loop[0].first).getDistanceSquared() > .01f)
+        loop += sides.removeAt(sides.indices.minBy { (sides[it].first - loop.last().second).getDistanceSquared() })
     val points = loop.map { it.first }
     fun unit(p: Offset) = p / p.getDistance()
     fun outward(a: Offset, b: Offset) = unit(b - a).let { Offset(it.y, -it.x) }

@@ -37,10 +37,12 @@ sealed interface Tile {
     }
 }
 
+/** Hexagons in the first ring around the center, and in both rings together. */
 const val HOME_SLOTS = 6
+const val ALL_SLOTS = 18
 
-/** The six hexagons around the center, clockwise from the upper right. Null means empty. */
-data class HomeTiles(val slots: List<Tile?> = List(HOME_SLOTS) { null }) {
+/** The hexagons around the center: six clockwise from the upper right, then twelve outside them from the top. Null means empty. */
+data class HomeTiles(val slots: List<Tile?> = List(ALL_SLOTS) { null }) {
     fun put(slot: Int, tile: Tile?) = HomeTiles(slots.mapIndexed { i, old -> if (i == slot) tile else old })
     fun swap(a: Int, b: Int) = put(a, slots[b]).put(b, slots[a])
     fun toJson(): String = JSONArray(slots.map { it?.toJson() ?: JSONObject.NULL }).toString()
@@ -49,7 +51,7 @@ data class HomeTiles(val slots: List<Tile?> = List(HOME_SLOTS) { null }) {
         /** Unreadable or missing text gives an empty home, never a crash. */
         fun fromJson(text: String?): HomeTiles = runCatching {
             val saved = JSONArray(text!!)
-            HomeTiles(List(HOME_SLOTS) { i -> saved.optJSONObject(i)?.let(Tile::fromJson) })
+            HomeTiles(List(ALL_SLOTS) { i -> saved.optJSONObject(i)?.let(Tile::fromJson) })
         }.getOrDefault(HomeTiles())
     }
 }

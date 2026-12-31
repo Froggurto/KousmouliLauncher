@@ -9,8 +9,10 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +44,7 @@ fun LauncherTheme(content: @Composable () -> Unit) = MaterialTheme(
     content = content,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LauncherScreen(
     model: LauncherViewModel,
@@ -99,8 +104,13 @@ fun LauncherScreen(
 
     // As the home screen there is nowhere to go back to, so Back only closes what is open.
     BackHandler(panel != Panel.Home || model.choosing != null || isDefaultHome) {
-        if (model.choosing != null || model.painting) model.show(panel) else model.leave()
+        if (model.choosing != null || model.painting || model.placing != null) model.show(panel) else model.leave()
     }
+    val back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val look = model.look
+    // Pages of text keep a black background, so only the hexagon screens show the picture.
+    val open = panel == Panel.Home || panel is Panel.Grid || panel == Panel.AllApps
+    val backdrop = look.backdrop != Backdrop.Black
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -111,35 +121,42 @@ fun LauncherScreen(
             SideMenu(panel, model, ::go) { deleting = it }
         },
     ) {
-        Surface(Modifier.fillMaxSize(), color = Color.Black) {
-            when (panel) {
+        Surface(Modifier.fillMaxSize(), color = if (open && look.backdrop == Backdrop.Phone) Color.Transparent else Color.Black) {
+            val picture = model.wallpaper
+            if (open && look.backdrop == Backdrop.Picture && picture != null) Image(remember(picture) { picture.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (open && backdrop) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.dim)))
+            Column { Box(Modifier.weight(1f)) { when (panel) {
                 Panel.Home, is Panel.Grid, Panel.Projects, Panel.Settings -> Column {
                     val grid = panel as? Panel.Grid
                     val workspace = grid?.let { model.workspaces.find { w -> w.id == it.id } }
                     TopBar(
-                        onMenu = { scope.launch { drawer.open() } },
-                        title = workspace?.name, onTitle = { workspace?.let { onOpen(it.tile) } },
+                        clear = open && backdrop, onMenu = { scope.launch { drawer.open() } },
+                        title = workspace?.let { if (it.tile != null) "Open ${it.name}" else it.name },
+                        onTitle = { workspace?.let { w -> if (w.tile != null) onOpen(w.tile) else model.show(Panel.NameWorkspace(w.id)) } },
                         painting = model.painting,
-                        onPaint = if (grid != null) ({ model.choosing = null; model.painting = !model.painting }) else null,
-                        onAdd = if (grid != null || panel == Panel.Home) ({ model.painting = false; model.choosing = Choosing(null) }) else null,
+                        onPaint = if (grid != null) ({ model.choosing = null; model.placing = null; model.painting = !model.painting }) else null,
+                        onPull = { model.pulled = true },
                     )
                     val rest = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
                     if (grid != null) key(grid.id) {
                         HexField(
                             field = model.grid(grid.id), view = model.view(grid.id), apps = model.apps, icons = model.icons, choosing = model.choosing,
-                            painting = model.painting, canUndo = model.canUndo(grid.id),
-                            onOpen = onOpen, onChoose = { model.choose(Spot.Grid(grid.id, it)) }, onCancel = { model.choosing = null },
-                            onMenu = { menuFor = Spot.Grid(grid.id, it) }, onWidget = { cell, across -> use(Spot.Grid(grid.id, cell), across) },
+                            placing = model.placing?.takeIf { it.grid == grid.id }, painting = model.painting, backdrop = backdrop, canUndo = model.canUndo(grid.id),
+                            onOpen = onOpen, onChoose = { model.choose(Spot.Grid(grid.id, it)) }, onCancel = { model.choosing = null; model.placing = null },
+                            onMenu = { menuFor = Spot.Grid(grid.id, it) }, onAdd = { model.panel = Panel.Add(Spot.Grid(grid.id, it)) },
+                            onSelect = model::select, onPlace = model::place, onWidget = { cell, across -> use(Spot.Grid(grid.id, cell), across) },
                             onStroke = { model.stroke(grid.id, it) }, onStrokeEnd = { model.endStroke(grid.id, it) },
                             onUndo = { model.undo(grid.id) }, onDonePainting = { model.painting = false }, modifier = rest,
                         )
                     } else if (panel == Panel.Home) HexHome(
                         tiles = model.tiles, apps = model.apps, icons = model.icons, choosing = model.choosing,
+                        slots = if (look.twoRings) ALL_SLOTS else HOME_SLOTS, backdrop = backdrop,
                         onOpen = onOpen, onAdd = { model.panel = Panel.Add(Spot.Home(it)) }, onChoose = { model.choose(Spot.Home(it)) },
-                        onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, modifier = rest,
-                    ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, onSetHome) }
+                        onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, onPull = { model.pulled = true }, modifier = rest,
+                    ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, look, onSetHome, model::change, model::useWallpaper) }
                     else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, ::openLink) }
                 }
+                is Panel.NameWorkspace -> NamePage(model.workspaces.find { it.id == panel.id }?.name, { model.nameWorkspace(panel.id, it) }, model::leave)
                 Panel.AllApps -> AllApps(
                     model.apps, model.sort, model::genreOf, model::sortBy, { onOpen(Tile.App(it.key)) }, { appMenu = it }, model::leave,
                 )
@@ -161,7 +178,12 @@ fun LauncherScreen(
                     if (widget.kind == WidgetKind.Search) SearchPage(widget.data["engine"], { model.leave(); openLink(it) }, model::leave)
                     else TaskPage(widget, { model.updateWidget(panel.spot, it) }, model::leave)
                 }
+            } }
+                if (look.hexButtons && !WindowInsets.isImeVisible) HexNavigation(
+                    panel == Panel.Home, panel == Panel.AllApps, { back?.onBackPressed() }, { model.pulled = false; model.show(Panel.Home) }, { model.pulled = false; model.show(Panel.AllApps) },
+                )
             }
+            PullDown(model.pulled, model.apps, { model.pulled = false }, ::start, ::say)
         }
     }
 
@@ -172,6 +194,7 @@ fun LauncherScreen(
         @Composable fun Action(text: String, run: () -> Unit) = MenuAction(text) { menuFor = null; run() }
         if (tile is Tile.Link) Action("Edit name, link or icon") { model.panel = Panel.EditLink(spot, tile) }
         if (widget != null) Action("Edit widget") { model.panel = Panel.EditWidget(spot as Spot.Grid, widget, false) }
+        if (widget != null) Action("Change its area") { model.reshape(spot as Spot.Grid) }
         if (tile != null) model.workspaceOf(tile).let {
             if (it != null) Action("Go to its workspace") { model.show(Panel.Grid(it.id)) }
             else Action("Give it a workspace") { model.addWorkspace(tileName(tile, model.apps).ifEmpty { "Workspace" }, tile) }
@@ -198,7 +221,7 @@ fun LauncherScreen(
         AlertDialog(
             { deleting = null },
             title = { Text("Delete the ${workspace.name} workspace?") },
-            text = { Text("Everything arranged and painted in it is lost. The app itself stays.") },
+            text = { Text("Everything arranged and painted in it is lost." + if (workspace.tile != null) " The app itself stays." else "") },
             confirmButton = { TextButton({ model.deleteWorkspace(workspace); deleting = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Keep") } },
         )
@@ -211,23 +234,32 @@ fun tileName(tile: Tile, apps: List<AppEntry>?): String = when (tile) {
 }
 
 @Composable
+private fun NamePage(old: String?, onSave: (String) -> Unit, onBack: () -> Unit) {
+    var name by remember { mutableStateOf(old.orEmpty()) }
+    FormPage(if (old == null) "New workspace" else "Rename workspace", onBack) {
+        OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+        Button({ onSave(name.trim()) }, enabled = name.isNotBlank()) { Text(if (old == null) "Create" else "Save") }
+    }
+}
+
+@Composable
 private fun TopBar(
-    onMenu: () -> Unit, title: String?, onTitle: () -> Unit, painting: Boolean, onPaint: (() -> Unit)?, onAdd: (() -> Unit)?,
-) = Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow).statusBarsPadding()) {
+    clear: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, painting: Boolean, onPaint: (() -> Unit)?, onPull: () -> Unit,
+) = Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (clear) .45f else 1f)).pullsDown(onPull).statusBarsPadding()) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onMenu) { Icon(painterResource(R.drawable.ic_menu), "Menu") }
         Box(Modifier.weight(1f)) {
-            if (title != null) TextButton(onTitle) { Text("Open $title", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (title != null) TextButton(onTitle) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         if (onPaint != null) FilledIconToggleButton(
             painting, { onPaint() }, colors = IconButtonDefaults.filledIconToggleButtonColors(
                 containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                 checkedContainerColor = MaterialTheme.colorScheme.primary, checkedContentColor = MaterialTheme.colorScheme.onPrimary,
             ),
-        ) { Icon(painterResource(R.drawable.ic_brush), "Paint triangles") }
-        if (onAdd != null) IconButton(onAdd) { Icon(painterResource(R.drawable.ic_add), "Add", Modifier.size(28.dp)) }
+        ) { Icon(painterResource(R.drawable.ic_brush), "Paint hexagons") }
+        IconButton(onPull) { Icon(painterResource(R.drawable.ic_down), "Pull-down menu", Modifier.size(28.dp)) }
     }
-    HorizontalDivider()
+    if (!clear) HorizontalDivider()
 }
 
 @Composable
@@ -240,22 +272,19 @@ private fun SideMenu(
     @Composable fun Item(name: String, to: Panel) = NavigationDrawerItem({ Text(name) }, panel == to, { go(to) }, row, colors = bright)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp)) {
         Item("Home", Panel.Home)
-        Item("Apps", Panel.Grid(APPS_GRID))
+        Item("All apps", Panel.AllApps)
         Text("Workspaces", Modifier.padding(start = 28.dp, top = 20.dp, bottom = 8.dp), quiet, style = MaterialTheme.typography.labelLarge)
-        if (model.workspaces.isEmpty()) Text(
-            "Long-press an app to give it a workspace that waits behind it.", Modifier.padding(horizontal = 28.dp), quiet, style = MaterialTheme.typography.bodyMedium,
-        )
         for (workspace in model.workspaces) NavigationDrawerItem(
             { Text(workspace.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }, panel == Panel.Grid(workspace.id), { go(Panel.Grid(workspace.id)) }, row, colors = bright,
             icon = {
                 val tile = workspace.tile
-                HexBadge(tile.iconKey?.let(model.icons::get), workspace.name, Color(if (tile is Tile.Link) tile.color else SLATE), 28)
+                HexBadge(tile?.iconKey?.let(model.icons::get), workspace.name, Color(if (tile is Tile.Link) tile.color else SLATE), 28)
             },
             badge = { IconButton({ onDelete(workspace) }) { Icon(painterResource(R.drawable.ic_close), "Delete ${workspace.name} workspace", Modifier.size(18.dp), quiet) } },
         )
+        NavigationDrawerItem({ Text("New workspace") }, false, { go(Panel.NameWorkspace(null)) }, row, colors = bright, icon = { Icon(painterResource(R.drawable.ic_add), null) })
         HorizontalDivider(Modifier.padding(horizontal = 28.dp, vertical = 12.dp))
         Item("Projects", Panel.Projects)
-        Item("All apps", Panel.AllApps)
         Item("Settings", Panel.Settings)
     }
 }

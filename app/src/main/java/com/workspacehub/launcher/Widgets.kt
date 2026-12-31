@@ -4,36 +4,40 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.YearMonth
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import java.time.temporal.WeekFields
 import java.util.Locale
 
-/** The dark gray that widgets start with. */
+/** The color widgets start with, which stands for each kind's own colors. */
 const val SLATE = 0xFF232B34.toInt()
-const val WIDEST_WIDGET = 10
 
-/** Whether a kind of widget is one row, three rows, or your choice. */
-enum class Rows { Bar, Tall, Either }
+/**
+ * [width] and [tall] set the area a new one starts with, and [hue] its artwork's color.
+ * Names are saved with the grid, so renaming one here loses the widgets of that kind.
+ */
+enum class WidgetKind(val title: String, val about: String, val width: Int, val tall: Boolean, val hue: Long) {
+    Search("Search bar", "Search the web in your browser", 5, false, 0xFF4B5BD6),
+    Clock("Clock", "The time, under a sky that follows the hour", 3, true, 0xFF2F7FD0),
+    Analog("Clock with hands", "A round clock face", 3, true, 0xFF2F7FD0),
+    Date("Date", "Today's date over a landscape for the season", 3, true, 0xFF3C8D7A),
+    Month("Month", "This month at a glance", 4, true, 0xFF3C8D7A),
+    Weather("Weather", "Now, and today's high and low", 3, true, 0xFF2F7FD0),
+    Events("Calendar events", "What's next on your calendar", 4, true, 0xFF5A48C8),
+    Note("Note", "A few words to keep in sight", 3, true, 0xFFF2CF63),
+    Todo("To-do list", "Tick things off", 4, true, 0xFF1F8A78),
+    Countdown("Countdown", "A ring that closes as the day comes", 3, true, 0xFFC2417C),
+    Photo("Photo", "A picture from your phone", 3, true, 0xFF56616E),
+    Music("Music buttons", "Play, pause and skip", 3, false, 0xFF9A3FD0),
+    Battery("Battery", "Fills up hexagon by hexagon", 2, false, 0xFF2FA866),
+    Torch("Flashlight", "On and off with a tap", 1, false, 0xFFF2B83B),
+    Contact("Contact", "Dial someone with a tap", 2, false, 0xFFD9704A),
+    Storage("Storage", "Free space on this phone", 2, false, 0xFF3A86D8);
 
-/** Names are saved with the grid, so renaming one here loses the widgets of that kind. */
-enum class WidgetKind(val title: String, val about: String, val width: Int, val rows: Rows, val startsTall: Boolean = true, val narrowest: Int = 2) {
-    Search("Search bar", "Search the web in your browser", 5, Rows.Bar, narrowest = 1),
-    Clock("Clock", "The time here, or in another city", 3, Rows.Either, false),
-    Analog("Clock with hands", "A round clock face", 3, Rows.Tall, narrowest = 3),
-    Date("Date", "Today's day and date", 3, Rows.Either, false),
-    Month("Month", "This month at a glance", 4, Rows.Tall, narrowest = 4),
-    Weather("Weather", "Now, and today's high and low", 3, Rows.Either),
-    Events("Calendar events", "What's next on your calendar", 4, Rows.Either, narrowest = 3),
-    Note("Note", "A few words to keep in sight", 3, Rows.Either),
-    Todo("To-do list", "Tick things off", 4, Rows.Either, narrowest = 3),
-    Countdown("Countdown", "Days until a date", 3, Rows.Either),
-    Photo("Photo", "A picture from your phone", 3, Rows.Either),
-    Music("Music buttons", "Play, pause and skip", 3, Rows.Bar, narrowest = 3),
-    Battery("Battery", "Charge left", 2, Rows.Bar, narrowest = 1),
-    Torch("Flashlight", "On and off with a tap", 1, Rows.Bar, narrowest = 1),
-    Contact("Contact", "Dial someone with a tap", 2, Rows.Bar, narrowest = 1),
-    Storage("Storage", "Free space on this phone", 2, Rows.Bar),
+    val shape by lazy { footprint(width, tall) }
 }
 
 val SearchEngines = linkedMapOf(
@@ -67,6 +71,17 @@ fun countdown(date: String?, today: LocalDate): String? {
         else -> "${-days} days ago"
     }
 }
+
+/** How much of the wait from [from] to [date] is over. Without a start, the last hundred days count. */
+fun countdownShare(from: String?, date: String?, today: LocalDate): Float {
+    val end = runCatching { LocalDate.parse(date) }.getOrNull() ?: return 0f
+    val start = runCatching { LocalDate.parse(from) }.getOrNull()?.takeIf { it < end } ?: end.minusDays(100)
+    return (ChronoUnit.DAYS.between(start, today).toFloat() / ChronoUnit.DAYS.between(start, end)).coerceIn(0f, 1f)
+}
+
+/** The time in another time zone, or here if there is none. */
+fun timeIn(zone: String?, now: LocalDateTime): LocalDateTime =
+    zone?.let { runCatching { ZoneId.of(it) }.getOrNull() }?.let { ZonedDateTime.of(now, ZoneId.systemDefault()).withZoneSameInstant(it).toLocalDateTime() } ?: now
 
 /** The days of a month in rows of seven, with null before the first and after the last. */
 fun monthRows(month: YearMonth, firstDay: DayOfWeek = WeekFields.of(Locale.getDefault()).firstDayOfWeek): List<List<Int?>> {

@@ -126,25 +126,29 @@ class ScreenTest {
         hexagon(name).performTouchInput { click() }
         compose.waitForIdle()
     }
+    private fun hold(name: String) {
+        hexagon(name).performTouchInput { longClick() }
+        compose.waitForIdle()
+    }
     private fun press(text: String) {
         compose.onNodeWithText(text).performClick()
         compose.waitForIdle()
     }
     private fun pickApp(name: String) {
-        wait(name)
+        compose.waitUntil(10_000) { model().apps != null && compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(name))
         press(name)
     }
     private fun fill() = listOf("Phone", "Camera", "Messages", "Music", "Maps").forEachIndexed { i, name ->
-        hexagon("Add").performClick()
-        tap("Empty hexagon ${i + 1}")
+        hold("Empty hexagon ${i + 1}")
         pickApp(name)
     }
     private fun model() = ViewModelProvider(compose.activity)[LauncherViewModel::class.java]
     private fun tab() = (model().panel as Panel.Grid).id
     private fun grid() = model().grid(tab())
     private fun openApps() {
-        hexagon("Menu").performClick()
-        press("Apps")
+        compose.runOnUiThread { model().nameWorkspace(null, "Grid") }
+        compose.waitForIdle()
     }
     /** Where a grid hexagon's center is on screen, given in its radius from the middle one. */
     private fun at(cell: Cell, off: Offset = Offset.Zero): Offset {
@@ -157,9 +161,7 @@ class ScreenTest {
         compose.waitForIdle()
     }
     private fun addToGrid(cell: Cell, name: String) {
-        hexagon("Add").performClick()
-        compose.waitForIdle()
-        touch { click(at(cell)) }
+        touch { longClick(at(cell)) }
         pickApp(name)
     }
 
@@ -168,13 +170,11 @@ class ScreenTest {
         shot("home-empty")
     }
 
-    @Test fun `plus asks for a hexagon first, on a brighter grid`() {
+    @Test fun `holding an empty hexagon adds to it`() {
         fill()
-        hexagon("Add").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("Tap a hexagon to fill").assertExists()
-        shot("home-choosing")
         tap("Empty hexagon 6")
+        compose.onNodeWithText("Hold a hexagon to add something").assertExists()
+        hold("Empty hexagon 6")
         wait("Website")
         shot("add")
         press("Claude artifact")
@@ -186,12 +186,24 @@ class ScreenTest {
         shot("home-full")
         tap("Budget")
         assertEquals("https://claude.ai/artifact/abc", started().dataString)
-        // Choosing a full hexagon replaces what is there.
-        hexagon("Add").performClick()
-        tap("Phone")
+        assertNull(started())
+    }
+
+    @Test fun `a second ring holds twelve more and keeps them when it is off`() {
+        fill()
+        compose.runOnUiThread { model().change(model().look.copy(twoRings = true)) }
+        compose.waitForIdle()
+        hold("Empty hexagon 18")
+        pickApp("Weather")
+        hold("Empty hexagon 7")
         pickApp("Notes")
-        hexagon("Notes").assertExists()
-        hexagon("Phone").assertDoesNotExist()
+        shot("home-two-rings")
+        tap("Weather")
+        assertEquals("sample.weather", started().component!!.packageName)
+        compose.runOnUiThread { model().change(model().look.copy(twoRings = false)) }
+        compose.waitForIdle()
+        hexagon("Weather").assertDoesNotExist()
+        assertEquals(7, model().tiles.slots.count { it != null })
     }
 
     @Test fun `dragging leans toward an app and letting go opens it`() {
@@ -248,13 +260,12 @@ class ScreenTest {
     @Test fun `the apps tab fills the hexagon you pick, then opens, moves and removes it`() {
         openApps()
         shot("apps-empty")
-        hexagon("Add").performClick()
-        compose.waitForIdle()
-        shot("apps-choosing")
-        touch { click(at(Cell(1, -2))) }
+        touch { down(at(Cell(1, -2))); moveBy(Offset.Zero, 380) }
+        shot("apps-holding")
+        touch { moveBy(Offset.Zero, 400); up() }
         pickApp("Music")
         assertEquals(setOf(Cell(1, -2)), grid().items.keys)
-        assertEquals(Panel.Grid(APPS_GRID), model().panel)
+        assertTrue(model().panel is Panel.Grid)
         touch { click(at(Cell(1, -2))) }
         assertEquals("sample.music", started().component!!.packageName)
         touch { longClick(at(Cell(1, -2))) }
@@ -282,15 +293,13 @@ class ScreenTest {
         assertTrue("${view.pan}", kotlin.math.abs(view.pan.x) < 2000 * view.zoom + 600)
     }
 
-    @Test fun `the brush breaks hexagons and paints triangles, and a second finger takes the dab back`() {
+    @Test fun `the brush paints whole hexagons, and a second finger takes the dab back`() {
         openApps()
-        hexagon("Paint triangles").performClick()
+        hexagon("Paint hexagons").performClick()
         compose.waitForIdle()
-        val right = Offset(.5f, 0f)
-        touch { click(at(Cell(0, 0), right)) }
-        val white = Paints[0].second
-        assertEquals(FieldItem.Broken(listOf(0, white, 0, 0, 0, 0)), grid().items[Cell(0, 0)])
-        // One stroke across three hexagons, faster than one event per triangle.
+        touch { click(at(Cell(0, 0))) }
+        assertEquals(FieldItem.Painted(Paints[0].second), grid().items[Cell(0, 0)])
+        // One stroke across three hexagons, faster than one event per hexagon.
         hexagon("Red").performClick()
         touch { down(at(Cell(-1, -3))); moveTo(at(Cell(1, -3))); up() }
         assertEquals(setOf(Cell(0, 0), Cell(-1, -3), Cell(0, -3), Cell(1, -3)), grid().items.keys)
@@ -299,13 +308,8 @@ class ScreenTest {
         touch { pinch(center, center - Offset(200f, 0f), center + Offset(30f, 0f), center + Offset(300f, 0f)) }
         assertEquals(setOf(Cell(0, 0)), grid().items.keys)
         press("Erase")
-        touch { click(at(Cell(0, 0), right)) }
-        assertEquals(FieldItem.Broken(), grid().items[Cell(0, 0)])
-        press("Break")
         touch { click(at(Cell(0, 0))) }
         assertTrue(grid().items.isEmpty())
-        touch { click(at(Cell(0, 0))) }
-        assertEquals(FieldItem.Broken(), grid().items[Cell(0, 0)])
         press("Done")
         compose.onNodeWithText("Undo").assertDoesNotExist()
     }
@@ -313,7 +317,7 @@ class ScreenTest {
     @Test fun `a website keeps its picture and can be edited`() {
         openApps()
         val picture = android.graphics.Bitmap.createBitmap(200, 100, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
-        model().putLink(Spot.Grid(APPS_GRID, Cell(0, 0)), Tile.Link("Wiki", "https://wikipedia.org", WebsiteBlue), picture)
+        model().putLink(Spot.Grid(tab(), Cell(0, 0)), Tile.Link("Wiki", "https://wikipedia.org", WebsiteBlue), picture)
         compose.waitUntil(5_000) { grid().tile(Cell(0, 0)) != null }
         val icon = (grid().tile(Cell(0, 0)) as Tile.Link).icon!!
         assertTrue(java.io.File(compose.activity.filesDir, "icons/$icon").length() > 0)
@@ -332,8 +336,8 @@ class ScreenTest {
         openApps()
         listOf("Messages" to Cell(-1, -1), "Mail" to Cell(0, -1), "Phone" to Cell(1, -1), "Notes" to Cell(-1, 3), "Calendar" to Cell(0, 3), "Music" to Cell(-2, 4), "Weather" to Cell(-1, 4))
             .forEach { (name, cell) -> addToGrid(cell, name) }
-        model().put(Spot.Grid(APPS_GRID, Cell(0, 4)), Tile.Link("Wiki", "https://wikipedia.org", Paints[6].second))
-        hexagon("Paint triangles").performClick()
+        model().put(Spot.Grid(tab(), Cell(0, 4)), Tile.Link("Wiki", "https://wikipedia.org", Paints[6].second))
+        hexagon("Paint hexagons").performClick()
         compose.waitForIdle()
         fun stroke(color: String, vararg points: Pair<Cell, Offset>) {
             hexagon(color).performScrollTo().performClick()
@@ -341,19 +345,26 @@ class ScreenTest {
             touch { down(at(points[0].first, points[0].second)); points.drop(1).forEach { moveTo(at(it.first, it.second)) }; up() }
         }
         val o = Offset.Zero
-        // A "T" and an "I", then an underline for the lower section.
-        stroke("Orange", Cell(0, -5) to Offset(-.4f, -.2f), Cell(2, -5) to Offset(.4f, -.2f))
-        stroke("Orange", Cell(1, -5) to o, Cell(0, -3) to Offset(0f, .3f))
-        stroke("Teal", Cell(-2, 2) to Offset(-.5f, 0f), Cell(1, 2) to Offset(.5f, 0f))
+        stroke("Orange", Cell(1, -5) to o, Cell(4, -5) to o)
+        stroke("Orange", Cell(2, -4) to o, Cell(0, 0) to o)
+        stroke("Teal", Cell(-3, 2) to o, Cell(0, 2) to o)
         shot("apps-painting")
         press("Done")
         shot("apps-finished")
     }
 
-    private fun widget(cell: Cell, kind: WidgetKind, width: Int = kind.width, tall: Boolean = kind.startsTall && kind.rows != Rows.Bar, color: Int = SLATE, vararg data: Pair<String, String>) {
-        model().putWidget(Spot.Grid(tab(), Cell(cell.q + width / 2, cell.r)), FieldItem.Widget(kind, width, tall, color, mapOf(*data)), true, null)
+    /** Puts a widget over an area whose left end is [cell]: a bar, or three rows when [tall]. */
+    private fun widget(cell: Cell, kind: WidgetKind, width: Int = kind.width, tall: Boolean = kind.tall, color: Int = SLATE, vararg data: Pair<String, String>) {
+        compose.runOnUiThread {
+            model().putWidget(Spot.Grid(tab(), cell), FieldItem.Widget(kind, color = color, data = mapOf(*data)), true, null)
+        }
         compose.waitForIdle()
-        assertTrue("$kind at $cell", (grid().items[cell] as? FieldItem.Widget)?.kind == kind)
+        compose.runOnUiThread {
+            model().select(footprint(width, tall).map { cell + it }.toSet())
+            model().place()
+        }
+        compose.waitForIdle()
+        assertEquals("$kind at $cell", kind, (grid().items[grid().owner(cell)] as? FieldItem.Widget)?.kind)
     }
 
     @Test fun `an app with a workspace opens over it, and home comes back to it once`() {
@@ -363,7 +374,6 @@ class ScreenTest {
         press("Give it a workspace")
         assertEquals(Panel.Grid("ws:" + model().tiles.slots[3]!!.iconKey), model().panel)
         addToGrid(Cell(0, 0), "Notes")
-        assertTrue(model().grid(APPS_GRID).items.isEmpty())
         hexagon("Menu").performClick()
         compose.waitForIdle()
         shot("menu-workspaces")
@@ -391,27 +401,37 @@ class ScreenTest {
         assertEquals(Field(), model().grid("ws:" + model().tiles.slots[3]!!.iconKey))
     }
 
-    @Test fun `a search bar is added at the width you pick and searches`() {
+    @Test fun `a search bar covers the hexagons you drag over, and searches`() {
         openApps()
-        hexagon("Add").performClick()
-        compose.waitForIdle()
-        touch { click(at(Cell(-2, 0))) }
+        touch { longClick(at(Cell(0, 0))) }
         wait("Widget")
         press("Widget")
         shot("widget-list")
         press("Search bar")
-        hexagon("7 wide").performClick()
         press("DuckDuckGo")
         shot("widget-form")
-        press("Add")
-        val bar = grid().items[Cell(-5, 0)] as FieldItem.Widget
-        assertEquals(7, bar.width)
-        // Its far end is part of it too.
-        touch { click(at(Cell(1, 0))) }
+        press("Choose its area")
+        assertEquals(5, model().placing!!.cells.size)
+        // Taking the ends away and adding a bump on top makes a shape of its own.
+        touch { click(at(Cell(-2, 0))) }
+        touch { down(at(Cell(1, -1))); moveTo(at(Cell(2, -1))); up() }
+        shot("widget-area")
+        assertEquals(setOf(Cell(-1, 0), Cell(0, 0), Cell(1, 0), Cell(2, 0), Cell(1, -1), Cell(2, -1)), model().placing!!.cells)
+        press("Done")
+        assertNull(model().placing)
+        shot("widget-shaped")
+        touch { click(at(Cell(2, -1))) }
         compose.onNodeWithText("Search or web address").performTextInput("hex grid")
         press("Search")
         assertEquals(searchAddress("DuckDuckGo", "hex grid"), started().dataString)
-        assertEquals(Panel.Grid(APPS_GRID), model().panel)
+        touch { longClick(at(Cell(1, 0))) }
+        press("Change its area")
+        touch { click(at(Cell(0, 0))) }
+        // Now in two pieces, so it stays put until that is mended.
+        press("Done")
+        assertNotNull(model().placing)
+        press("Cancel")
+        assertEquals(6, grid().widgets.single().second.shape.size)
         touch { longClick(at(Cell(1, 0))) }
         press("Remove")
         assertTrue(grid().items.isEmpty())
@@ -426,42 +446,44 @@ class ScreenTest {
         touch { click(at(Cell(-1, 0))) }
         assertEquals("tel:+1 555 0100", android.net.Uri.decode(started().dataString))
         widget(Cell(-2, 3), WidgetKind.Todo)
+        val id = tab()
         touch { click(at(Cell(-2, 3))) }
         compose.onNodeWithText("New task").performTextInput("Buy milk")
         press("Add")
         press("Buy milk")
         shot("todo")
-        assertEquals(listOf(Task("Buy milk", true)), readTasks((grid0().items[Cell(-2, 3)] as FieldItem.Widget).data["tasks"]))
+        assertEquals(listOf(Task("Buy milk", true)), readTasks(model().grid(id).widgets.first { it.second.kind == WidgetKind.Todo }.second.data["tasks"]))
         press("Clear finished tasks")
-        assertEquals(emptyList<Task>(), readTasks((grid0().items[Cell(-2, 3)] as FieldItem.Widget).data["tasks"]))
+        assertEquals(emptyList<Task>(), readTasks(model().grid(id).widgets.first { it.second.kind == WidgetKind.Todo }.second.data["tasks"]))
     }
-    private fun grid0() = model().grid(APPS_GRID)
 
     @Test fun `every widget on one grid, for the picture`() {
         openApps()
-        widget(Cell(1, -7), WidgetKind.Search, 6, data = arrayOf("engine" to "Google"))
-        widget(Cell(0, -5), WidgetKind.Clock)
-        widget(Cell(-1, -2), WidgetKind.Month)
-        widget(Cell(-4, 2), WidgetKind.Todo, data = arrayOf("tasks" to "x Buy milk\n- Fix level 3\n- Call Sam"))
-        widget(Cell(0, 2), WidgetKind.Note, color = Paints[3].second, data = arrayOf("text" to "Boss fight needs a second phase"))
-        widget(Cell(-5, 4), WidgetKind.Battery)
-        widget(Cell(-2, 4), WidgetKind.Torch)
-        widget(Cell(-6, 6), WidgetKind.Music)
-        widget(Cell(-2, 6), WidgetKind.Countdown, data = arrayOf("title" to "Launch", "date" to "2099-01-01"))
+        widget(Cell(1, -6), WidgetKind.Search, 5, data = arrayOf("engine" to "Google"))
+        widget(Cell(-1, -3), WidgetKind.Clock, 5)
+        widget(Cell(-2, 0), WidgetKind.Month, 5)
+        widget(Cell(-3, 2), WidgetKind.Battery, 3)
+        widget(Cell(0, 2), WidgetKind.Storage, 2)
+        widget(Cell(-5, 5), WidgetKind.Todo, 4, data = arrayOf("tasks" to "x Buy milk\n- Fix level 3\n- Call Sam"))
+        widget(Cell(-1, 5), WidgetKind.Countdown, 3, data = arrayOf("title" to "Launch", "date" to java.time.LocalDate.now().plusDays(34).toString()))
         shot("widgets-1")
-        model().view(APPS_GRID).zoom = .62f
+        model().view(tab()).zoom = .62f
         compose.waitForIdle()
         shot("widgets-2")
     }
 
     @Test fun `the rest of the widgets, for the picture`() {
         openApps()
-        widget(Cell(1, -6), WidgetKind.Date)
-        widget(Cell(-1, -4), WidgetKind.Analog)
-        widget(Cell(-2, -1), WidgetKind.Events)
-        widget(Cell(-3, 2), WidgetKind.Contact, data = arrayOf("name" to "Sam", "number" to "1"))
-        widget(Cell(-4, 4), WidgetKind.Storage)
-        widget(Cell(-1, 4), WidgetKind.Clock, tall = false, data = arrayOf("zone" to "Asia/Tokyo"))
+        widget(Cell(1, -5), WidgetKind.Date)
+        widget(Cell(-1, -2), WidgetKind.Analog)
+        widget(Cell(2, -2), WidgetKind.Note, data = arrayOf("text" to "Boss fight needs a second phase"))
+        widget(Cell(-2, 1), WidgetKind.Events, 4)
+        widget(Cell(2, 1), WidgetKind.Torch)
+        widget(Cell(-3, 3), WidgetKind.Music, 5)
+        widget(Cell(-4, 5), WidgetKind.Contact, 3, data = arrayOf("name" to "Sam", "number" to "1"))
+        widget(Cell(-1, 5), WidgetKind.Clock, 2, tall = false, data = arrayOf("zone" to "Asia/Tokyo"))
+        model().view(tab()).zoom = .75f
+        compose.waitForIdle()
         shot("widgets-3")
     }
 
@@ -577,6 +599,100 @@ class ScreenTest {
         press("Games")
         assertEquals(Genre.Games, model().genreOf(model().apps!!.first { it.label == "Notes" }))
         assertEquals(AppSort.Genre, model().sort)
+    }
+
+    @Test fun `every sky and season, for the picture`() {
+        openApps()
+        for ((i, code) in listOf(0, 2, 61, 71, 95, 45).withIndex()) {
+            val icon = paintScene(Scene(WidgetKind.Weather, footprint(3, true), SLATE, hour = listOf(12f, 16.5f, 12f, 12f, 21f, 7f)[i], weather = code), 120f)
+            java.io.File("build/outputs/roborazzi/scene-weather-$i.png").outputStream().use { icon.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        for ((i, hour) in listOf(3f, 6.6f, 12f, 18f, 19.5f, 22f).withIndex()) {
+            val icon = paintScene(Scene(WidgetKind.Clock, footprint(3, true), SLATE, hour = hour), 120f)
+            java.io.File("build/outputs/roborazzi/scene-clock-$i.png").outputStream().use { icon.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        for ((i, month) in listOf(1, 4, 7, 10).withIndex()) {
+            val icon = paintScene(Scene(WidgetKind.Month, footprint(4, true), SLATE, month = month), 120f)
+            java.io.File("build/outputs/roborazzi/scene-month-$i.png").outputStream().use { icon.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    @Test fun `workspaces need no app and can be renamed`() {
+        hexagon("Menu").performClick()
+        press("New workspace")
+        compose.onNodeWithText("Name").performTextInput("Games")
+        press("Create")
+        assertEquals(listOf("Games"), model().workspaces.map { it.name })
+        addToGrid(Cell(0, 0), "Notes")
+        compose.onAllNodesWithText("Games")[0].performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Name").performTextReplacement("Play")
+        press("Save")
+        assertEquals("Play", model().workspaces.single().name)
+        assertEquals(Tile.App(model().apps!!.first { it.label == "Notes" }.key), grid().tile(Cell(0, 0)))
+    }
+
+    @Test fun `the hexagon buttons go home, back and to every app`() {
+        openApps()
+        tap("Every app")
+        assertEquals(Panel.AllApps, model().panel)
+        tap("Go back")
+        assertEquals(Panel.Home, model().panel)
+        openApps()
+        tap("Home screen")
+        assertEquals(Panel.Home, model().panel)
+        compose.runOnUiThread { model().change(model().look.copy(hexButtons = false)) }
+        compose.waitForIdle()
+        hexagon("Home screen").assertDoesNotExist()
+    }
+
+    @Test fun `pulling down opens quick buttons and notifications`() {
+        fill()
+        touch { down(Offset(width / 2f, 60f)); moveBy(Offset(0f, 100f)); moveBy(Offset(0f, 200f)); up() }
+        assertTrue(model().pulled)
+        shot("pull-down-asking")
+        tap("Bluetooth")
+        assertEquals(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS, started().action)
+        android.provider.Settings.Secure.putString(compose.activity.contentResolver, "enabled_notification_listeners", "com.workspacehub.launcher/com.workspacehub.launcher.NoticeService")
+        Notices.all = listOf(
+            Notice("1", "sample.messages", "Sam", "Are we still on for tonight?", 0, true), Notice("2", "sample.mail", "Build passed", "Hexmate finished in 4 minutes", 0, true),
+        )
+        tap("Close")
+        assertFalse(model().pulled)
+        // Swiping down in the space around the hexagons works too.
+        touch { down(Offset(width / 2f, height * .2f)); moveBy(Offset(0f, 60f)); moveBy(Offset(0f, 200f)); up() }
+        assertTrue(model().pulled)
+        compose.onNodeWithText("Sam").assertExists()
+        shot("pull-down")
+        Notices.all = emptyList()
+    }
+
+    @Test fun `a picture shows behind the hexagons`() {
+        fill()
+        val picture = android.graphics.Bitmap.createBitmap(700, 1400, android.graphics.Bitmap.Config.ARGB_8888)
+        val paint = Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, 700f, 1400f, Color.rgb(20, 60, 140), Color.rgb(240, 120, 90), android.graphics.Shader.TileMode.CLAMP) }
+        Canvas(picture).drawRect(0f, 0f, 700f, 1400f, paint)
+        compose.runOnUiThread { model().useWallpaper(picture) }
+        compose.waitUntil(5_000) { model().wallpaper != null }
+        compose.waitForIdle()
+        shot("home-wallpaper")
+        openApps()
+        shot("grid-wallpaper")
+        val kept = model().look.picture!!
+        assertEquals(model().look, Look.fromPrefs(compose.activity.getSharedPreferences("home", Context.MODE_PRIVATE)))
+        assertTrue(java.io.File(compose.activity.filesDir, "icons/$kept").exists())
+    }
+
+    @Test fun `old round and square icons fill the hexagon`() {
+        fun old(draw: (Canvas, Paint) -> Unit) = android.graphics.drawable.BitmapDrawable(
+            compose.activity.resources, android.graphics.Bitmap.createBitmap(192, 192, android.graphics.Bitmap.Config.ARGB_8888).also { draw(Canvas(it), Paint(Paint.ANTI_ALIAS_FLAG)) },
+        )
+        val round = old { canvas, paint -> paint.color = Color.rgb(37, 180, 90); canvas.drawCircle(96f, 96f, 80f, paint) }
+        val square = old { canvas, paint -> paint.color = Color.rgb(37, 90, 180); canvas.drawRoundRect(20f, 20f, 172f, 172f, 24f, 24f, paint) }
+        for ((drawable, color) in listOf(round to Color.rgb(37, 180, 90), square to Color.rgb(37, 90, 180))) {
+            val icon = hexIcon(drawable, 200).bitmap
+            for (corner in corners) (Offset(100f, 100f) + corner * 96f).let { assertEquals(Integer.toHexString(color), Integer.toHexString(icon.getPixel(it.x.toInt(), it.y.toInt()))) }
+        }
     }
 }
 

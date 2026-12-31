@@ -1,36 +1,76 @@
 package com.workspacehub.launcher
 
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** [onHome] asks Android for the change; the switch follows what the phone is really set to. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsPanel(isDefaultHome: Boolean, onHome: (Boolean) -> Unit) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    Text("Settings", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall)
-    Row(
-        Modifier.toggleable(isDefaultHome, role = Role.Switch, onValueChange = onHome).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 16.dp)) {
-            Text("Use as my home screen", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                if (isDefaultHome) "The Home button opens WorkspaceHub. To turn this off, pick another home app on the page Android shows."
-                else "The Home button opens your other home app. Android asks you to confirm the change.",
-                color = quiet, style = MaterialTheme.typography.bodyMedium,
-            )
+fun SettingsPanel(isDefaultHome: Boolean, look: Look, onHome: (Boolean) -> Unit, onLook: (Look) -> Unit, onPicture: (Bitmap) -> Unit) =
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        var unreadable by remember { mutableStateOf(false) }
+        val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+            if (uri != null) scope.launch { withContext(Dispatchers.IO) { readPicture(context, uri, 1440) }.let { unreadable = it == null; if (it != null) onPicture(it) } }
         }
-        Switch(isDefaultHome, null)
+        fun pick() = picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+
+        Text("Settings", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall)
+        Toggle(
+            "Use as my home screen", if (isDefaultHome) "The Home button opens WorkspaceHub. To turn this off, pick another home app on the page Android shows."
+            else "The Home button opens your other home app. Android asks you to confirm the change.",
+            isDefaultHome, onHome,
+        )
+        Toggle("Second ring on the home tab", "Twelve more hexagons around the first six. What you put there is kept if you turn this off.", look.twoRings) { onLook(look.copy(twoRings = it)) }
+        Toggle(
+            "Hexagon buttons", "Back, home and all apps at the bottom while the launcher is open. Swipe up from the bottom edge to see Android's own bar.",
+            look.hexButtons,
+        ) { onLook(look.copy(hexButtons = it)) }
+
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
+            Text("Background", style = MaterialTheme.typography.bodyLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in Backdrop.entries) FilterChip(
+                    look.backdrop == option, { if (option == Backdrop.Picture && look.picture == null) pick() else onLook(look.copy(backdrop = option)) }, { Text(option.title) },
+                )
+            }
+            if (unreadable) Text("That picture couldn't be read.", color = MaterialTheme.colorScheme.error)
+            if (look.backdrop == Backdrop.Picture) TextButton(::pick, contentPadding = PaddingValues(0.dp)) { Text("Choose another picture") }
+            if (look.backdrop != Backdrop.Black) {
+                Text("Darken it", Modifier.padding(top = 8.dp), quiet)
+                Slider(look.dim, { onLook(look.copy(dim = it)) }, Modifier.semantics { contentDescription = "Darken the background" }, valueRange = 0f..(.85f))
+            }
+        }
+        Text("Version ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", Modifier.padding(24.dp), quiet, style = MaterialTheme.typography.bodyMedium)
     }
-    val context = LocalContext.current
-    Text("Version ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", Modifier.padding(24.dp), quiet, style = MaterialTheme.typography.bodyMedium)
+
+@Composable
+private fun Toggle(title: String, about: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.toggleable(on, role = Role.Switch, onValueChange = onChange).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f).padding(end = 16.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(about, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    }
+    Switch(on, null)
 }

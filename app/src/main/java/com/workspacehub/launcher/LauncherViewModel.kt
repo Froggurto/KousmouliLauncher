@@ -21,23 +21,26 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
 /** A hexagon somewhere in the launcher. */
 sealed interface Spot {
     data class Home(val slot: Int) : Spot
-    /** A place on one of the big grids: the Apps tab or a workspace. */
+    /** A place on a workspace's grid. */
     data class Grid(val id: String, val cell: Cell) : Spot
 }
 
 /** What is on screen. */
 sealed interface Panel {
     data object Home : Panel
-    /** One of the big hexagon grids: the Apps tab or a workspace. */
+    /** A workspace's big hexagon grid. */
     data class Grid(val id: String) : Panel
     data object Projects : Panel
     data object Settings : Panel
+    /** Naming a workspace: a new one if [id] is null. */
+    data class NameWorkspace(val id: String?) : Panel
     data class Repository(val repo: Repo) : Panel
     /** The full app list, for opening apps. */
     data object AllApps : Panel
@@ -51,16 +54,17 @@ sealed interface Panel {
     data class UseWidget(val spot: Spot.Grid) : Panel
 }
 
-/** The Apps tab's grid. Workspaces are named after their app instead. */
+/** What the Apps tab's grid was called before 0.5 turned it into an ordinary workspace. */
 const val APPS_GRID = "apps"
 
-/** A grid of its own for [tile], shown behind it whenever it opens. */
-data class Workspace(val name: String, val tile: Tile) {
-    val id get() = tile.workspaceId
-}
+/** A named grid of its own. One with a [tile] waits behind that app whenever it opens. */
+data class Workspace(val name: String, val tile: Tile?, val id: String = tile!!.workspaceId)
 
-/** Waiting for you to tap a hexagon: a new home for [moving], or where to add something if null. */
-data class Choosing(val moving: Spot?)
+/** Choosing the hexagons for a widget: a new one, or the one now kept at [from]. */
+data class Placing(val grid: String, val widget: FieldItem.Widget, val cells: Set<Cell>, val from: Cell?)
+
+/** Waiting for you to tap a hexagon as the new home for [moving]. */
+data class Choosing(val moving: Spot)
 
 /** Where the big grid is scrolled and zoomed to. Kept here so switching tabs doesn't lose your place. */
 class FieldView {
@@ -80,13 +84,50 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var workspaces by mutableStateOf(readWorkspaces(prefs.getString("workspaces", null)))
         private set
     private val grids = mutableStateMapOf<String, Field>().also { all ->
-        for (id in workspaces.map { it.id } + APPS_GRID) all[id] = Field.fromJson(prefs.getString("field.$id", null))
+        for (id in workspaces.map { it.id }) {
+            val saved = prefs.getString("field.$id", null)
+            // Kept as it was, since turning triangles into whole hexagons can't be undone.
+            if (Field.hasTriangles(saved) && !prefs.contains("triangles.$id")) prefs.edit().putString("triangles.$id", saved).apply()
+            all[id] = Field.fromJson(saved)
+        }
     }
     private val views = HashMap<String, FieldView>()
     val projects = Projects(application, viewModelScope)
     /** Null until the first read finishes. */
     var apps by mutableStateOf<List<AppEntry>?>(null)
         private set
+    /** How the launcher looks and is steered, from Settings. */
+    var look by mutableStateOf(Look.fromPrefs(prefs))
+        private set
+    var wallpaper by mutableStateOf<Bitmap?>(null)
+        private set
+    /** Whether the pull-down menu is open. */
+    var pulled by mutableStateOf(false)
+
+    fun change(to: Look) {
+        look = to
+        to.save(prefs)
+        viewModelScope.launch { loadWallpaper() }
+    }
+
+    fun useWallpaper(picture: Bitmap) {
+        viewModelScope.launch {
+            val name = "${UUID.randomUUID()}.jpg"
+            val saved = withContext(Dispatchers.IO) { runCatching { File(pictures, name).outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) } }.isSuccess }
+            if (!saved) message = "That picture couldn't be saved."
+            else {
+                val old = look.picture
+                change(look.copy(backdrop = Backdrop.Picture, picture = name))
+                if (old != null) withContext(Dispatchers.IO) { File(pictures, old).delete() }
+            }
+        }
+    }
+
+    private suspend fun loadWallpaper() {
+        val name = look.picture.takeIf { look.backdrop == Backdrop.Picture }
+        wallpaper = name?.let { withContext(Dispatchers.IO) { BitmapFactory.decodeFile(File(pictures, it).path) } }
+    }
+
     var sort by mutableStateOf(AppSort.entries.find { it.name == prefs.getString("sort", null) } ?: AppSort.Name)
         private set
     /** Genres you chose yourself, by app key. */
@@ -95,6 +136,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
     var panel by mutableStateOf<Panel>(Panel.Home)
     var choosing by mutableStateOf<Choosing?>(null)
+    var placing by mutableStateOf<Placing?>(null)
     var painting by mutableStateOf(false)
     /** Earlier versions of each grid, newest last. */
     private val undoable = mutableStateMapOf<String, List<Field>>()
@@ -114,6 +156,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     init {
         installed.registerCallback(changes)
         dropUnusedPictures()
+        viewModelScope.launch { loadWallpaper() }
         reload()
     }
 
@@ -135,13 +178,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Every icon that is on show somewhere, by its key. */
     private fun iconKeys(): Set<String> = buildSet {
-        for (tile in tiles.slots + workspaces.map { it.tile } + grids.values.flatMap { grid -> grid.tiles.map { it.second } }) tile?.iconKey?.let(::add)
+        for (tile in tiles.slots + workspaces.mapNotNull { it.tile } + grids.values.flatMap { grid -> grid.tiles.map { it.second } }) tile?.iconKey?.let(::add)
         for (grid in grids.values) for ((_, widget) in grid.widgets) widget.data["picture"]?.let { add("file:$it") }
         for (project in projects.projects.values) project.logo?.let { add("file:$it") }
     }
 
     private fun dropUnusedPictures() {
-        val used = iconKeys().map { it.removePrefix("file:") }.toSet()
+        val used = iconKeys().map { it.removePrefix("file:") }.toSet() + setOfNotNull(look.picture)
         viewModelScope.launch(Dispatchers.IO) { pictures.listFiles()?.forEach { if (it.name !in used) it.delete() } }
     }
 
@@ -196,16 +239,36 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun saveWorkspaces(to: List<Workspace>) {
         workspaces = to
-        prefs.edit().putString("workspaces", JSONArray(to.map { it.tile.toJson().put("workspace", it.name) }).toString()).apply()
+        prefs.edit().putString("workspaces", JSONArray(to.map { (it.tile?.toJson() ?: JSONObject()).put("workspace", it.name).put("id", it.id) }).toString()).apply()
         viewModelScope.launch { loadIcons(refresh = false) }
     }
 
-    private fun readWorkspaces(text: String?): List<Workspace> = runCatching {
-        val saved = JSONArray(text!!)
-        List(saved.length()) { i -> saved.getJSONObject(i).let { Workspace(it.getString("workspace"), Tile.fromJson(it)) } }
-    }.getOrDefault(emptyList())
+    /** The saved workspaces. The old Apps tab joins them once, if anything was on it. */
+    private fun readWorkspaces(text: String?): List<Workspace> {
+        val saved = runCatching {
+            val list = JSONArray(text!!)
+            List(list.length()) { i ->
+                val json = list.getJSONObject(i)
+                val tile = if (json.has("app") || json.has("url")) Tile.fromJson(json) else null
+                Workspace(json.getString("workspace"), tile, json.optString("id").ifEmpty { tile!!.workspaceId })
+            }
+        }.getOrDefault(emptyList())
+        if (saved.any { it.id == APPS_GRID } || prefs.getBoolean("appsMoved", false)) return saved
+        prefs.edit().putBoolean("appsMoved", true).apply()
+        if (Field.fromJson(prefs.getString("field.$APPS_GRID", null)).items.isEmpty()) return saved
+        return (listOf(Workspace("Apps", null, APPS_GRID)) + saved).also { all ->
+            prefs.edit().putString("workspaces", JSONArray(all.map { (it.tile?.toJson() ?: JSONObject()).put("workspace", it.name).put("id", it.id) }).toString()).apply()
+        }
+    }
 
-    fun workspaceOf(tile: Tile) = workspaces.find { it.id == tile.workspaceId }
+    fun workspaceOf(tile: Tile) = workspaces.find { it.tile?.workspaceId == tile.workspaceId }
+
+    /** Names a workspace, making it first if [id] is null, and goes there. */
+    fun nameWorkspace(id: String?, name: String) {
+        val to = id ?: "own:${UUID.randomUUID()}"
+        saveWorkspaces(if (id == null) workspaces + Workspace(name, null, to) else workspaces.map { if (it.id == id) it.copy(name = name) else it })
+        show(Panel.Grid(to))
+    }
 
     /** Gives an app its own workspace and goes there. */
     fun addWorkspace(name: String, tile: Tile) {
@@ -234,6 +297,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Shows a tab with nothing in progress. */
     fun show(to: Panel) {
         choosing = null
+        placing = null
         painting = false
         panel = to
     }
@@ -245,6 +309,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         is Panel.EditWidget -> show(tabOf(from.spot))
         is Panel.UseWidget -> show(tabOf(from.spot))
         is Panel.Repository -> show(Panel.Projects)
+        is Panel.NameWorkspace -> show(from.id?.let { Panel.Grid(it) } ?: Panel.Home)
         else -> show(Panel.Home)
     }
 
@@ -253,7 +318,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val from = choosing?.moving
         choosing = null
         when {
-            from == null -> panel = Panel.Add(spot)
             from is Spot.Home && spot is Spot.Home -> saveHome(tiles.swap(from.slot, spot.slot))
             from is Spot.Grid && spot is Spot.Grid && from.id == spot.id -> change(spot.id, grid(spot.id).swap(from.cell, spot.cell))
         }
@@ -276,27 +340,44 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** Adds a widget near where you tapped, or changes the one that is there. */
+    /** Takes a widget's settings from its form. A new one goes on to choose its hexagons. */
     fun putWidget(spot: Spot.Grid, widget: FieldItem.Widget, isNew: Boolean, photo: Bitmap?) {
         viewModelScope.launch {
             val ready = if (photo == null) widget else {
                 val soft = if (photo.config == Bitmap.Config.ARGB_8888) photo else photo.copy(Bitmap.Config.ARGB_8888, false)
                 widget.copy(data = widget.data + ("picture" to keep(HexIcon(soft, mainColor(soft)))))
             }
-            val grid = grid(spot.id)
-            val to = if (isNew) grid.remove(spot.cell).putWidget(spot.cell, ready) else grid.changeWidget(spot.cell, ready)
-            if (to == null) message = "There's no gap that big. Make it smaller, or clear some space."
-            else {
-                change(spot.id, to)
-                show(tabOf(spot))
-            }
+            show(tabOf(spot))
+            if (isNew) placing = Placing(spot.id, ready, grid(spot.id).gapFor(ready.shape, spot.cell) ?: setOf(spot.cell), null)
+            else change(spot.id, grid(spot.id).updateWidget(spot.cell, ready))
+        }
+    }
+
+    /** Lets you choose different hexagons for a widget. */
+    fun reshape(spot: Spot.Grid) {
+        val widget = widgetAt(spot) ?: return
+        show(tabOf(spot))
+        placing = Placing(spot.id, widget, widget.cells(spot.cell).toSet(), spot.cell)
+    }
+
+    fun select(cells: Set<Cell>) {
+        placing = placing?.copy(cells = cells)
+    }
+
+    /** Puts the widget over the chosen hexagons, if they make one solid shape. */
+    fun place() {
+        val from = placing ?: return
+        val before = grid(from.grid)
+        val to = (if (from.from != null) before.remove(from.from) else before).placeWidget(from.cells, from.widget)
+        if (to == null) message = if (joined(from.cells)) "There's an app inside that shape." else "The hexagons need to touch each other."
+        else {
+            placing = null
+            change(from.grid, to)
         }
     }
 
     /** Saves what a widget holds, without leaving it. */
-    fun updateWidget(spot: Spot.Grid, widget: FieldItem.Widget) {
-        grid(spot.id).changeWidget(spot.cell, widget)?.let { saveGrid(spot.id, it) }
-    }
+    fun updateWidget(spot: Spot.Grid, widget: FieldItem.Widget) = saveGrid(spot.id, grid(spot.id).updateWidget(spot.cell, widget))
 
     fun setProject(repo: Repo, project: Project, picture: Bitmap?) {
         viewModelScope.launch {

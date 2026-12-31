@@ -22,8 +22,10 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
     private val cosY = cos(lean.y * MAX_LEAN)
 
     fun center(slot: Int): Offset {
-        val angle = (30 + 60 * slot) * RAD
-        val distance = radius * sqrt(3f) * GAP
+        val outer = slot - HOME_SLOTS
+        val angle = (if (outer < 0) 30 + 60 * slot else 30 * outer) * RAD
+        // In the outer ring, every second hexagon sits in the notch between two inner ones, so a little closer.
+        val distance = radius * sqrt(3f) * GAP * if (outer < 0) 1f else if (outer % 2 == 1) 2f else sqrt(3f)
         return Offset(distance * sin(angle), -distance * cos(angle))
     }
 
@@ -50,7 +52,7 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
     }
 
     /** The home slot under [point] as drawn right now, or null for the center and the space outside. */
-    fun slotAt(point: Offset, height: Float): Int? = (0 until HOME_SLOTS).firstOrNull { slot ->
+    fun slotAt(point: Offset, height: Float, slots: Int = HOME_SLOTS): Int? = (0 until slots).firstOrNull { slot ->
         val c = center(slot)
         val d = point - project(c.x, c.y, height * .75f)
         val x = abs(d.x)

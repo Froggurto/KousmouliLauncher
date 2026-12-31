@@ -3,11 +3,13 @@ package com.workspacehub.launcher
 import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -15,9 +17,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : ComponentActivity() {
     private val model: LauncherViewModel by viewModels()
@@ -34,7 +40,19 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(bars, bars)
         super.onCreate(savedInstanceState)
         setContent {
+            val look = model.look
+            LaunchedEffect(look.backdrop, look.hexButtons) { apply(look) }
             LauncherTheme { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
+        }
+    }
+
+    private fun apply(look: Look) {
+        // Android draws the phone's wallpaper behind a window that asks for it and is see-through.
+        if (look.backdrop == Backdrop.Phone) window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) else window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        window.setBackgroundDrawable(ColorDrawable(if (look.backdrop == Backdrop.Phone) android.graphics.Color.TRANSPARENT else android.graphics.Color.BLACK))
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (look.hexButtons) hide(WindowInsetsCompat.Type.navigationBars()) else show(WindowInsetsCompat.Type.navigationBars())
         }
     }
 
@@ -52,12 +70,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The Home button was pressed. Coming back from an app lands on its workspace if one is waiting;
+     * The Home button was pressed. Coming back from an app lands on the workspace it was opened from or that waits behind it;
      * pressing again, or from anywhere else, goes to the home tab.
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val waiting = (model.panel as? Panel.Grid)?.id?.let { it != APPS_GRID } == true
+        val waiting = model.panel is Panel.Grid && !model.pulled
+        model.pulled = false
         if (!(wasAway && waiting)) model.show(Panel.Home)
     }
 

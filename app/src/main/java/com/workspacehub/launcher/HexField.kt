@@ -4,8 +4,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,11 +28,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,7 +65,7 @@ val Paints: List<Pair<String, Int>> = listOf(
     "Green" to 0xFF3DBB6C, "Teal" to 0xFF35B5B0, "Blue" to 0xFF3E8EF0, "Purple" to 0xFF8B5CF0, "Pink" to 0xFFEA6BAE,
 ).map { it.first to it.second.toInt() }
 
-private enum class Tool { Brush, Erase, Break }
+private enum class Tool { Brush, Erase }
 
 /** One line of the grid, in units of the radius. [quiet] lines show only while you are editing. */
 private class GridLine(val a: Offset, val b: Offset, val rim: Boolean, val quiet: Boolean)
@@ -80,7 +85,7 @@ private val gridLines: List<GridLine> by lazy {
     }
 }
 
-/** The big hexagon of hexagons: drag to move around, pinch to zoom, tap to open. */
+/** The big hexagon of hexagons: drag to move around, pinch to zoom, tap to open, hold to add or change. */
 @Composable
 fun HexField(
     field: Field,
@@ -88,12 +93,17 @@ fun HexField(
     apps: List<AppEntry>?,
     icons: Map<String, HexIcon>,
     choosing: Choosing?,
+    placing: Placing?,
     painting: Boolean,
+    backdrop: Boolean,
     canUndo: Boolean,
     onOpen: (Tile) -> Unit,
     onChoose: (Cell) -> Unit,
     onCancel: () -> Unit,
     onMenu: (Cell) -> Unit,
+    onAdd: (Cell) -> Unit,
+    onSelect: (Set<Cell>) -> Unit,
+    onPlace: () -> Unit,
     onWidget: (Cell, across: Float) -> Unit,
     onStroke: (Field) -> Unit,
     onStrokeEnd: (before: Field) -> Unit,
@@ -116,15 +126,20 @@ fun HexField(
     val lean = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     var glide by remember { mutableStateOf<Job?>(null) }
     var pressed by remember { mutableStateOf<Cell?>(null) }
+    /** A bare hexagon being held. The grid brightens while you wait. */
+    var holding by remember { mutableStateOf<Cell?>(null) }
     var tool by remember { mutableStateOf(Tool.Brush) }
     var color by remember { mutableIntStateOf(Paints[0].second) }
 
     val now by rememberUpdatedState(field)
     val waiting by rememberUpdatedState(choosing)
+    val area by rememberUpdatedState(placing)
     val brushOn by rememberUpdatedState(painting)
     val open by rememberUpdatedState(onOpen)
     val pick by rememberUpdatedState(onChoose)
     val menu by rememberUpdatedState(onMenu)
+    val add by rememberUpdatedState(onAdd)
+    val select by rememberUpdatedState(onSelect)
     val useWidget by rememberUpdatedState(onWidget)
     val minute = currentMinute()
     val stroke by rememberUpdatedState(onStroke)
@@ -143,7 +158,7 @@ fun HexField(
     }
 
     /** Whether there is something here to tap, rather than bare grid or paint. */
-    fun solid(cell: Cell?) = cell != null && now.items[now.owner(cell)].let { it is FieldItem.Holds || it is FieldItem.Widget }
+    fun solid(cell: Cell?) = cell != null && now.solid(cell)
 
     fun leanTo(finger: Offset) {
         val raw = (finger - middle) / (minOf(width, height) / 2)
@@ -151,36 +166,36 @@ fun HexField(
         scope.launch { lean.animateTo((if (far > 1) raw / far else raw) * FIELD_LEAN, spring(.6f, 200f)) }
     }
 
-    fun use(on: Field, at: Offset, breaking: Boolean): Field {
-        val cell = Cell.at(at) ?: return on
-        return when (tool) {
-            Tool.Brush -> on.paint(cell, triangleAt(at - cell.center), color)
-            Tool.Erase -> on.paint(cell, triangleAt(at - cell.center), 0)
-            Tool.Break -> on.setBroken(cell, breaking)
-        }
-    }
+    fun use(on: Field, at: Offset): Field = Cell.at(at)?.let { on.paint(it, if (tool == Tool.Brush) color else null) } ?: on
 
     Box(
         Modifier.fillMaxSize().testTag("grid").pointerInput(unit, middle) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 glide?.cancel()
-                val drawing = brushOn
+                val shaping = area
+                val drawing = brushOn || shaping != null
                 val before = now
                 var drawn = before
                 var at = toGrid(down.position)
-                // The first hexagon touched decides whether this stroke breaks hexagons or joins them.
-                val breaking = Cell.at(at)?.let { before.items[it] } == null
+                // The first hexagon touched decides whether this stroke adds to a widget's area or takes away.
+                val adding = Cell.at(at)?.let { it in shaping?.cells.orEmpty() } != true
+                var chosen = shaping?.cells.orEmpty()
+                fun draw(point: Offset) {
+                    if (shaping == null) drawn = use(drawn, point)
+                    else Cell.at(point)?.let { if (!adding) chosen = chosen - it else if (!before.solid(it) || before.owner(it) == shaping.from) chosen = chosen + it }
+                }
+                fun show() = if (shaping == null) stroke(drawn) else select(chosen)
                 var moved = false
                 var held = false
                 var two = false
                 val speed = VelocityTracker()
                 val start = Cell.at(at)
                 if (drawing) {
-                    drawn = use(drawn, at, breaking)
-                    stroke(drawn)
+                    draw(at)
+                    show()
                 } else {
-                    if (solid(start) || waiting != null) pressed = start?.let(now::owner)
+                    if (solid(start) || waiting != null) pressed = start?.let(now::owner) else holding = start
                     leanTo(down.position)
                 }
                 try {
@@ -193,9 +208,9 @@ fun HexField(
                             }
                         } catch (_: PointerEventTimeoutCancellationException) {
                             held = true
-                            if (start != null && solid(start) && waiting == null) {
+                            if (start != null && waiting == null) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                menu(now.owner(start))
+                                if (solid(start)) menu(now.owner(start)) else add(start)
                                 break
                             }
                             continue
@@ -205,10 +220,12 @@ fun HexField(
                             if (!two && drawing) {
                                 // A second finger means moving, so take back what the first one painted.
                                 drawn = before
-                                stroke(before)
+                                chosen = shaping?.cells.orEmpty()
+                                show()
                             }
                             two = true
                             pressed = null
+                            holding = null
                             val centroid = event.calculateCentroid(useCurrent = false) - middle
                             val old = view.zoom
                             view.zoom = (old * event.calculateZoom()).coerceIn(minZoom, MAX_ZOOM)
@@ -224,8 +241,8 @@ fun HexField(
                                 if (waiting != null) pick(start) else when (val item = now.items[owner]) {
                                     is FieldItem.Holds -> if (!held) open(item.tile)
                                     is FieldItem.Widget -> if (!held) {
-                                        val left = owner.center.x - .87f
-                                        useWidget(owner, ((toGrid(down.position).x - left) / (1.7321f * item.width)).coerceIn(0f, 1f))
+                                        val box = contentBox(item.shape)
+                                        useWidget(owner, ((toGrid(down.position).x - owner.center.x - box.left) / box.width).coerceIn(0f, 1f))
                                     }
                                     else -> Unit
                                 }
@@ -245,14 +262,15 @@ fun HexField(
                             val next = toGrid(change.position)
                             // Fill in between, so a fast stroke leaves no gaps.
                             val steps = ((next - at).getDistance() / .2f).toInt() + 1
-                            for (i in 1..steps) drawn = use(drawn, at + (next - at) * (i / steps.toFloat()), breaking)
+                            for (i in 1..steps) draw(at + (next - at) * (i / steps.toFloat()))
                             at = next
-                            stroke(drawn)
+                            show()
                         } else {
                             speed.addPosition(change.uptimeMillis, change.position)
                             if (!moved && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
                                 moved = true
                                 pressed = null
+                                holding = null
                             }
                             if (moved) moveTo(view.pan + change.position - change.previousPosition)
                             leanTo(change.position)
@@ -261,7 +279,8 @@ fun HexField(
                     }
                 } finally {
                     pressed = null
-                    if (drawing) strokeEnd(before)
+                    holding = null
+                    if (brushOn && shaping == null && drawing) strokeEnd(before)
                     scope.launch { lean.animateTo(Offset.Zero, spring(.35f, 160f)) }
                 }
             }
@@ -269,7 +288,9 @@ fun HexField(
     )
 
     val painter = remember { HexPainter() }
-    val editing = choosing != null || painting
+    val editing = choosing != null || painting || placing != null
+    val glow = animateFloatAsState(if (holding != null) 1f else 0f, tween(if (holding != null) 450 else 200), label = "glow")
+    val art = field.widgets.associate { (cell, widget) -> key(cell) { cell to if (widget.data["picture"] != null) null else widgetArt(widget, minute, unit * 1.3f) } }
     Canvas(Modifier.fillMaxSize()) {
         val plate = plate()
         val scale = unit * view.zoom
@@ -280,36 +301,32 @@ fun HexField(
         val quiet = ArrayList<Offset>()
         val rim = ArrayList<Offset>()
         for (line in gridLines) {
-            if (line.quiet && !line.rim && !editing) continue
+            if (line.quiet && !line.rim && !editing && glow.value == 0f) continue
             val a = place(line.a)
             if (!visible(a)) continue
             (if (line.rim) rim else quiet).run { add(a); add(place(line.b)) }
         }
         val thin = 1.dp.toPx()
-        drawPoints(quiet, PointMode.Lines, Color.White.copy(alpha = if (choosing != null) .42f else if (painting) .24f else .11f), thin, StrokeCap.Round)
-        drawPoints(rim, PointMode.Lines, Color.White.copy(alpha = if (choosing != null) .6f else .2f), thin, StrokeCap.Round)
+        val bright = if (choosing != null || placing != null) .42f else if (painting) .24f else .11f + .31f * glow.value
+        // Lines need more strength to show over a picture than over black.
+        val strength = if (backdrop) 1.7f else 1f
+        drawPoints(quiet, PointMode.Lines, Color.White.copy(alpha = (bright * strength).coerceAtMost(1f)), thin, StrokeCap.Round)
+        drawPoints(rim, PointMode.Lines, Color.White.copy(alpha = (maxOf(bright * 1.4f, .2f) * strength).coerceAtMost(1f)), thin, StrokeCap.Round)
 
-        val paths = HashMap<Int, Path>()
-        val seams = ArrayList<Offset>()
-        for ((cell, item) in field.items) {
-            if (item !is FieldItem.Broken || !visible(place(cell.center))) continue
-            for (i in 0 until 6) {
-                val points = listOf(cell.center, cell.center + corners[i], cell.center + corners[(i + 1) % 6])
-                val paint = item.colors[i]
-                if (paint == 0) {
-                    for (k in 0..2) { seams.add(place(points[k])); seams.add(place(points[(k + 1) % 3])) }
-                } else {
-                    // Pulled in slightly, so neighboring triangles read as separate facets.
-                    val mid = (points[0] + points[1] + points[2]) / 3f
-                    val (a, b, c) = points.map { place(mid + (it - mid) * .95f) }
-                    paths.getOrPut(paint) { Path() }.apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); close() }
-                }
-            }
+        /** A flat hexagon lying on the grid. */
+        fun flat(cell: Cell) = Path().apply {
+            HexPlate.simpleOutline.forEachIndexed { i, p -> place(cell.center + p * .95f).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+            close()
         }
-        drawPoints(seams, PointMode.Lines, Color.White.copy(alpha = if (painting) .38f else .1f), thin, StrokeCap.Round)
-        for ((paint, path) in paths) drawPath(path, Color(paint))
+        for ((cell, item) in field.items) if (item is FieldItem.Painted && visible(place(cell.center))) {
+            val shape = flat(cell)
+            val top = place(cell.center - Offset(0f, 1f)).y
+            val low = place(cell.center + Offset(0f, 1f)).y
+            drawPath(shape, Brush.verticalGradient(listOf(lerp(Color(item.color), Color.White, .12f), lerp(Color(item.color), Color.Black, .14f)), top, low))
+        }
+        holding?.let { drawPath(flat(it), Color.White.copy(alpha = .3f * glow.value)) }
 
-        pressed?.takeIf { field.items[it] !is FieldItem.Holds && field.items[it] !is FieldItem.Widget }?.let { cell ->
+        pressed?.takeIf { !field.solid(it) }?.let { cell ->
             painter.outline(this, plate, cell.center * scale + view.pan, Color.White)
         }
         for ((cell, item) in field.items.entries.sortedBy { it.key.r }) {
@@ -317,19 +334,23 @@ fun HexField(
             val lift = if (pressed == cell) 1f else 0f
             if (item is FieldItem.Holds && visible(place(cell.center))) painter.tile(this, plate, at, lift, item.tile, icons, measurer)
             if (item is FieldItem.Widget && item.cells(cell).any { visible(place(it.center)) }) {
-                val photo = item.data["picture"]?.let { icons["file:$it"] }
-                painter.block(this, plate, at, lift, photo?.color ?: Color(item.color), photo, joinedOutline(item.cells(cell), cell), scale)
+                if (cell == placing?.from) continue
+                val picture = art[cell] ?: item.data["picture"]?.let { icons["file:$it"] }
+                painter.block(this, plate, at, lift, picture?.color ?: Color(item.color), picture, joinedOutline(item.cells(cell), cell), scale)
             }
+        }
+        for (cell in placing?.cells.orEmpty()) flat(cell).let {
+            drawPath(it, Color(0xFF6FB2FF).copy(alpha = .5f))
+            drawPath(it, Color.White, style = Stroke(1.5.dp.toPx()))
         }
     }
 
     // What the widgets say, laid over their blocks and leaning with them.
-    for ((cell, widget) in field.widgets) key(cell) {
-        val middleOf = cell.center + Offset(1.7321f * (widget.width - 1) / 2, 0f)
-        // The largest box that stays clear of the slanted ends.
-        val wide = if (widget.tall) 1.7321f * (widget.width - 1) + .1f else 1.7321f * widget.width - .55f
+    for ((cell, widget) in field.widgets) if (cell != placing?.from) key(cell) {
+        val box = contentBox(widget.shape)
+        val middleOf = cell.center + box.center
         WidgetContent(
-            widget, minute,
+            widget, minute, box.width * 40, box.height * 40,
             Modifier.graphicsLayer {
                 val at = plate().project(middleOf.x * unit * view.zoom + view.pan.x, middleOf.y * unit * view.zoom + view.pan.y, unit * view.zoom * BLOCK_HEIGHT)
                 translationX = middle.x + at.x - size.width / 2
@@ -338,7 +359,7 @@ fun HexField(
                 scaleY = view.zoom
                 rotationY = lean.value.x * 17
                 rotationX = -lean.value.y * 17
-            }.requiredSize(with(density) { (wide * unit).toDp() }, with(density) { ((if (widget.tall) 3.9f else 1.2f) * unit).toDp() })
+            }.requiredSize((box.width * 40).dp, (box.height * 40).dp)
                 .semantics(mergeDescendants = true) {
                     contentDescription = widget.kind.title
                     role = Role.Button
@@ -365,11 +386,17 @@ fun HexField(
             }
         )
     }
+    // Holding a drawn hexagon can't be done with a screen reader, so it gets one button for the nearest bare one.
+    if (!editing) Box(Modifier.align(Alignment.TopEnd).size(48.dp).semantics {
+        contentDescription = "Add something"
+        role = Role.Button
+        onClick { Cell.all.filter { !field.solid(it) }.minByOrNull { (it.center * (unit * view.zoom) + view.pan).getDistanceSquared() }?.let(onAdd); true }
+    })
 
     Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (choosing != null) ChoosingHint(choosing, onCancel)
-        else if (field.items.isEmpty() && !painting) Surface(shape = CircleShape, color = Color.Black) {
-            Text("Tap + to add something here", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        if (choosing != null) ChoosingHint(onCancel)
+        else if (field.items.isEmpty() && !editing) Surface(shape = CircleShape, color = Color.Black) {
+            Text("Hold a hexagon to add something", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 
@@ -385,6 +412,19 @@ fun HexField(
                 TextButton(onDonePainting) { Text("Done") }
             }
             Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { ColorRow(color) { color = it; tool = Tool.Brush } }
+        }
+    }
+    if (placing != null) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column {
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Drag over the hexagons it should cover")
+                    Text("${placing.cells.size} chosen. Start on a chosen one to take away.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onCancel) { Text("Cancel") }
+                Button(onPlace, enabled = placing.cells.isNotEmpty()) { Text("Done") }
+            }
         }
     }
 }

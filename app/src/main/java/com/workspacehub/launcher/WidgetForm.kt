@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,14 +18,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import java.time.Instant
@@ -54,7 +49,7 @@ fun WidgetList(onPick: (WidgetKind) -> Unit, onBack: () -> Unit) {
     }
 }
 
-/** Sets a widget's size, color and whatever its kind needs. [onSave] gets a new photo when one was picked. */
+/** Sets a widget's color and whatever its kind needs. [onSave] gets a new photo when one was picked. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, onSave: (FieldItem.Widget, Bitmap?) -> Unit, onBack: () -> Unit) {
@@ -109,12 +104,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, onSave: (FieldItem.Widget,
             else -> Unit
         }
         note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        WidthPicker(widget.width, kind.narrowest..WIDEST_WIDGET, Color(widget.color)) { widget = widget.copy(width = it) }
-        if (kind.rows == Rows.Either) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Three rows tall", Modifier.weight(1f))
-            Switch(widget.tall, { widget = widget.copy(tall = it) })
-        }
-        if (kind != WidgetKind.Photo || widget.data["picture"] == null && photo == null) ColorRow(widget.color, listOf("Dark" to SLATE) + Paints) { widget = widget.copy(color = it) }
+        if (kind != WidgetKind.Photo || widget.data["picture"] == null && photo == null) ColorRow(widget.color, listOf("Its own colors" to SLATE) + Paints) { widget = widget.copy(color = it) }
         val ready = when (kind) {
             WidgetKind.Weather -> !widget.data["city"].isNullOrBlank()
             WidgetKind.Countdown -> widget.data["date"] != null
@@ -122,7 +112,11 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, onSave: (FieldItem.Widget,
             WidgetKind.Photo -> photo != null || widget.data["picture"] != null
             else -> true
         }
-        Button({ onSave(widget, photo) }, enabled = ready) { Text(if (isNew) "Add" else "Save") }
+        Button({
+            // The ring starts closing on the day you set it up.
+            if (kind == WidgetKind.Countdown && (isNew || widget.data["date"] != old.data["date"])) set("from", LocalDate.now().toString())
+            onSave(widget, photo)
+        }, enabled = ready) { Text(if (isNew) "Choose its area" else "Save") }
     }
 }
 
@@ -136,24 +130,6 @@ private fun Choices(label: String, options: List<String>, selected: String, onPi
     Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (option in options) FilterChip(option == selected, { onPick(option) }, { Text(option) })
-    }
-}
-
-/** A row of hexagons: tap one to make the widget reach that far. */
-@Composable
-private fun WidthPicker(width: Int, allowed: IntRange, color: Color, onPick: (Int) -> Unit) = Column {
-    Text("$width hexagon${if (width == 1) "" else "s"} wide", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-    Row(Modifier.fillMaxWidth()) {
-        for (n in 1..WIDEST_WIDGET) Box(
-            Modifier.weight(1f).height(48.dp).clickable(enabled = n in allowed, role = Role.Button) { onPick(n) }
-                .semantics { contentDescription = "$n wide" }.alpha(if (n in allowed || n <= width) 1f else .4f),
-            Alignment.Center,
-        ) {
-            Box(
-                Modifier.fillMaxWidth().padding(horizontal = 1.dp).aspectRatio(.88f)
-                    .background(if (n <= width) (if (color == Color(SLATE)) Color(0xFFE9ECEF) else color) else MaterialTheme.colorScheme.surfaceContainerHighest, HexShape)
-            )
-        }
     }
 }
 
