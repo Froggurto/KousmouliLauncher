@@ -8,7 +8,10 @@ public readonly record struct Spot(Cell Cell, float X, float Y, float Ground, fl
 /// <summary>Everything needed to draw one frame.</summary>
 public sealed record Scene(
     Terrain Terrain, List<Spot> Spots, Field Field, IReadOnlyDictionary<string, Logo> Logos, Look Look, SKImage? Backdrop, float Dim,
-    Cell? Hover, bool Editing, Cell? Dragged, SKPoint DragAt, bool Names);
+    Cell? Hover, bool Editing, Cell? Dragged, SKPoint DragAt, bool Names, List<Slab> Slabs, IReadOnlySet<Cell>? Shape = null);
+
+/// <summary>One widget as it stands right now, with X and Y the middle of the hexagon it is kept at.</summary>
+public readonly record struct Slab(Face Face, float X, float Y, float Ground, float Lift, bool Held);
 
 /// <summary>Draws the landscape. Farther rows first, so nearer blocks cover the sides of those behind.</summary>
 public static class Painter
@@ -44,9 +47,18 @@ public static class Painter
         using var path = new SKPath();
 
         if (!s.Names) foreach (var spot in s.Spots) Floor(canvas, s, spot, brush, path);
+        if (s.Shape is { } shape)
+            foreach (var spot in s.Spots)
+            {
+                if (!shape.Contains(spot.Cell)) continue;
+                Trace(path, t, spot, spot.Ground, Hex.Outline, t.Radius);
+                brush.Color = s.Look.Accent.WithAlpha(150);
+                canvas.DrawPath(path, brush);
+            }
         // Shadows fall on the floor in front, so they come after all of it and before any block.
         foreach (var spot in s.Spots)
             if (spot.Cell != s.Dragged && s.Field.Tile(spot.Cell) is { } tile) Cast(canvas, s, spot, ArtOf(s, tile), brush);
+        foreach (var slab in s.Slabs) if (!slab.Held) Widget(canvas, s, slab, brush, path);
         foreach (var spot in s.Spots)
             if (spot.Cell != s.Dragged && s.Field.Tile(spot.Cell) is { } tile) Block(canvas, s, spot, tile, brush, path);
         // Names last, or the next row would cover them.
@@ -59,12 +71,13 @@ public static class Painter
             Cast(canvas, s, spot, ArtOf(s, moving), brush);
             Block(canvas, s, spot, moving, brush, path);
         }
+        foreach (var slab in s.Slabs) if (slab.Held) Widget(canvas, s, slab, brush, path);
         if (s.Hover is { } over && s.Dragged == null && s.Field.Tile(over) is { } named)
             foreach (var spot in s.Spots) if (spot.Cell == over) Label(canvas, s, spot, named.Name, true, brush);
         canvas.Restore();
     }
 
-    static Art ArtOf(Scene s, Tile tile) => (s.Logos.TryGetValue(tile.LogoKey, out var logo) ? logo : Letters.Get(tile)).At(tile.Size);
+    static Art ArtOf(Scene s, Tile tile) => (s.Logos.TryGetValue(tile.LogoKey, out var logo) ? logo : Letters.Get(tile)).At(tile.Size, tile.Fill);
 
     /// <summary>Blocks are a little smaller than their hexagon, so the floor or paint under them shows around the edge.</summary>
     static float BlockSize(Scene s) => s.Terrain.Radius * (s.Names ? 1 : .89f);
@@ -95,7 +108,7 @@ public static class Painter
 
         if (!s.Look.Picture || paint != null)
         {
-            var face = paint is { } c ? new SKColor(c) : Look.Mix(new(11, 12, 15), new(56, 63, 76), .1f + up * .18f * t.Climb + glow * .35f + Math.Max(crest, 0) * .8f + spot.Cell.Noise(3) * .05f);
+            var face = paint is { } c ? new SKColor(c) : Look.Mix(new(11, 12, 15), new(74, 84, 104), .07f + up * .18f * t.Climb + glow * .28f + Math.Max(crest, 0) * .8f + spot.Cell.Noise(3) * .05f);
             if (paint != null) face = crest > 0 ? Look.Mix(face, SKColors.White, crest * .22f) : Look.Mix(face, SKColors.Black, -crest * .18f);
             // The two sides facing you. The one on the left catches a little more light.
             var foot = z - r * (.16f + (paint == null ? .2f * t.Climb : 0));
@@ -119,7 +132,7 @@ public static class Painter
 
         if (s.Look.Picture && paint == null && (hovered || s.Editing || crest > .05f))
         {
-            brush.Color = line.WithAlpha((byte)((hovered ? 60 : s.Editing ? 34 : 0) + Math.Max(crest, 0) * 70));
+            brush.Color = line.WithAlpha((byte)((hovered ? 60 : s.Editing ? 34 : 0) + Math.Max(crest, 0) * 150));
             canvas.DrawPath(path, brush);
         }
 
@@ -127,10 +140,10 @@ public static class Painter
         var shown = s.Editing || spot.Cell.Ring <= 1 || spot.Cell.Noise(1) > .15f;
         var strength = s.Look.Picture ? shown ? .62f : 0 : shown ? .075f : .03f;
         if (s.Editing) strength = s.Look.Picture ? .95f : .3f;
-        strength = Math.Clamp(strength + glow * (hovered ? .4f : .1f) + Math.Max(crest, 0) * .5f, 0, 1);
+        strength = Math.Clamp(strength + glow * (hovered ? .4f : .1f) + Math.Max(crest, 0) * 1.1f, 0, 1);
         if (strength <= 0) return;
         brush.Style = SKPaintStyle.Stroke;
-        brush.StrokeWidth = s.Look.Picture ? 1.6f : 1.2f;
+        brush.StrokeWidth = (s.Look.Picture ? 1.6f : 1.2f) + Math.Max(crest, 0) * 1.2f;
         brush.Color = line.WithAlpha((byte)(strength * 255));
         canvas.DrawPath(path, brush);
         brush.Style = SKPaintStyle.Fill;
@@ -173,7 +186,7 @@ public static class Painter
             rim[i] = t.Project(spot.X + shape[i].X * r, spot.Y + shape[i].Y * r, top);
             foot[i] = t.Project(spot.X + shape[i].X * r, spot.Y + shape[i].Y * r, spot.Ground);
         }
-        Sides(canvas, art, rim, foot, brush, path);
+        Sides(canvas, art.Edge, art.Side, i => shape[i], rim, foot, true, brush, path);
 
         Trace(path, t, spot, top, shape, r);
         // The face, mapped onto the tilted top. The tilt is slight, so a plain skew is close enough.
@@ -201,11 +214,69 @@ public static class Painter
         brush.Style = SKPaintStyle.Fill;
     }
 
+    /// <summary>A widget: joined hexagons as one block, with its picture on top.</summary>
+    static void Widget(SKCanvas canvas, Scene s, Slab slab, SKPaint brush, SKPath path)
+    {
+        var t = s.Terrain;
+        var u = t.Unit;
+        var outline = slab.Face.Outline;
+        var top = slab.Ground + t.Block * (1 + .9f * slab.Lift);
+        var tall = top - slab.Ground;
+        SKPoint At(SKPoint p, float z, float right = 0, float down = 0) => t.Project(slab.X + p.X * u + right, slab.Y + p.Y * u + down, z);
+        SKPoint[] rim = [.. outline.Select(p => At(p, top))], foot = [.. outline.Select(p => At(p, slab.Ground))];
+        foreach (var (right, down, soft, color) in new[]
+        {
+            (0f, u * .22f + tall * .5f, u * .24f, slab.Face.Side.WithAlpha(s.Look.Picture ? (byte)60 : (byte)80)),
+            (tall * .55f + u * .05f, tall * .8f + u * .08f, u * .1f, SKColors.Black.WithAlpha(s.Look.Picture ? (byte)150 : (byte)190)),
+        })
+        {
+            path.Rewind();
+            path.AddPoly([.. outline.Select(p => At(p, slab.Ground, right, down))]);
+            using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(soft, .5f));
+            (brush.MaskFilter, brush.Color) = (blur, color);
+            canvas.DrawPath(path, brush);
+            brush.MaskFilter = null;
+        }
+        var count = outline.Length;
+        SKPoint Facing(int i)
+        {
+            var along = outline[(i + 1) % count] - outline[(i + count - 1) % count];
+            return along.Length < .0001f ? default : new(along.Y / along.Length, -along.X / along.Length);
+        }
+        Sides(canvas, slab.Face.Edge, slab.Face.Side, Facing, rim, foot, false, brush, path);
+
+        path.Rewind();
+        path.AddPoly(rim);
+        brush.Color = slab.Face.Side;
+        canvas.DrawPath(path, brush);
+        // The picture, mapped onto the tilted top around its own middle, where the tilt shows least.
+        var box = slab.Face.Bounds;
+        var middle = new SKPoint(box.MidX, box.MidY);
+        var o = At(middle, top);
+        SKPoint x = At(middle + new SKPoint(1, 0), top) - o, y = At(middle + new SKPoint(0, 1), top) - o;
+        canvas.Save();
+        canvas.ClipPath(path, SKClipOperation.Intersect, true);
+        var map = new SKMatrix(x.X, y.X, o.X, x.Y, y.Y, o.Y, 0, 0, 1);
+        canvas.Concat(ref map);
+        (brush.FilterQuality, brush.Color) = (SKFilterQuality.Medium, SKColors.White);
+        canvas.DrawImage(slab.Face.Image, SKRect.Create(-box.Width / 2, -box.Height / 2, box.Width, box.Height), brush);
+        canvas.Restore();
+
+        (brush.Style, brush.StrokeWidth) = (SKPaintStyle.Stroke, 1.2f);
+        using (var shine = SKShader.CreateLinearGradient(new(0, o.Y - box.Height / 2 * u), new(0, o.Y + box.Height / 2 * u), [SKColors.White.WithAlpha(150), SKColors.White.WithAlpha(35), SKColors.White.WithAlpha(90)], [0, .55f, 1], SKShaderTileMode.Clamp))
+        {
+            brush.Shader = shine;
+            canvas.DrawPath(path, brush);
+            brush.Shader = null;
+        }
+        brush.Style = SKPaintStyle.Fill;
+    }
+
     /// <summary>
     /// The sides of a block, as one smooth band. The icon's colors run down over the edge, turn brighter where the
     /// side faces the light on the left, and fall into shadow toward the floor.
     /// </summary>
-    static void Sides(SKCanvas canvas, Art art, SKPoint[] rim, SKPoint[] foot, SKPaint brush, SKPath path)
+    static void Sides(SKCanvas canvas, SKColor[] edgeColors, SKColor side, Func<int, SKPoint> facing, SKPoint[] rim, SKPoint[] foot, bool plain, SKPaint brush, SKPath path)
     {
         var count = rim.Length;
         var points = new List<SKPoint>(count * 9);
@@ -213,9 +284,9 @@ public static class Painter
         // Very dark icons get lighter sides, or their height would vanish against the black.
         SKColor At(int i, float low)
         {
-            var c = art.Edge[i];
+            var c = edgeColors[i];
             if (c.Red + c.Green + c.Blue < 150) c = Look.Mix(c, new(0x9A, 0xA3, 0xAD), .28f);
-            var n = Hex.Outline[i];
+            var n = facing(i);
             var light = Math.Clamp(.66f - n.X * .3f - n.Y * .08f, .25f, 1);
             return Look.Mix(SKColors.Black, c, light * (1.08f - low * .62f));
         }
@@ -236,11 +307,13 @@ public static class Painter
         if (points.Count == 0) return;
         // Colored triangles have rough edges, so they are drawn through a smooth outline of the whole block.
         path.Rewind();
-        path.AddPoly(Around([.. rim, .. foot]));
+        path.AddPoly(plain ? Around([.. rim, .. foot]) : foot);
         canvas.Save();
-        canvas.ClipPath(path, SKClipOperation.Intersect, true);
-        brush.Color = Look.Mix(SKColors.Black, art.Side, .35f);
+        // Joined hexagons have notches, so for those the edge is smoothed with a line along the foot instead.
+        if (plain) canvas.ClipPath(path, SKClipOperation.Intersect, true); else (brush.Style, brush.StrokeWidth) = (SKPaintStyle.StrokeAndFill, 1.4f);
+        brush.Color = Look.Mix(SKColors.Black, side, .35f);
         canvas.DrawPath(path, brush);
+        brush.Style = SKPaintStyle.Fill;
         brush.Color = SKColors.White;
         using var band = SKVertices.CreateCopy(SKVertexMode.Triangles, [.. points], [.. colors]);
         canvas.DrawVertices(band, SKBlendMode.Modulate, brush);

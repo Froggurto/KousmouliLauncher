@@ -23,6 +23,13 @@ public sealed class HexView : Control
     public SKImage? Backdrop { get => field; set { field = value; InvalidateVisual(); } }
     public float Dim { get => field; set { field = value; InvalidateVisual(); } }
 
+    /// <summary>What widgets show that changes by itself.</summary>
+    public Live Live { get => field; set { field = value; InvalidateVisual(); } } = new(DateTime.Now);
+    /// <summary>The hexagons chosen so far for a widget. While this is set, dragging adds and takes away hexagons.</summary>
+    public ImmutableHashSet<Cell>? Shape { get => field; set { field = value; InvalidateVisual(); } }
+    /// <summary>How strong the waves from the mouse are, where 1 is normal.</summary>
+    public double Ripples { get; set; } = 1;
+
     /// <summary>The home screen: fixed in place.</summary>
     public bool Home { get => field; set { field = value; InvalidateVisual(); } }
     /// <summary>Shows every name and only the hexagons that hold something. For choosing an app.</summary>
@@ -57,6 +64,8 @@ public sealed class HexView : Control
     public Cell? Hover { get; private set; }
 
     public event Action<Tile>? Opened;
+    /// <summary>A widget was clicked: where it is kept, and how far along it from left to right, 0 to 1.</summary>
+    public event Action<Cell, double>? WidgetUsed;
     public event Action<Cell>? Picked;
     public event Action<Cell>? AddAsked;
     public event Action<Cell>? OptionsAsked;
@@ -70,11 +79,12 @@ public sealed class HexView : Control
     bool _running;
     TimeSpan? _last;
 
-    enum Press { None, Waiting, Panning, Carrying, Brushing, Done }
+    enum Press { None, Waiting, Panning, Carrying, Brushing, Shaping, Done }
     Press _press;
     Point _down, _at;
     Cell? _downCell;
     Field? _before;
+    bool _adding;
 
     public HexView()
     {
@@ -83,7 +93,7 @@ public sealed class HexView : Control
         _hold.Tick += (_, _) =>
         {
             _hold.Stop();
-            if (_press != Press.Waiting || _downCell is not { } cell || Choosing) return;
+            if (_press != Press.Waiting || _downCell is not { } cell || Choosing || Painting) return;
             _press = Press.Done;
             Ask(cell);
         };
@@ -103,7 +113,7 @@ public sealed class HexView : Control
     void Ripple(float x, float y, float strength)
     {
         if (Paused) return;
-        if (_waves.Count >= 9) _waves.Remove(_waves.MinBy(w => w.Strength * (1 - w.Age / WaveSeconds))!);
+        if (_waves.Count >= 14) _waves.Remove(_waves.MinBy(w => w.Strength * (1 - w.Age / WaveSeconds))!);
         _waves.Add(new() { X = x, Y = y, Strength = strength });
         Run();
     }
@@ -111,15 +121,18 @@ public sealed class HexView : Control
     /// <summary>How far the waves push a spot up or down right now, about -1 to 1.</summary>
     float Crest(float x, float y, float unit)
     {
-        var sum = 0f;
+        float high = 0, low = 0;
         foreach (var wave in _waves)
         {
             float dx = (x - wave.X) / unit, dy = (y - wave.Y) / unit;
             var behind = MathF.Sqrt(dx * dx + dy * dy) - wave.Age * 8;
             // One swell with a dip on each side of it, fading as it spreads.
-            if (Math.Abs(behind) < 5) sum += wave.Strength * MathF.Pow(1 - wave.Age / WaveSeconds, .9f) * MathF.Cos(behind * 1.15f) * MathF.Exp(-behind * behind * .3f);
+            if (Math.Abs(behind) >= 5) continue;
+            var push = wave.Strength * MathF.Pow(1 - wave.Age / WaveSeconds, .9f) * MathF.Cos(behind * 1.15f) * MathF.Exp(-behind * behind * .3f);
+            (high, low) = (Math.Max(high, push), Math.Min(low, push));
         }
-        return Math.Clamp(sum, -1.3f, 1.3f);
+        // Waves run through each other. Added up, the dips of one would wipe out the crest of the next.
+        return high > .15f ? high + low * .25f : high + low;
     }
 
     /// <summary>Whether anything is still moving.</summary>
@@ -138,7 +151,7 @@ public sealed class HexView : Control
         for (_fit = HexSize; _fit > 24; _fit *= .97)
         {
             var t = new Terrain((float)Bounds.Width, (float)Bounds.Height, (float)_fit, default, (float)Rise);
-            if (Field.Items.Where(i => i.Value.Tile != null).All(i => Clear(t, i.Key))) break;
+            if (Field.TakenCells.All(c => Clear(t, c))) break;
         }
         return _fit;
     }
@@ -151,6 +164,9 @@ public sealed class HexView : Control
         return p.X - r * .8f >= Inset.Left - t.Width / 2 && p.X + r * .8f <= t.Width / 2 - Inset.Right
             && p.Y - r * .97f >= Inset.Top - t.Height / 2 && p.Y + r * 1.1f <= t.Height / 2 - Inset.Bottom;
     }
+
+    /// <summary>Whether a widget could cover this hexagon: free, and on the home screen also fully in sight.</summary>
+    public bool CanHold(Cell cell) => !Field.Taken(cell) && (!Home || Clear(new((float)Bounds.Width, (float)Bounds.Height, Unit, default, (float)Rise), cell));
 
     public void Show(Point pan = default, double zoom = 1)
     {
@@ -200,12 +216,55 @@ public sealed class HexView : Control
         return made;
     }
 
+    readonly Dictionary<Cell, (Widget, object, int, Face)> _faces = [];
+
+    /// <summary>A widget's picture, drawn again only when it shows something new or is seen much closer.</summary>
+    Face FaceOf(Cell at, Widget widget, float unit)
+    {
+        var scale = (float)(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
+        // In steps, so zooming doesn't draw it again for every frame.
+        var step = (int)Math.Ceiling(Math.Log(unit * scale, 1.25));
+        var stamp = Live.Stamp(widget);
+        if (_faces.TryGetValue(at, out var made) && ReferenceEquals(made.Item1, widget) && made.Item2.Equals(stamp) && made.Item3 == step) return made.Item4;
+        var pixels = (float)Math.Pow(1.25, step);
+        var face = WidgetArt.Paint(widget, Live, pixels, pixels * (float)Zoom / unit);
+        _faces[at] = (widget, stamp, step, face);
+        return face;
+    }
+
+    List<Slab> Slabs(in Terrain t)
+    {
+        foreach (var gone in _faces.Keys.Where(k => !Field.Widgets.ContainsKey(k)).ToList()) _faces.Remove(gone);
+        var made = new List<Slab>();
+        float u = Unit;
+        foreach (var (at, widget) in Field.Widgets)
+        {
+            float x = at.Center.X * u + Origin.X, y = at.Center.Y * u + Origin.Y, ground = 0, crest = 0, lift = 0;
+            bool seen = false, held = _press == Press.Carrying && _downCell is { } down && Field.WidgetAt(down) == at;
+            foreach (var part in widget.Shape)
+            {
+                var cell = at.Plus(part);
+                float cx = cell.Center.X * u + Origin.X, cy = cell.Center.Y * u + Origin.Y;
+                seen |= Math.Abs(cx) < t.Width / 2 + u * 2 && Math.Abs(cy) < t.Height / 2 + u * 2;
+                ground += t.Ground(cell, cx, cy);
+                if (_waves.Count > 0) crest += Crest(cx, cy, u);
+                if (_lifts.TryGetValue(cell, out var spring)) lift = Math.Max(lift, spring.Value);
+            }
+            if (!seen && !held) continue;
+            (ground, crest) = (ground / widget.Shape.Length, crest / widget.Shape.Length);
+            if (held) made.Add(new(FaceOf(at, widget, u), x + (float)(_at.X - _down.X), y + (float)(_at.Y - _down.Y), ground, 1.8f, true));
+            else made.Add(new(FaceOf(at, widget, u), x, y, ground + t.Radius * .3f * crest, lift * .4f, false));
+        }
+        return made;
+    }
+
     Scene Capture()
     {
         var terrain = Terrain();
         _spots = Layout(terrain);
-        return new(terrain, _spots, Field, Logos, Look, Backdrop, Dim, Hover, Choosing || Painting,
-            _press == Press.Carrying ? _downCell : null, new((float)(_at.X - Bounds.Width / 2), (float)(_at.Y - Bounds.Height / 2)), Gallery);
+        var tile = _downCell is { } d && Field.Tile(d) != null;
+        return new(terrain, _spots, Field, Logos, Look, Backdrop, Dim, Hover, Choosing || Painting || Shape != null,
+            _press == Press.Carrying && tile ? _downCell : null, new((float)(_at.X - Bounds.Width / 2), (float)(_at.Y - Bounds.Height / 2)), Gallery, Slabs(terrain), Shape);
     }
 
     /// <summary>The hexagon drawn under a point. Where a raised one covers another, the nearer one wins.</summary>
@@ -219,12 +278,12 @@ public sealed class HexView : Control
         var close = float.MaxValue;
         foreach (var spot in _spots)
         {
-            var top = spot.Ground + (Field.Tile(spot.Cell) != null ? t.Block : 0);
+            var top = spot.Ground + (Field.Taken(spot.Cell) ? t.Block : 0);
             var d = p - t.Project(spot.X, spot.Y, top);
             if (!Hex.Contains(d, t.Unit * 1.06f) || d.LengthSquared >= close) continue;
             (found, close) = (spot.Cell, d.LengthSquared);
         }
-        if (!Home || found is not { } cell || Field.Tile(cell) != null) return found;
+        if (!Home || found is not { } cell || Field.Taken(cell)) return found;
         return !Clear(new((float)Bounds.Width, (float)Bounds.Height, Unit, default, (float)Rise), cell) ? null : found;
     }
 
@@ -233,7 +292,7 @@ public sealed class HexView : Control
     {
         var t = Terrain();
         float x = cell.Center.X * Unit + Origin.X, y = cell.Center.Y * Unit + Origin.Y;
-        var p = t.Project(x, y, t.Ground(cell, x, y) + (Field.Tile(cell) != null ? t.Block : 0));
+        var p = t.Project(x, y, t.Ground(cell, x, y) + (Field.Taken(cell) ? t.Block : 0));
         return new(p.X + Bounds.Width / 2, p.Y + Bounds.Height / 2);
     }
 
@@ -253,11 +312,11 @@ public sealed class HexView : Control
         if (_swell.Value < .01f) { _nearX.Snap(x); _nearY.Snap(y); }
         (_nearX.Target, _nearY.Target, _swell.Target) = (x, y, 1);
         SetHover(over);
-        // The mouse leaves small ripples behind as it goes.
-        if (Point.Distance(point, _lastWave) > 95)
+        // The mouse leaves ripples behind as it goes.
+        if (Ripples > 0 && Point.Distance(point, _lastWave) > 70)
         {
             _lastWave = point;
-            Ripple(x, y, .34f);
+            Ripple(x, y, .8f * (float)Ripples);
         }
         Run();
     }
@@ -272,6 +331,9 @@ public sealed class HexView : Control
         up.Target = 1;
         Run();
     }
+
+    /// <summary>One wave from the middle, for a greeting.</summary>
+    public void Greet() => Ripple(0, 0, .9f);
 
     void Rest()
     {
@@ -327,7 +389,14 @@ public sealed class HexView : Control
         SetHover(_downCell);
         if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed)
         {
-            if (_downCell is { } asked && !Choosing && !Painting) Ask(asked);
+            if (_downCell is { } asked && !Choosing && !Painting && Shape == null) Ask(asked);
+            return;
+        }
+        if (Shape is { } chosen && _downCell is { } start && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            // The first hexagon touched decides whether this stroke adds to the area or takes away.
+            (_press, _adding) = (Press.Shaping, !chosen.Contains(start));
+            Reshape(start);
             return;
         }
         if (Painting && _downCell is { } first && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
@@ -348,18 +417,24 @@ public sealed class HexView : Control
         if (_press == Press.Waiting && Point.Distance(point, _down) > 7)
         {
             _hold.Stop();
-            _press = Gallery || Choosing ? Press.Waiting : _downCell is { } cell && Field.Tile(cell) != null ? Press.Carrying : Home ? Press.Done : Press.Panning;
+            _press = Gallery || Choosing ? Press.Waiting : _downCell is { } cell && Field.Taken(cell) ? Press.Carrying : Home ? Press.Done : Press.Panning;
         }
-        if (_press == Press.Brushing)
+        if (_press is Press.Brushing or Press.Shaping)
         {
             // Fill in between, so a fast stroke leaves no gaps.
             var steps = (int)(Point.Distance(point, _at) / (Unit * .4)) + 1;
-            for (var i = 1; i <= steps; i++) if (CellAt(_at + step * i / steps) is { } cell) Field = Field.Brush(cell, BrushColor);
+            for (var i = 1; i <= steps; i++) if (CellAt(_at + step * i / steps) is { } cell) { if (_press == Press.Shaping) Reshape(cell); else Field = Field.Brush(cell, BrushColor); }
         }
         if (_press == Press.Panning) MoveTo(new(Pan.X + step.X, Pan.Y + step.Y));
         _at = point;
         Aim(point);
         if (_press == Press.Carrying) InvalidateVisual();
+    }
+
+    void Reshape(Cell cell)
+    {
+        if (Shape is not { } shape || shape.Contains(cell) == _adding || _adding && !CanHold(cell)) return;
+        Shape = _adding ? shape.Add(cell) : shape.Remove(cell);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -434,15 +509,22 @@ public sealed class HexView : Control
 
     void Use(Cell cell)
     {
+        if (Shape is { } shape) { _adding = !shape.Contains(cell); Reshape(cell); return; }
         if (Choosing) { Picked?.Invoke(cell); return; }
         if (Painting) { Change(Field, Field.Brush(cell, BrushColor)); return; }
         if (_spots.Find(s => s.Cell == cell) is { Cell: var c } at && c == cell) Ripple(at.X, at.Y, 1.15f);
-        if (Field.Tile(cell) is { } tile) Opened?.Invoke(tile); else EmptyClicked?.Invoke();
+        if (Field.WidgetAt(cell) is { } place)
+        {
+            var outline = Field.Widgets[place].Shape.Select(c => PointOf(place.Plus(c)).X).ToList();
+            double left = outline.Min() - Unit * .8, right = outline.Max() + Unit * .8;
+            WidgetUsed?.Invoke(place, Math.Clamp((_at.X - left) / (right - left), 0, 1));
+        }
+        else if (Field.Tile(cell) is { } tile) Opened?.Invoke(tile); else EmptyClicked?.Invoke();
     }
 
     void Ask(Cell cell)
     {
-        if (Gallery || Field.Tile(cell) != null || Field.Paint(cell) != null) OptionsAsked?.Invoke(cell); else AddAsked?.Invoke(cell);
+        if (Gallery || Field.Taken(cell) || Field.Paint(cell) != null) OptionsAsked?.Invoke(cell); else AddAsked?.Invoke(cell);
     }
 
     void Change(Field before, Field after)

@@ -46,7 +46,7 @@ public static class Hex
     /// <summary>The same shape with rounded corners.</summary>
     public static readonly SKPoint[] Outline = Round(Corners, .17f, 4);
 
-    static SKPoint[] Round(SKPoint[] points, float corner, int steps)
+    public static SKPoint[] Round(SKPoint[] points, float corner, int steps)
     {
         var made = new List<SKPoint>();
         for (var i = 0; i < points.Length; i++)

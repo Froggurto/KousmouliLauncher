@@ -233,4 +233,107 @@ public class LogicTests
         if (Environment.GetEnvironmentVariable("PICTURES") is { } kept) File.WriteAllText(Path.Combine(Directory.CreateDirectory(kept).FullName, "sites.txt"), "SITES " + string.Join(", ", found));
         Assert.True(found.Count(f => f.EndsWith("none")) <= 1, string.Join(", ", found));
     }
+
+    static SKColor Side(Logo logo) { using var b = SKBitmap.FromImage(logo.At(1).Image); return b.GetPixel(36, 90); }
+    static SKColor Tip(Logo logo) { using var b = SKBitmap.FromImage(logo.At(1).Image); return b.GetPixel(128, 6); }
+
+    [Fact]
+    public void Space_around_a_logo_gets_the_logos_own_color()
+    {
+        SKColor green = new(30, 215, 96), blue = new(0, 90, 220);
+        // A round logo that is mostly one color with something inside it carries on in that color.
+        using var round = Icon((c, p) => { p.Color = green; c.DrawCircle(128, 128, 120, p); p.Color = SKColors.Black; c.DrawRect(70, 100, 116, 48, p); });
+        var same = Tip(Logo.FromIcon(round)!);
+        Assert.True(Math.Abs(same.Red - green.Red) + Math.Abs(same.Green - green.Green) + Math.Abs(same.Blue - green.Blue) < 6, $"{same}");
+        // Several colors: a darker shade of the main one.
+        using var mixed = Icon((c, p) => { p.Color = new(219, 68, 55); c.DrawCircle(128, 90, 70, p); p.Color = new(244, 180, 0); c.DrawCircle(80, 170, 60, p); p.Color = new(15, 157, 88); c.DrawCircle(176, 170, 60, p); });
+        var around = Tip(Logo.FromIcon(mixed)!);
+        Assert.True(Look.Light(around) < .3f && Math.Max(around.Red, Math.Max(around.Green, around.Blue)) > 40, $"{around}");
+        // A plain shape would vanish in its own color, so it gets a darker shade, and a black one a light place.
+        using var cross = Icon((c, p) => { c.DrawRect(110, 40, 36, 176, p); c.DrawRect(70, 110, 116, 36, p); });
+        var dark = Side(Logo.FromIcon(cross)!);
+        Assert.True(dark.Blue > dark.Red && Look.Light(dark) < Look.Light(blue) - .1f, $"{dark}");
+        using var black = Icon((c, p) => { p.Color = SKColors.Black; c.DrawRect(110, 40, 36, 176, p); c.DrawRect(70, 110, 116, 36, p); });
+        Assert.True(Look.Light(Side(Logo.FromIcon(black)!)) > .6f);
+    }
+
+    [Fact]
+    public void A_chosen_fill_replaces_the_automatic_one()
+    {
+        using var icon = Icon((c, p) => c.DrawCircle(128, 128, 100, p));
+        var logo = Logo.FromIcon(icon)!;
+        using var b = SKBitmap.FromImage(logo.At(1, 0xFFFF00FF).Image);
+        Assert.Equal(new SKColor(255, 0, 255), b.GetPixel(128, 6));
+        Assert.Equal(new SKColor(0, 90, 220), b.GetPixel(128, 128));
+        Assert.Contains(logo.Colors(), c => c.Red < 6 && Math.Abs(c.Green - 90) < 6 && Math.Abs(c.Blue - 220) < 6);
+    }
+
+    [Fact]
+    public void Widgets_keep_their_place_and_nothing_else_gets_in()
+    {
+        var clock = new Widget(WidgetKind.Clock);
+        var field = new Field().Put(new(4, 0), Word).Place(new(0, 0), clock);
+        Assert.Equal(new Cell(0, 0), field.WidgetAt(new(1, 0)));
+        Assert.Same(field, field.Put(new(1, 0), Steam));
+        Assert.Same(field, field.Place(new(3, 0), clock));
+        Assert.Same(field, field.Move(new(4, 0), new(1, 0)));
+        Assert.Same(field, field.Move(new(0, 0), new(3, 0)));
+        var moved = field.Move(new(1, 0), new(0, 3));
+        Assert.Equal(new Cell(-1, 3), moved.WidgetAt(new(0, 3)));
+        Assert.Null(moved.WidgetAt(new(1, 0)));
+        Assert.Empty(moved.Remove(new(0, 3)).Widgets);
+        Assert.Equal(0xFF00FF00, field.Brush(new(1, 0), 0xFF00FF00).Remove(new(1, 0)).Paint(new(1, 0)));
+    }
+
+    [Fact]
+    public void Widgets_and_fills_are_remembered()
+    {
+        var hub = new Hub();
+        hub.Fields[Hub.Home] = new Field().Put(new(5, 0), Word with { Fill = 0xFF123456 }).Place(new(-1, 2), new Widget(WidgetKind.Note).With("text", "Milk") with { Color = 0xFFE5484D });
+        var back = Hub.FromJson(hub.ToJson()).Fields[Hub.Home];
+        Assert.Equal(0xFF123456, back.Tile(new(5, 0))!.Fill);
+        var note = back.Widgets[new(-1, 2)];
+        Assert.Equal((WidgetKind.Note, "Milk", 0xFFE5484Du), (note.Kind, note["text"], note.Color!.Value));
+        Assert.Equal(new Widget(WidgetKind.Note).Shape.ToArray(), note.Shape.ToArray());
+    }
+
+    [Fact]
+    public void Areas_know_what_touches_and_what_is_closed_in()
+    {
+        var ring = Enumerable.Range(0, 6).Select(i => default(Cell).Next(i)).ToHashSet();
+        Assert.True(Area.Joined(ring));
+        Assert.Equal([default(Cell)], Area.Holes(ring));
+        Assert.False(Area.Joined(new HashSet<Cell> { new(0, 0), new(2, 0) }));
+        // One hexagon has the six rounded corners of any other, and a joined pair is one shape around both.
+        Assert.Equal(Hex.Outline.Length, Area.Outline([default], .1f).Length);
+        var pair = Area.Outline([default, new(1, 0)], .1f);
+        Assert.InRange(pair.Max(p => p.X) - pair.Min(p => p.X), 2 * Hex.Root3 - .25f, 2 * Hex.Root3 - .15f);
+    }
+
+    [Theory]
+    [InlineData("hexagon wallpapers", "https://duckduckgo.com/?q=hexagon%20wallpapers")] [InlineData("github.com/new", "https://github.com/new")]
+    [InlineData("https://example.com/a", "https://example.com/a")] [InlineData("3.5", "https://duckduckgo.com/?q=3.5")] [InlineData("what is c#", "https://duckduckgo.com/?q=what%20is%20c%23")] [InlineData("javascript:alert(1)", "https://duckduckgo.com/?q=javascript%3Aalert%281%29")]
+    public void The_search_bar_opens_addresses_and_searches_the_rest(string text, string address) => Assert.Equal(address, WidgetLogic.SearchAddress("DuckDuckGo", text));
+
+    [Fact]
+    public void Widget_words_are_right()
+    {
+        DateTime today = new(2027, 1, 1, 15, 0, 0);
+        Assert.Equal(["Today", "1 day", "31 days", "1 day ago", null], new[] { "2027-01-01", "2027-01-02", "2027-02-01", "2026-12-31", "x" }.Select(d => WidgetLogic.Countdown(d, today)));
+        Assert.Equal(.5f, WidgetLogic.CountdownShare("2026-12-31", "2027-01-02", today));
+        var january = WidgetLogic.Month(today, DayOfWeek.Monday);
+        Assert.Equal([0, 0, 0, 0, 1, 2, 3], january[0]);
+        Assert.Equal(31, january.Max(r => r.Max()));
+        Assert.Equal([new("Milk", true), new("Call Sam", false)], Job.Read(Job.Write([new("Milk", true), new("Call Sam", false)])));
+        var w = Weather.Read("Oslo", """{"current":{"temperature_2m":-3.6,"weather_code":73},"daily":{"temperature_2m_max":[0.4],"temperature_2m_min":[-8.1]}}""");
+        Assert.Equal(("Snow", "-4°", "26°"), (w.Words, Weather.Degrees(w.Now, false), Weather.Degrees(w.Now, true)));
+    }
+
+    [Fact]
+    public async Task Real_weather_arrives()
+    {
+        if (Environment.GetEnvironmentVariable("ONLINE") == null) return;
+        Assert.InRange((await Weather.Fetch("Paris"))!.Now, -40, 50);
+        Assert.Null(await Weather.Fetch("zzqqxxyy"));
+    }
 }

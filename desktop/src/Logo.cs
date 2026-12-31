@@ -15,25 +15,78 @@ public sealed class Logo
     /// <summary>How many of the picture's pixels span the hexagon's radius at size 1.</summary>
     readonly float _reach;
     readonly SKColor _plate;
-    readonly ConcurrentDictionary<int, Art> _made = [];
+    readonly ConcurrentDictionary<(int, uint?), Art> _made = [];
 
     Logo(SKImage picture, SKPoint middle, float reach, SKColor plate) => (_picture, _middle, _reach, _plate) = (picture, middle, reach, plate);
 
-    /// <summary>The logo at a size, where 1 fits whole and more zooms in.</summary>
-    public Art At(double size)
+    /// <summary>The color that fills the space around it when nobody chose another.</summary>
+    public SKColor Plate => _plate;
+
+    /// <summary>The logo at a size, where 1 fits whole and more zooms in, with its own fill color or a chosen one.</summary>
+    public Art At(double size, uint? fill = null)
     {
         var step = (int)Math.Round(size * 50);
-        if (_made.Count > 8) _made.Clear(); // Left over from trying sizes.
-        return _made.GetOrAdd(step, _ => Make(step / 50f));
+        if (_made.Count > 12) _made.Clear(); // Left over from trying sizes and colors.
+        return _made.GetOrAdd((step, fill), _ => Make(step / 50f, fill is { } own ? new(own) : _plate));
     }
 
-    Art Make(float size)
+    /// <summary>The colors it is made of, the most common first, for choosing a fill.</summary>
+    public List<SKColor> Colors()
+    {
+        using var bitmap = SKBitmap.FromImage(At(1).Image);
+        return [.. Groups(bitmap).Take(6).Select(g => g.Color)];
+    }
+
+    /// <summary>Its pixels sorted into groups of nearly the same color, the largest first, each with its share.</summary>
+    static List<(SKColor Color, float Share)> Groups(SKBitmap icon)
+    {
+        var bins = new Dictionary<int, (int R, int G, int B, int Count)>();
+        var all = 0;
+        foreach (var p in icon.Pixels)
+        {
+            if (p.Alpha < 200) continue;
+            var key = p.Red >> 4 << 8 | p.Green >> 4 << 4 | p.Blue >> 4;
+            var bin = bins.GetValueOrDefault(key);
+            bins[key] = (bin.R + p.Red, bin.G + p.Green, bin.B + p.Blue, bin.Count + 1);
+            all++;
+        }
+        var groups = new List<(SKColor Color, int Count)>();
+        foreach (var b in bins.Values.OrderByDescending(b => b.Count))
+        {
+            var c = new SKColor((byte)(b.R / b.Count), (byte)(b.G / b.Count), (byte)(b.B / b.Count));
+            var near = groups.FindIndex(g => Math.Abs(g.Color.Red - c.Red) + Math.Abs(g.Color.Green - c.Green) + Math.Abs(g.Color.Blue - c.Blue) < 80);
+            if (near >= 0) groups[near] = (groups[near].Color, groups[near].Count + b.Count); else groups.Add((c, b.Count));
+        }
+        return [.. groups.OrderByDescending(g => g.Count).Select(g => (g.Color, g.Count / (float)Math.Max(all, 1)))];
+    }
+
+    /// <summary>
+    /// What fills the space around a logo. One that is mostly one color carries on in that color. Others get a darker
+    /// shade of their main color, and so do plain shapes, which would vanish in their own.
+    /// </summary>
+    static SKColor Around(SKBitmap icon)
+    {
+        var groups = Groups(icon);
+        if (groups.Count == 0) return Average(icon);
+        var (most, share) = groups[0];
+        if (share is >= .5f and < .93f) return most;
+        // The main color is the most common one that is a color at all, rather than white, gray or black.
+        static float Vivid(SKColor c) => (Math.Max(c.Red, Math.Max(c.Green, c.Blue)) - Math.Min(c.Red, Math.Min(c.Green, c.Blue))) / 255f;
+        var main = share >= .93f ? most : groups.MaxBy(g => g.Share * (.08f + Vivid(g.Color))).Color;
+        // Nothing is darker than black, so a black shape needs a light place to stand.
+        if (share >= .93f && Math.Max(main.Red, Math.Max(main.Green, main.Blue)) < 100) return Look.Mix(main, SKColors.White, .82f);
+        var dark = Look.Mix(main, SKColors.Black, .55f);
+        while (Look.Light(dark) > .3f) dark = Look.Mix(dark, SKColors.Black, .12f);
+        return dark;
+    }
+
+    Art Make(float size, SKColor plate)
     {
         using var bitmap = new SKBitmap(new SKImageInfo(Size, Size));
         using (var canvas = new SKCanvas(bitmap))
         using (var paint = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.High })
         {
-            canvas.Clear(_plate);
+            canvas.Clear(plate);
             canvas.Translate(Size / 2f, Size / 2f);
             canvas.Scale(Size / 2f / _reach * size);
             canvas.DrawImage(_picture, -_middle.X, -_middle.Y, paint);
@@ -79,12 +132,7 @@ public sealed class Logo
             byte Middle(Func<SKColor, byte> part) => rim.Select(part).Order().ElementAt(rim.Count / 2);
             plate = new(Middle(c => c.Red), Middle(c => c.Green), Middle(c => c.Blue));
         }
-        else
-        {
-            // Light shapes need a dark plate and dark shapes a light one, or they would vanish.
-            Average(icon).ToHsl(out var h, out var s, out var l);
-            plate = l > 72 ? SKColor.FromHsl(h, Math.Min(s, 45), 24) : l < 22 ? SKColor.FromHsl(h, Math.Min(s, 30), 84) : SKColor.FromHsl(h, Math.Min(s, 60), l > 45 ? 18 : 88);
-        }
+        else plate = Around(icon);
         return new(SKImage.FromBitmap(icon), new(cx, cy), reach * 1.12f, plate);
     }
 
@@ -168,10 +216,10 @@ public sealed class Logo
     ];
 
     /// <summary>A hexagon that is itself a sheet of paper, with a folded corner and a band naming its type.</summary>
-    public static Logo File(string path)
+    public static Logo File(string path, uint? band = null)
     {
         var end = Path.GetExtension(path).ToLowerInvariant();
-        SKColor color = new(Kinds.FirstOrDefault(k => k.Ends.Contains(end)).Color is var c and not 0 ? c : 0xFF66717D);
+        SKColor color = new(band ?? (Kinds.FirstOrDefault(k => k.Ends.Contains(end)).Color is var c and not 0 ? c : 0xFF66717D));
         return Drawn(new(0xF3, 0xF5, 0xF8), (canvas, paint) =>
         {
             paint.Color = new(0xC9, 0xD0, 0xD8);
@@ -193,11 +241,11 @@ public sealed class Logo
     /// <summary>Artwork for a file or folder, or null if it is a program or shortcut with an icon of its own.</summary>
     public static Logo? ForPath(Tile tile)
     {
-        if (Directory.Exists(tile.Target)) return Folder(new(tile.Color is 0xFF30353B ? 0xFFF2C84B : tile.Color));
+        if (Directory.Exists(tile.Target)) return Folder(new(tile.Fill ?? (tile.Color is 0xFF30353B ? 0xFFF2C84B : tile.Color)));
         var end = Path.GetExtension(tile.Target).ToLowerInvariant();
         if (end is ".exe" or ".lnk" or ".url" or ".appref-ms" or ".bat" or ".cmd" or ".msi") return null;
         if (Photos.Contains(end) && Read(tile.Target) is { } photo) using (photo) return Filling(photo);
-        return File(tile.Target);
+        return File(tile.Target, tile.Fill);
     }
 
     /// <summary>Reads a picture at a size that suits a hexagon, or null.</summary>

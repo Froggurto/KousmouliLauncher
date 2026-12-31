@@ -14,7 +14,7 @@ using Path = System.IO.Path;
 namespace WorkspaceHub;
 
 /// <summary>The whole launcher: the landscape, the bar across the top, and the panels that open over it.</summary>
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     const double BarHeight = 52;
 
@@ -61,14 +61,15 @@ public sealed class MainWindow : Window
         MinWidth = 520;
         MinHeight = 400;
         _layer.IsVisible = false;
-        Content = new Panel { Children = { _view, _bar, _layer, _toasts } };
+        Content = new Panel { Children = { _view, _bar, _layer, _leaving, _toasts } };
         _bar.VerticalAlignment = VerticalAlignment.Top;
         _toasts.VerticalAlignment = VerticalAlignment.Bottom;
         _toasts.HorizontalAlignment = HorizontalAlignment.Center;
 
         _view.Opened += Open;
-        _view.AddAsked += cell => ChooseApp(tile => Put(cell, tile));
-        _view.Picked += cell => { StopChoosing(); ChooseApp(tile => Put(cell, tile)); };
+        _view.AddAsked += AddTo;
+        _view.Picked += cell => { StopChoosing(); if (_view.Field.Taken(cell)) Options(cell); else AddTo(cell); };
+        _view.WidgetUsed += UseWidget;
         _view.OptionsAsked += Options;
         _view.EmptyClicked += () => Toast("Hold or right-click a hexagon to add something");
         _view.Changed += after => Store(after, remember: true);
@@ -80,7 +81,8 @@ public sealed class MainWindow : Window
         };
 
         if (IsDesktop) BecomeDesktop();
-        _view.Inset = new(0, BarHeight, 0, 0);
+        SetUpBar();
+        RefreshLive();
         Paint();
         GoTo(Hub.Home);
 
@@ -130,7 +132,9 @@ public sealed class MainWindow : Window
         _bar.Margin = new(inset.Left, inset.Top, inset.Right, 0);
         _layer.Margin = inset;
         _toasts.Margin = new(0, 0, 0, inset.Bottom);
-        _view.Inset = new(inset.Left, inset.Top + BarHeight, inset.Right, inset.Bottom);
+        _leaving.Margin = inset;
+        _screenInset = inset;
+        Inset();
     }
 
     // --- Apps ---
@@ -182,13 +186,13 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>Asks for a picture and keeps a copy. Null if none was chosen or it can't be read.</summary>
-    async Task<string?> PickPicture()
+    async Task<string?> PickPicture(int? large = null)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new() { Title = "Choose a picture", FileTypeFilter = [new("Pictures") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif", "*.ico"] }] });
         if (files.FirstOrDefault()?.TryGetLocalPath() is not { } file) return null;
         try
         {
-            using var picture = await Task.Run(() => Logo.Read(file));
+            using var picture = await Task.Run(() => large is { } most ? Decode(file, most) : Logo.Read(file));
             if (picture != null) return Keep(picture);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Could not keep the picture", e); }
@@ -240,6 +244,7 @@ public sealed class MainWindow : Window
         _view.Home = screen == Hub.Home;
         _view.HexSize = _hub.Settings.HexSize;
         _view.Painting = _view.Choosing = false;
+        (_view.Shape, _placing) = (null, null);
         _view.Field = _hub.Fields[screen];
         var (pan, zoom) = _views.GetValueOrDefault(screen, (default, 1));
         _view.Show(pan, zoom);
@@ -270,6 +275,7 @@ public sealed class MainWindow : Window
     void Put(Cell cell, Tile tile)
     {
         CloseLayer();
+        if (_hub.Fields[_screen].WidgetAt(cell) != null) return;
         Store(_hub.Fields[_screen].Put(cell, tile), remember: true);
         _ = LoadIcon(tile);
     }
@@ -307,6 +313,12 @@ public sealed class MainWindow : Window
     {
         var reason = _platform.ReasonToPause(_hub.Settings, TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
         SetPaused(_held || reason != null);
+        RefreshLive();
+        if (reason == _reason) return;
+        _reason = reason;
+        BuildBar();
+        if (reason == "On battery" && !_held)
+            Toast("Waves and movement are paused while on battery", "Keep moving", () => Change(_hub.Settings with { PauseOnBattery = false }));
     }
 
     void SetPaused(bool still)
@@ -344,18 +356,18 @@ public sealed class MainWindow : Window
         }
         _view.Look = _look;
         _view.Dim = (float)s.Dim;
-        (_view.HexSize, _view.Rise) = (s.HexSize, s.Rise);
+        (_view.HexSize, _view.Rise, _view.Ripples) = (s.HexSize, s.Rise, s.Ripples);
         BuildBar();
     }
 
     /// <summary>Reads a picture, no larger than a big screen needs.</summary>
-    static SKBitmap? Decode(string file)
+    static SKBitmap? Decode(string file, int most = 3840)
     {
         try
         {
             var full = SKBitmap.Decode(file);
-            if (full == null || Math.Max(full.Width, full.Height) <= 3840) return full;
-            var scale = 3840f / Math.Max(full.Width, full.Height);
+            if (full == null || Math.Max(full.Width, full.Height) <= most) return full;
+            var scale = (float)most / Math.Max(full.Width, full.Height);
             using (full) return full.Resize(new SKImageInfo((int)(full.Width * scale), (int)(full.Height * scale)), SKFilterQuality.High);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { Log.Write("Could not read the picture", e); return null; }
@@ -430,6 +442,12 @@ public sealed class MainWindow : Window
             right.Children.Add(undo);
             right.Children.Add(Push("Done", () => { _view.Painting = false; BuildBar(); }, strong: true));
         }
+        else if (_placing is { } placing)
+        {
+            left.Children.Add(Words($"Drag over the hexagons the {placing.Widget.Info.Title.ToLowerInvariant()} should cover", 16));
+            right.Children.Add(Push("Cancel", StopPlacing, bare: true));
+            right.Children.Add(Push("Place it", PlaceIt, strong: true));
+        }
         else if (_view.Choosing)
         {
             left.Children.Add(Words("Click the hexagon it should go on", 16));
@@ -438,6 +456,7 @@ public sealed class MainWindow : Window
         else
         {
             left.Children.Add(Words(_screen == Hub.Home ? "Home" : _hub.Workspaces.First(w => w.Id == _screen).Name, 17, weight: FontWeight.SemiBold));
+            if (_reason != null && !_held) right.Children.Add(Words(_reason == "On battery" ? "Paused on battery" : "Paused", 13, quiet: true));
             right.Children.Add(_held
                 ? HexButton("Resume movement", "M16,12.5 L27.5,20 L16,27.5 Z", TogglePause, strong: true)
                 : HexButton("Pause movement", "M16,14 V26 M24,14 V26", TogglePause));
@@ -450,28 +469,69 @@ public sealed class MainWindow : Window
             Height = BarHeight, Background = B(_look.Surface, _look.Picture ? (byte)225 : (byte)255), BorderBrush = B(_look.Ink, 28), BorderThickness = new(0, 0, 0, 1),
             Child = new Panel { Children = { left, right } },
         });
+        ShowBar();
     }
 
     void StopChoosing() { _view.Choosing = false; BuildBar(); }
 
     // --- Panels over the landscape ---
 
-    void ShowLayer(Control content, bool dim = true)
+    /// <summary>Shows something over the landscape. From is where it moves in from.</summary>
+    void ShowLayer(Control content, bool dim = true, string from = "translateY(14px) scale(.96)")
     {
+        // One side panel after another only swaps what is in it.
+        var swap = _layer.IsVisible && _from == from && from.StartsWith("translateX");
+        if (!swap && _layer.IsVisible) Leave();
         _layer.Children.Clear();
         var behind = new Border { Background = new SolidColorBrush(Colors.Black, dim ? .45 : 0) };
         behind.PointerPressed += (_, _) => CloseLayer();
         _layer.Children.Add(behind);
         _layer.Children.Add(content);
         _layer.IsVisible = true;
+        _from = from;
+        ShowBar();
+        if (!Animated || swap) return;
+        (behind.Opacity, content.Opacity, content.RenderTransform) = (0, from.StartsWith("translateX") ? 1 : 0, Move(from));
+        // The starting place has to be drawn once before there is something to move from.
+        Dispatcher.UIThread.Post(() =>
+        {
+            (behind.Transitions, content.Transitions) = (Smooth(.22), Smooth(.22));
+            (behind.Opacity, content.Opacity, content.RenderTransform) = (1, 1, Move("none"));
+        }, DispatcherPriority.Loaded);
     }
 
-    void CloseLayer()
+    public void CloseLayer()
     {
         (_gallery, _search, _refill) = (null, null, null);
+        if (_layer.IsVisible) Leave();
         _layer.Children.Clear();
         _layer.IsVisible = false;
         _view.Focus();
+        HideBarSoon();
+    }
+
+    /// <summary>Lets what was open move out again, where it can no longer be clicked.</summary>
+    void Leave()
+    {
+        var parts = _layer.Children.ToList();
+        _layer.Children.Clear();
+        _leaving.Children.Clear();
+        if (!Animated) return;
+        foreach (var part in parts)
+        {
+            part.Transitions = Smooth(.16);
+            _leaving.Children.Add(part);
+        }
+        var from = _from;
+        Dispatcher.UIThread.Post(() =>
+        {
+            foreach (var part in parts)
+            {
+                if (part == parts[^1]) part.RenderTransform = Move(from);
+                if (part != parts[^1] || !from.StartsWith("translateX")) part.Opacity = 0;
+            }
+        }, DispatcherPriority.Loaded);
+        DispatcherTimer.RunOnce(() => { foreach (var part in parts) _leaving.Children.Remove(part); }, TimeSpan.FromMilliseconds(190));
     }
 
     Border Side(Control content) => new()
@@ -515,7 +575,7 @@ public sealed class MainWindow : Window
         list.Children.Add(new Border { Height = 1, Background = B(_look.Ink, 28), Margin = new(4, 14) });
         list.Children.Add(Row("Settings", OpenSettings));
         list.Children.Add(Row("Close WorkspaceHub", () => ExitAsked?.Invoke()));
-        ShowLayer(Side(list));
+        ShowLayer(Side(list), from: "translateX(-320px)");
     }
 
     void Rename(Workspace workspace) => Ask("Rename workspace", "Rename", [("Name", workspace.Name)], v =>
@@ -579,6 +639,10 @@ public sealed class MainWindow : Window
             list.Children.Add(Title("Darken the picture"));
             list.Children.Add(Slide(0, .8, s.Dim, v => Change(_hub.Settings with { Dim = v }), "Darken the picture"));
         }
+        list.Children.Add(Title("Waves from the mouse"));
+        list.Children.Add(Slide(0, 1.6, s.Ripples, v => Change(_hub.Settings with { Ripples = v }), "Waves from the mouse"));
+        list.Children.Add(Title("Top bar"));
+        list.Children.Add(Switch("Hide it until the mouse reaches the top", s.HideBar, on => { Change(_hub.Settings with { HideBar = on }); Inset(); }));
         list.Children.Add(Title("Hexagon size"));
         list.Children.Add(Slide(40, 100, s.HexSize, v => Change(_hub.Settings with { HexSize = v }), "Hexagon size"));
 
@@ -601,7 +665,7 @@ public sealed class MainWindow : Window
         {
             try { _platform.StartsWithWindows = on; } catch (Exception e) { Log.Write("Could not change start-up", e); Toast("Windows did not allow that change"); }
         }));
-        ShowLayer(Side(list), dim: false);
+        ShowLayer(Side(list), dim: false, from: "translateX(-320px)");
     }
 
     /// <summary>A small form with one or more lines to fill in.</summary>
@@ -646,6 +710,11 @@ public sealed class MainWindow : Window
             item.Click += (_, _) => run();
             menu.Items.Add(item);
         }
+        if (Animated)
+        {
+            (menu.Opacity, menu.RenderTransform, menu.RenderTransformOrigin) = (0, Move("translateY(-10px) scale(.94)"), RelativePoint.TopLeft);
+            menu.Opened += (_, _) => Dispatcher.UIThread.Post(() => { menu.Transitions = Smooth(.16); (menu.Opacity, menu.RenderTransform) = (1, Move("none")); }, DispatcherPriority.Loaded);
+        }
         return menu;
     }
 
@@ -653,11 +722,20 @@ public sealed class MainWindow : Window
     {
         var field = _hub.Fields[_screen];
         var items = new List<(string, Action)>();
-        if (field.Tile(cell) is { } tile)
+        if (field.WidgetAt(cell) is { } kept)
+        {
+            var widget = field.Widgets[kept];
+            items.Add(("Change it", () => EditWidget(widget, kept, kept)));
+            items.Add(("Change its area", () => ChooseArea(widget, kept, kept)));
+            items.Add(("Remove", () => { Store(_hub.Fields[_screen].Remove(cell), true); Toast($"Removed the {widget.Info.Title.ToLowerInvariant()}", "Undo", Undo); }));
+            if (field.Paint(cell) != null) items.Add(("Rub out the paint under it", () => Store(_hub.Fields[_screen].Brush(cell, null), true)));
+        }
+        else if (field.Tile(cell) is { } tile)
         {
             items.Add(("Open", () => Open(tile)));
             items.Add(("Rename", () => Ask("Rename", "Rename", [("Name", tile.Name)], v => { CloseLayer(); Store(_hub.Fields[_screen].Put(cell, tile with { Name = v[0] }), true); })));
             items.Add(("Logo size", () => SizeLogo(cell)));
+            items.Add(("Fill color", () => PickFill(cell)));
             var screen = _screen;
             if (tile.Kind == TileKind.Website)
             {
@@ -686,7 +764,7 @@ public sealed class MainWindow : Window
         }
         else
         {
-            items.Add(("Add something here", () => ChooseApp(made => Put(cell, made))));
+            items.Add(("Add something here", () => AddTo(cell)));
             items.Add(("Rub out the paint", () => Store(_hub.Fields[_screen].Brush(cell, null), true)));
         }
         var menu = Menu([.. items]);
@@ -724,7 +802,9 @@ public sealed class MainWindow : Window
 
     public void ChooseApp(Action<Tile> pick) => ShowApps("", pick);
 
-    void ShowApps(string text, Action<Tile>? pick = null)
+    void AddTo(Cell cell) => ShowApps("", tile => Put(cell, tile), cell);
+
+    void ShowApps(string text, Action<Tile>? pick = null, Cell? place = null)
     {
         var gallery = new HexView { Gallery = true, Look = _look with { Picture = false }, Logos = _logos, Paused = _view.Paused };
         var search = new TextBox
@@ -782,6 +862,7 @@ public sealed class MainWindow : Window
             tools.Children.Add(Push(hidden ? "Back to my apps" : "Show hidden", () => { hidden = !hidden; Tools(); Fill(); }, strong: hidden));
             if (pick == null) return;
             tools.Children.Add(new Border { Width = 1, Background = B(_look.Ink, 50), Margin = new(8, 6) });
+            if (place is { } spot) tools.Children.Add(Push("Widget", () => ShowWidgets(spot)));
             tools.Children.Add(Push("Website", () => AskWebsite(pick)));
             tools.Children.Add(Push("File", async () =>
             {
@@ -804,7 +885,8 @@ public sealed class MainWindow : Window
         close.Margin = new(12);
         Grid.SetRow(gallery, 1);
         Grid.SetRow(none, 1);
-        ShowLayer(page);
+        ShowLayer(page, from: "scale(.97)");
+        gallery.Greet();
         (_gallery, _search, _refill) = (gallery, search, Fill);
         Dispatcher.UIThread.Post(() => { search.Focus(); search.CaretIndex = search.Text?.Length ?? 0; }, DispatcherPriority.Input);
     }
@@ -837,7 +919,7 @@ public sealed class MainWindow : Window
                 var name = boxes[1].Text ?? "";
                 Logo? logo = null;
                 if (picture != null) using (var own = Logo.Read(picture)) logo = own == null ? null : Logo.FromPicture(own);
-                using var data = (logo ?? Logo.Letter(name, new(ColorOf(name)))).At(old?.Size ?? 1).Image.Encode(SKEncodedImageFormat.Png, 100);
+                using var data = (logo ?? Logo.Letter(name, new(ColorOf(name)))).At(old?.Size ?? 1, old?.Fill).Image.Encode(SKEncodedImageFormat.Png, 100);
                 // The picture is a square around the hexagon, which is narrower than it is tall.
                 preview.Fill = new ImageBrush(new Avalonia.Media.Imaging.Bitmap(data.AsStream())) { Stretch = Stretch.UniformToFill };
             }
@@ -881,6 +963,7 @@ public sealed class MainWindow : Window
         if (e.Key == Key.Escape)
         {
             if (_layer.IsVisible) CloseLayer();
+            else if (_placing != null) StopPlacing();
             else if (_view.Choosing || _view.Painting) { _view.Choosing = _view.Painting = false; BuildBar(); }
             else if (_screen != Hub.Home) GoTo(Hub.Home);
             e.Handled = true;
@@ -892,7 +975,7 @@ public sealed class MainWindow : Window
     /// <summary>Typing on the desktop starts a search, like the Start menu.</summary>
     protected override void OnTextInput(TextInputEventArgs e)
     {
-        if (!_layer.IsVisible && !_view.Painting && !_view.Choosing && !string.IsNullOrWhiteSpace(e.Text) && !char.IsControl(e.Text[0])) { ShowApps(e.Text); e.Handled = true; }
+        if (!_layer.IsVisible && !_view.Painting && !_view.Choosing && _placing == null && !string.IsNullOrWhiteSpace(e.Text) && !char.IsControl(e.Text[0])) { ShowApps(e.Text); e.Handled = true; }
         else if (_gallery is { IsFocused: true } && _search != null && !string.IsNullOrWhiteSpace(e.Text)) { _search.Text += e.Text; _search.Focus(); _search.CaretIndex = _search.Text.Length; e.Handled = true; }
         base.OnTextInput(e);
     }

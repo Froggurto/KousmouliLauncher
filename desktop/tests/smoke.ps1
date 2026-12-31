@@ -100,10 +100,15 @@ foreach ($name in 'Calculator', 'Google Chrome', 'Firefox', 'Git Bash', 'Visual 
 }
 # One painted underneath, one with a larger logo, and a folder, files and a website.
 $items[1].paint = 4293216333; $items[2].paint = 4293216333; $items += @{ q = 2; r = -1; paint = 4293216333 }
-$items[4].tile.size = 1.4
+$items[4].tile.size = 1.4; $items[0].tile.fill = 4287516358
 New-Item -ItemType Directory -Force C:\Games | Out-Null; 'a' | Set-Content C:\Games\budget.xlsx; 'a' | Set-Content C:\Games\notes.pdf
 $items += @{ q = 3; r = -2; tile = @{ kind = 'Path'; name = 'Games'; target = 'C:\Games' } }, @{ q = 4; r = -2; tile = @{ kind = 'Path'; name = 'budget'; target = 'C:\Games\budget.xlsx' } }, @{ q = 3; r = -1; tile = @{ kind = 'Path'; name = 'notes'; target = 'C:\Games\notes.pdf' } }, @{ q = -3; r = 2; tile = @{ kind = 'Website'; name = 'GitHub'; target = 'https://github.com/' } }
-@{ version = 1; settings = @{ background = 'Windows'; dim = .1; hexSize = 58 }; workspaces = @(); fields = @{ home = $items } } | ConvertTo-Json -Depth 8 | Set-Content "$env:APPDATA\WorkspaceHub\hub.json"
+$widgets = @(
+  @{ q = 2; r = -3; kind = 'Search'; shape = @(-2,0,-1,0,0,0,1,0,2,0); data = @{ engine = 'DuckDuckGo' } },
+  @{ q = -3; r = -1; kind = 'Weather'; shape = @(0,0,1,0,1,-1,0,-1,-1,0,-1,1,0,1); data = @{ city = 'Paris' } },
+  @{ q = 1; r = 2; kind = 'Clock'; shape = @(0,0,1,0); data = @{} }, @{ q = -2; r = 2; kind = 'Battery'; shape = @(0,0,1,0); data = @{} },
+  @{ q = -2; r = 3; kind = 'Music'; shape = @(-1,0,0,0,1,0); data = @{} }, @{ q = 1; r = 3; kind = 'Storage'; shape = @(0,0,1,0); data = @{} })
+@{ version = 1; settings = @{ background = 'Windows'; dim = .1; hexSize = 58 }; workspaces = @(); fields = @{ home = $items }; widgets = @{ home = $widgets } } | ConvertTo-Json -Depth 8 | Set-Content "$env:APPDATA\WorkspaceHub\hub.json"
 Remove-Item $log
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $app = Start-Process $Exe -PassThru
@@ -113,6 +118,16 @@ Clear-Warnings
 $was = (Get-Process).Count; [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 350; Shot 'windows-8b-wave'; Start-Sleep 7
 Shot 'windows-9-opened-app'
 "After clicking an app, front to back:"; Show-Stack
+# Moving the mouse sends out waves, the top of the screen brings the bar, and widgets answer.
+Get-Process | Where-Object { $_.MainWindowTitle -like '*Calculator*' } | Stop-Process -ErrorAction SilentlyContinue
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
+for ($i = 0; $i -lt 24; $i++) { [W]::SetCursorPos(150 + $i * 30, 480); Start-Sleep -Milliseconds 16 }
+Shot 'windows-10-mouse-waves'
+[W]::SetCursorPos(500, 0); [W]::mouse_event(1,1,0,0,[IntPtr]::Zero); Start-Sleep 1; Shot 'windows-11-bar-at-the-top'
+[W]::SetCursorPos(462, 647); Start-Sleep 1; [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 2
+[W]::SetCursorPos(562, 125); Start-Sleep 1; [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 1
+[Windows.Forms.SendKeys]::SendWait('hexagons'); Start-Sleep 1; Shot 'windows-12-search-bar'
+[Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 Get-Content $log
 if ($app.HasExited) { throw 'It stopped' }
 Stop-Process $app

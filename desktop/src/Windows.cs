@@ -115,6 +115,17 @@ public sealed class WindowsPlatform : IPlatform
         }
     }
 
+    public (int Percent, bool Charging)? Battery() =>
+        GetSystemPowerStatus(out var power) && (power.Flag & 128) == 0 && power.Percent <= 100 ? (power.Percent, power.OnMains == 1) : null;
+
+    public void Music(int way)
+    {
+        // The keys that media keyboards have. Whatever is playing listens to them.
+        byte key = way < 0 ? (byte)0xB1 : way > 0 ? (byte)0xB0 : (byte)0xB3;
+        keybd_event(key, 0, 1, IntPtr.Zero);
+        keybd_event(key, 0, 1 | 2, IntPtr.Zero);
+    }
+
     public string? Wallpaper()
     {
         var path = new char[520];
@@ -208,6 +219,7 @@ public sealed class WindowsPlatform : IPlatform
     [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfo(uint action, uint size, [Out] char[] text, uint flags);
     [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out POWER power);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
     [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, [Out] char[] name, int size);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint otherwise);
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);

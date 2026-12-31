@@ -22,10 +22,18 @@ What you set up is saved in `%AppData%\WorkspaceHub\hub.json`. Problems are note
 - The brush in the bar paints hexagons, also under apps, where the color shows as a rim.
 - Consoles, developer tools and Windows utilities are left out of the app list. "Show hidden" lists them, and
   right-clicking an app there hides it or brings it back.
-- Waves follow the mouse and spread from what you click. The pause button stops all movement.
+- Space around a round or small logo takes the logo's own color, or a darker shade of it. Right-click > Fill color
+  picks another: click a spot on the logo, a palette, or type a code. "Automatic" goes back.
+- Widgets: right-click an empty hexagon > Widget, set it up, then drag over the hexagons it should cover. Search bar,
+  clock, clock with hands, date, month, weather, note, to-do list, countdown, photo, music buttons, battery, storage.
+- The top bar hides by itself. Move the mouse to the top of the screen to bring it back. It stays while you use it.
+  Settings has a switch to keep it there.
+- Waves follow the mouse and spread from what you click. Settings has a slider for their strength. The pause button
+  stops all movement, menus too. The launcher also pauses by itself on battery or behind a full-screen app, and says so.
 - The ground is flat. Settings has a slider that raises it toward the top.
 
-"Find the site's icon" is the only thing that goes online, and only to the website you typed.
+Two things go online: "Find the site's icon", only to the website you typed, and the weather widget, which sends the
+city you typed to Open-Meteo. The search bar opens your browser with the search engine you chose.
 
 ## Build it
 
@@ -41,6 +49,7 @@ The tests draw every screen. Set `PICTURES` to a folder to keep the pictures.
 - `Painter.cs`: drawing
 - `Logo.cs`: fitting icons to a hexagon, and the folder and file artwork
 - `SiteIcon.cs`: finding a website's icon
-- `MainWindow.cs`: the bar, menus, settings and app picker
+- `MainWindow.cs`: menus, settings and app picker, with `.Motion` (animations, hiding bar), `.Color` and `.Widgets`
+- `Widgets.cs`, `WidgetArt.cs`: what widgets show, and how they are drawn
 - `Windows.cs`: finding, drawing and opening installed apps
 - `DesktopLayer.cs`: keeping the window where the desktop is

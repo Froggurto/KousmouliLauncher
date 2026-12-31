@@ -23,6 +23,8 @@ public class ScreenTests
     readonly SamplePlatform _platform = new();
     readonly string _file = Path.Combine(Directory.CreateTempSubdirectory().FullName, "hub.json");
 
+    public ScreenTests() => MainWindow.AllowAnimation = false;
+
     static readonly (string Name, int Q, int R)[] Home =
     [
         ("Calculator", 0, 0), ("Google Chrome", 0, -1), ("Spotify", 1, -1), ("Discord", -1, 0), ("Unity Hub", 1, 0), ("Visual Studio Code", 0, 1),
@@ -204,6 +206,147 @@ public class ScreenTests
     }
 
     [AvaloniaFact]
+    public async Task The_bar_hides_and_comes_back_at_the_top()
+    {
+        var window = Start(Filled());
+        async Task Until(bool shown) { for (var i = 0; i < 100 && window.BarShown != shown; i++) { await Task.Delay(50); Settle(window); } Assert.Equal(shown, window.BarShown); }
+        window.MouseMove(new(900, 600));
+        await Until(false);
+        Snap(window, "bar-hidden");
+        window.MouseMove(new(900, 1));
+        await Until(true);
+        window.MouseMove(new(900, 30)); // Still on the bar.
+        await Task.Delay(900);
+        Settle(window);
+        Assert.True(window.BarShown);
+        window.OpenMenu();
+        window.MouseMove(new(900, 600));
+        await Task.Delay(900);
+        Settle(window);
+        Assert.True(window.BarShown); // The menu belongs to it.
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await Until(false);
+    }
+
+    [AvaloniaFact]
+    public async Task Menus_move_in_and_out_unless_paused()
+    {
+        MainWindow.AllowAnimation = true;
+        try
+        {
+            var window = Start(Filled());
+            window.OpenMenu();
+            var panel = window.GetVisualDescendants().OfType<Border>().First(b => b.Width == 320);
+            Assert.True(panel.RenderTransform!.Value.M31 < -300);
+            for (var i = 0; i < 60 && panel.RenderTransform.Value.M31 != 0; i++) { await Task.Delay(20); Settle(window); }
+            Assert.Equal(0, panel.RenderTransform.Value.M31);
+            window.CloseLayer();
+            Assert.NotNull(panel.GetVisualRoot()); // On its way out.
+            for (var i = 0; i < 60 && panel.GetVisualRoot() != null; i++) { await Task.Delay(20); Settle(window); }
+            Assert.Null(panel.GetVisualRoot());
+            window.TogglePause();
+            window.OpenMenu();
+            Assert.Equal(0, window.GetVisualDescendants().OfType<Border>().First(b => b.Width == 320).RenderTransform?.Value.M31 ?? 0);
+        }
+        finally { MainWindow.AllowAnimation = false; }
+    }
+
+    [AvaloniaFact]
+    public void A_fill_color_can_be_taken_from_the_logo_typed_and_undone()
+    {
+        var window = Start(Filled());
+        var steam = new Cell(5, -3);
+        window.PickFill(steam);
+        Settle(window);
+        var code = window.GetVisualDescendants().OfType<TextBox>().First();
+        code.Text = "#8E4EC6";
+        Settle(window);
+        Assert.Equal(0xFF8E4EC6, window.View.Field.Tile(steam)!.Fill);
+        Snap(window, "fill-color");
+        var picture = window.GetVisualDescendants().OfType<Image>().First();
+        Click(window, picture.TranslatePoint(new(90, 20), window)!.Value);
+        Assert.Equal(SamplePlatform.App("Steam").Color, window.View.Field.Tile(steam)!.Fill);
+        Press(window, "Automatic");
+        Assert.Null(window.View.Field.Tile(steam)!.Fill);
+        Press(window, "Done");
+    }
+
+    static Hub WithWidgets()
+    {
+        var hub = Filled();
+        var field = new Field();
+        Widget W(WidgetKind kind) => new(kind);
+        foreach (var (q, r, widget) in new (int, int, Widget)[]
+        {
+            (0, -4, W(WidgetKind.Search) with { Shape = [.. Enumerable.Range(-3, 7).Select(i => new Cell(i, 0))] }),
+            (-4, -2, W(WidgetKind.Clock)), (0, -2, W(WidgetKind.Weather).With("city", "Lisbon")), (5, -2, W(WidgetKind.Month)),
+            (-6, 1, W(WidgetKind.Analog)), (-3, 1, W(WidgetKind.Note).With("text", "Boss fight needs a second phase")), (1, 1, W(WidgetKind.Todo).With("tasks", "x Buy milk\n- Fix level 3\n- Call Sam")),
+            (5, 1, W(WidgetKind.Countdown).With("date", DateTime.Today.AddDays(12).ToString("yyyy-MM-dd")).With("title", "Launch")),
+            (-7, 4, W(WidgetKind.Battery)), (-4, 4, W(WidgetKind.Music)), (0, 4, W(WidgetKind.Storage)), (3, 4, W(WidgetKind.Date) with { Shape = [new(-1, 0), new(0, 0), new(1, 0)] }),
+        }) { var next = field.Place(new(q, r), widget); Assert.NotSame(field, next); field = next; }
+        hub.Fields[Hub.Home] = field;
+        return hub;
+    }
+
+    [AvaloniaFact]
+    public void Widgets_draw_and_answer_clicks()
+    {
+        var window = Start(WithWidgets());
+        window.Watch();
+        Settle(window, 5);
+        Snap(window, "widgets");
+        window.TogglePause(); // Or each move plays a whole wave here, and the press turns into a long one.
+        Point At(int q, int r) => window.View.PointOf(new(q, r));
+        Click(window, At(-5, 4)); Click(window, At(-4, 4)); Click(window, At(-3, 4));
+        Assert.Equal([-1, 0, 1], _platform.MusicKeys);
+        Click(window, At(0, -4));
+        Settle(window);
+        window.KeyTextInput("hexagon tiles");
+        Snap(window, "searching");
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        Assert.Equal("https://www.google.com/search?q=hexagon%20tiles", Assert.Single(_platform.OpenedTiles).Target);
+        Click(window, At(1, 1));
+        var tick = window.GetVisualDescendants().OfType<CheckBox>().Skip(1).First();
+        Click(window, tick.TranslatePoint(new(10, tick.Bounds.Height / 2), window)!.Value);
+        Assert.Equal(2, Job.Read(Hub.Load(_file)!.Fields[Hub.Home].Widgets[new(1, 1)]["tasks"]).Count(j => j.Done));
+        Snap(window, "to-do");
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        Settle(window);
+        // Dragging it by any of its hexagons moves all of it.
+        Point from = At(4, 4), to = At(5, 4);
+        window.MouseMove(from);
+        window.MouseDown(from, MouseButton.Left);
+        for (var i = 1; i <= 5; i++) window.MouseMove(from + (to - from) * i / 5);
+        window.MouseUp(to, MouseButton.Left);
+        Assert.Equal(new Cell(4, 4), window.View.Field.WidgetAt(new(5, 4)));
+    }
+
+    [AvaloniaFact]
+    public void A_widget_covers_the_area_you_drag_over()
+    {
+        var window = Start(new Hub());
+        window.ShowWidgets(default);
+        Settle(window);
+        Snap(window, "choose-widget");
+        var card = window.GetVisualDescendants().OfType<Button>().First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Search bar");
+        Click(window, card.TranslatePoint(new(100, 60), window)!.Value);
+        Press(window, "DuckDuckGo");
+        Press(window, "Choose its area");
+        Assert.Equal(5, window.View.Shape!.Count);
+        Point from = window.View.PointOf(new(3, 0)), to = window.View.PointOf(new(5, 0));
+        window.MouseMove(from);
+        window.MouseDown(from, MouseButton.Left);
+        window.MouseMove(to);
+        window.MouseUp(to, MouseButton.Left);
+        Snap(window, "choosing-area");
+        Press(window, "Place it");
+        var (at, bar) = Assert.Single(window.View.Field.Widgets);
+        Assert.Equal((8, "DuckDuckGo", new Cell(-2, 0)), (bar.Shape.Length, bar["engine"], at));
+        window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+        Assert.Empty(window.View.Field.Widgets);
+    }
+
+    [AvaloniaFact]
     public void Paused_means_no_movement_but_clicks_still_work()
     {
         var window = Start(Filled());
@@ -369,10 +512,9 @@ public class ScreenTests
         foreach (var (cell, _) in window.View.Field.Items)
         {
             var at = window.View.PointOf(cell);
-            Assert.InRange(at.Y, 52 + 20, 600);
+            Assert.InRange(at.Y, 20, 600);
             Assert.InRange(at.X, 0, 1000);
         }
-        Assert.Null(window.View.CellAt(new(500, 40)));
     }
 
     [AvaloniaTheory]
