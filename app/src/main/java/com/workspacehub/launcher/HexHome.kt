@@ -53,7 +53,6 @@ fun HexHome(
     onChoose: (Int) -> Unit,
     onCancel: () -> Unit,
     onMenu: (Int) -> Unit,
-    onPull: () -> Unit,
     modifier: Modifier = Modifier,
 ) = BoxWithConstraints(modifier) {
     val density = LocalDensity.current
@@ -74,7 +73,6 @@ fun HexHome(
     val waiting by rememberUpdatedState(choosing)
     val open by rememberUpdatedState(onOpen)
     val add by rememberUpdatedState(onAdd)
-    val pull by rememberUpdatedState(onPull)
     var hint by remember { mutableStateOf(false) }
     LaunchedEffect(hint) { if (hint) { kotlinx.coroutines.delay(2_500); hint = false } }
     val pick by rememberUpdatedState(onChoose)
@@ -101,7 +99,6 @@ fun HexHome(
                 var dragged = false
                 var held = false
                 target = slotAt(last)
-                val outside = target == null && (last - middle).getDistance() > radius
                 leanTo(last)
                 try {
                     while (true) {
@@ -124,11 +121,6 @@ fun HexHome(
                         if (change.positionChanged()) {
                             last = change.position
                             if ((last - down.position).getDistance() > viewConfiguration.touchSlop) dragged = true
-                            // A swipe down that starts clear of the hexagons opens the pull-down menu.
-                            if (outside && last.y - down.position.y > 48.dp.toPx() && waiting == null) {
-                                pull()
-                                break
-                            }
                             leanTo(last)
                             val over = slotAt(last)
                             if (over != target) {
@@ -157,17 +149,19 @@ fun HexHome(
         animateFloatAsState(if (target == slot) 1f else 0f, spring(.45f, Spring.StiffnessMediumLow), label = "lift")
     }
     val painter = remember { HexPainter() }
+    val ink = if (backdrop) MaterialTheme.colorScheme.onSurface else Color.White
+    val behind = if (backdrop) MaterialTheme.colorScheme.surface.copy(alpha = .28f) else Color.Transparent
     Canvas(Modifier.fillMaxSize()) {
         val plate = plate(lean.value)
-        painter.outline(this, plate, Offset.Zero, Color.White.copy(alpha = if (backdrop) .25f else .1f))
+        painter.outline(this, plate, Offset.Zero, ink.copy(alpha = if (backdrop) .45f else .1f), behind)
         // Farthest first, so a nearer block covers the side of the one behind it.
         for (slot in (0 until slots).sortedBy { plate.center(it).y }) {
             val at = plate.center(slot)
             val lift = lifts[slot].value
             val tile = tiles.slots[slot]
             if (tile != null) painter.tile(this, plate, at, lift, tile, icons, measurer) else {
-                val faint = Color.White.copy(alpha = if (choosing != null) .6f else if (backdrop) .4f else .17f)
-                painter.outline(this, plate, at, lerp(faint, Color.White, lift.coerceIn(0f, 1f) * .4f))
+                val faint = ink.copy(alpha = if (choosing != null) (if (backdrop) .95f else .6f) else if (backdrop) .65f else .17f)
+                painter.outline(this, plate, at, lerp(faint, ink, lift.coerceIn(0f, 1f) * .4f), behind)
             }
         }
     }
@@ -177,8 +171,8 @@ fun HexHome(
     Column(Modifier.fillMaxWidth().padding(top = 28.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (choosing != null) ChoosingHint(onCancel) else if (hint) Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
             Text("Hold a hexagon to add something", Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
-        } else if (named != null) {
-            Text(tileName(named, apps), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+        } else if (named != null) Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent) {
+            Text(tileName(named, apps), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
         }
     }
 

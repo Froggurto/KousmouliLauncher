@@ -288,6 +288,8 @@ fun HexField(
     )
 
     val painter = remember { HexPainter() }
+    val ink = if (backdrop) MaterialTheme.colorScheme.onSurface else Color.White
+    val behind = MaterialTheme.colorScheme.surface
     val editing = choosing != null || painting || placing != null
     val glow = animateFloatAsState(if (holding != null) 1f else 0f, tween(if (holding != null) 450 else 200), label = "glow")
     val art = field.widgets.associate { (cell, widget) -> key(cell) { cell to if (widget.data["picture"] != null) null else widgetArt(widget, minute, unit * 1.3f) } }
@@ -309,9 +311,11 @@ fun HexField(
         val thin = 1.dp.toPx()
         val bright = if (choosing != null || placing != null) .42f else if (painting) .24f else .11f + .31f * glow.value
         // Lines need more strength to show over a picture than over black.
-        val strength = if (backdrop) 1.7f else 1f
-        drawPoints(quiet, PointMode.Lines, Color.White.copy(alpha = (bright * strength).coerceAtMost(1f)), thin, StrokeCap.Round)
-        drawPoints(rim, PointMode.Lines, Color.White.copy(alpha = (maxOf(bright * 1.4f, .2f) * strength).coerceAtMost(1f)), thin, StrokeCap.Round)
+        val strength = if (backdrop) 3.6f else 1f
+        // A wider line of the opposite shade under each one, for pictures with both light and dark parts.
+        if (backdrop) for (lines in listOf(quiet, rim)) drawPoints(lines, PointMode.Lines, behind.copy(alpha = .22f), 3.dp.toPx(), StrokeCap.Round)
+        drawPoints(quiet, PointMode.Lines, ink.copy(alpha = (bright * strength).coerceAtMost(1f)), thin, StrokeCap.Round)
+        drawPoints(rim, PointMode.Lines, ink.copy(alpha = (maxOf(bright * 1.4f, .2f) * strength).coerceAtMost(1f)), thin, StrokeCap.Round)
 
         /** A flat hexagon lying on the grid. */
         fun flat(cell: Cell) = Path().apply {
@@ -324,10 +328,10 @@ fun HexField(
             val low = place(cell.center + Offset(0f, 1f)).y
             drawPath(shape, Brush.verticalGradient(listOf(lerp(Color(item.color), Color.White, .12f), lerp(Color(item.color), Color.Black, .14f)), top, low))
         }
-        holding?.let { drawPath(flat(it), Color.White.copy(alpha = .3f * glow.value)) }
+        holding?.let { drawPath(flat(it), ink.copy(alpha = .3f * glow.value)) }
 
         pressed?.takeIf { !field.solid(it) }?.let { cell ->
-            painter.outline(this, plate, cell.center * scale + view.pan, Color.White)
+            painter.outline(this, plate, cell.center * scale + view.pan, ink)
         }
         for ((cell, item) in field.items.entries.sortedBy { it.key.r }) {
             val at = cell.center * scale + view.pan
@@ -341,7 +345,7 @@ fun HexField(
         }
         for (cell in placing?.cells.orEmpty()) flat(cell).let {
             drawPath(it, Color(0xFF6FB2FF).copy(alpha = .5f))
-            drawPath(it, Color.White, style = Stroke(1.5.dp.toPx()))
+            drawPath(it, ink, style = Stroke(1.5.dp.toPx()))
         }
     }
 
@@ -395,7 +399,7 @@ fun HexField(
 
     Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (choosing != null) ChoosingHint(onCancel)
-        else if (field.items.isEmpty() && !editing) Surface(shape = CircleShape, color = Color.Black) {
+        else if (field.items.isEmpty() && !editing) Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black) {
             Text("Hold a hexagon to add something", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -436,7 +440,7 @@ fun ColorRow(selected: Int, paints: List<Pair<String, Int>> = Paints, onPick: (I
         Alignment.Center,
     ) {
         Box(
-            Modifier.size(38.dp).clip(HexShape).then(if (selected == paint) Modifier.border(2.dp, Color.White, HexShape).padding(5.dp) else Modifier.padding(4.dp))
+            Modifier.size(38.dp).clip(HexShape).then(if (selected == paint) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, HexShape).padding(5.dp) else Modifier.padding(4.dp))
                 .clip(HexShape).background(Color(paint))
         )
     }

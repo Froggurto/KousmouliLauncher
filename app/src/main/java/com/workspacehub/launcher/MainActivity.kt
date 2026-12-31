@@ -20,10 +20,9 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : ComponentActivity() {
     private val model: LauncherViewModel by viewModels()
@@ -41,8 +40,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val look = model.look
-            LaunchedEffect(look.backdrop, look.hexButtons) { apply(look) }
-            LauncherTheme { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
+            LaunchedEffect(look.backdrop) { apply(look) }
+            if (look.backdrop == Backdrop.Phone) WatchPhoneWallpaper { model.phoneTone = it }
+            val tone = model.tone
+            val light = tone?.isLight(look.dim) == true
+            LaunchedEffect(light) {
+                WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light }
+            }
+            LauncherTheme(remember(tone, light) { tone?.scheme(light) ?: BlackScheme }) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
         }
     }
 
@@ -50,10 +55,6 @@ class MainActivity : ComponentActivity() {
         // Android draws the phone's wallpaper behind a window that asks for it and is see-through.
         if (look.backdrop == Backdrop.Phone) window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) else window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
         window.setBackgroundDrawable(ColorDrawable(if (look.backdrop == Backdrop.Phone) android.graphics.Color.TRANSPARENT else android.graphics.Color.BLACK))
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (look.hexButtons) hide(WindowInsetsCompat.Type.navigationBars()) else show(WindowInsetsCompat.Type.navigationBars())
-        }
     }
 
     override fun onResume() {
@@ -75,8 +76,7 @@ class MainActivity : ComponentActivity() {
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val waiting = model.panel is Panel.Grid && !model.pulled
-        model.pulled = false
+        val waiting = model.panel is Panel.Grid
         if (!(wasAway && waiting)) model.show(Panel.Home)
     }
 

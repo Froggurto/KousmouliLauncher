@@ -2,6 +2,8 @@ package com.workspacehub.launcher
 
 import androidx.compose.ui.geometry.Offset
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -238,5 +240,24 @@ class LogicTest {
         )
         for ((name, genre) in named) assertEquals(name, genre, genre(name))
         assertEquals(Genre.Tools, genre("com.example.thing", system = true))
+    }
+
+    @Test fun `controls stay readable over every background color`() {
+        fun contrast(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color): Float {
+            val (low, high) = listOf(a.luminance(), b.luminance()).sorted()
+            return (high + .05f) / (low + .05f)
+        }
+        for (hue in 0 until 360 step 15) for (vivid in listOf(0f, .5f, 1f)) for (light in listOf(true, false)) {
+            val colors = Tone(hue.toFloat(), vivid, .5f).scheme(light)
+            // The bars let some of the picture through, at worst pure black or white.
+            val bars = listOf(androidx.compose.ui.graphics.Color.Black, androidx.compose.ui.graphics.Color.White).map { colors.bar(true).compositeOver(it) }
+            val pairs = with(colors) {
+                listOf(
+                    onPrimary to primary, onPrimaryContainer to primaryContainer, onSecondaryContainer to secondaryContainer, onSurface to surface,
+                    onSurface to surfaceContainerHighest, onSurfaceVariant to surfaceContainerHighest, onSurfaceVariant to surfaceContainerLow, primary to surfaceContainerLow,
+                ) + bars.flatMap { listOf(onSurface to it, primary to it) }
+            }
+            for ((ink, paper) in pairs) assertTrue("hue $hue, vivid $vivid, light $light: ${contrast(ink, paper)}", contrast(ink, paper) >= 4.5f)
+        }
     }
 }

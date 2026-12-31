@@ -47,9 +47,14 @@ class HexPainter {
     }
 
     /** An empty hexagon, level with the blocks' top faces. */
-    fun outline(scope: DrawScope, plate: HexPlate, at: Offset, color: Color) = with(scope) {
+    fun outline(scope: DrawScope, plate: HexPlate, at: Offset, color: Color, behind: Color = Color.Transparent) = with(scope) {
         path.trace(ring(plate, at, plate.radius * BLOCK_HEIGHT, HexPlate.outline, plate.radius * .97f), size.center)
         drawPath(path, Color.White.copy(alpha = .015f))
+        // Over a picture, a tint and a soft edge of the opposite shade keep the line visible.
+        if (behind.alpha > 0) {
+            drawPath(path, behind.copy(alpha = behind.alpha * .5f))
+            drawPath(path, behind, style = Stroke(3.5.dp.toPx()))
+        }
         drawPath(path, color, style = Stroke(1.2.dp.toPx()))
     }
 

@@ -568,7 +568,7 @@ class ScreenTest {
         // Real phones hold far more apps than the ten made up above.
         val apps = manyApps(120)
         var sort by androidx.compose.runtime.mutableStateOf(AppSort.Name)
-        compose.runOnUiThread { compose.activity.setContentForTest { AllApps(apps, sort, { it.genre }, { sort = it }, {}, {}, {}) } }
+        compose.runOnUiThread { compose.activity.setContentForTest { AllApps(apps, sort, false, { it.genre }, { sort = it }, {}, {}, {}) } }
         for (order in AppSort.entries) {
             press(order.title)
             val space = compose.onNodeWithTag("honeycomb").fetchSemanticsNode().boundsInRoot
@@ -632,34 +632,6 @@ class ScreenTest {
         assertEquals(Tile.App(model().apps!!.first { it.label == "Notes" }.key), grid().tile(Cell(0, 0)))
     }
 
-    @Test fun `the hexagon buttons go home, back and to every app`() {
-        openApps()
-        tap("Every app")
-        assertEquals(Panel.AllApps, model().panel)
-        tap("Go back")
-        assertEquals(Panel.Home, model().panel)
-        openApps()
-        tap("Home screen")
-        assertEquals(Panel.Home, model().panel)
-        compose.runOnUiThread { model().change(model().look.copy(hexButtons = false)) }
-        compose.waitForIdle()
-        hexagon("Home screen").assertDoesNotExist()
-    }
-
-    @Test fun `pulling down opens quick buttons`() {
-        fill()
-        touch { down(Offset(width / 2f, 60f)); moveBy(Offset(0f, 100f)); moveBy(Offset(0f, 200f)); up() }
-        assertTrue(model().pulled)
-        tap("Bluetooth")
-        assertEquals(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS, started().action)
-        tap("Close")
-        assertFalse(model().pulled)
-        // Swiping down in the space around the hexagons works too.
-        touch { down(Offset(width / 2f, height * .2f)); moveBy(Offset(0f, 60f)); moveBy(Offset(0f, 200f)); up() }
-        assertTrue(model().pulled)
-        shot("pull-down")
-    }
-
     @Test fun `the app asks for nothing Play Protect blocks`() {
         val info = compose.activity.packageManager.getPackageInfo(
             compose.activity.packageName, android.content.pm.PackageManager.GET_PERMISSIONS or android.content.pm.PackageManager.GET_SERVICES,
@@ -668,20 +640,67 @@ class ScreenTest {
         for (blocked in listOf("SMS", "NOTIFICATION_LISTENER", "ACCESSIBILITY")) assertTrue(asked.none { blocked in it })
     }
 
-    @Test fun `a picture shows behind the hexagons`() {
-        fill()
+    private fun background(vararg colors: Int) {
         val picture = android.graphics.Bitmap.createBitmap(700, 1400, android.graphics.Bitmap.Config.ARGB_8888)
-        val paint = Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, 700f, 1400f, Color.rgb(20, 60, 140), Color.rgb(240, 120, 90), android.graphics.Shader.TileMode.CLAMP) }
+        val paint = Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, 700f, 1400f, colors, null, android.graphics.Shader.TileMode.CLAMP) }
         Canvas(picture).drawRect(0f, 0f, 700f, 1400f, paint)
         compose.runOnUiThread { model().useWallpaper(picture) }
-        compose.waitUntil(5_000) { model().wallpaper != null }
+        compose.waitUntil(5_000) { model().wallpaper != null && model().tone != null }
         compose.waitForIdle()
-        shot("home-wallpaper")
+    }
+
+    @Test fun `a dark picture gives light controls in its colors`() {
+        fill()
+        background(Color.rgb(20, 60, 140), Color.rgb(240, 120, 90))
+        assertFalse(model().tone!!.isLight(model().look.dim))
+        shot("home-dark")
         openApps()
-        shot("grid-wallpaper")
+        shot("grid-dark")
+        tap("Menu")
+        shot("menu-dark")
         val kept = model().look.picture!!
         assertEquals(model().look, Look.fromPrefs(compose.activity.getSharedPreferences("home", Context.MODE_PRIVATE)))
         assertTrue(java.io.File(compose.activity.filesDir, "icons/$kept").exists())
+    }
+
+    @Test fun `a bright picture gives dark controls in its colors`() {
+        fill()
+        background(Color.rgb(250, 252, 255), Color.rgb(150, 225, 235), Color.rgb(255, 235, 215))
+        compose.runOnUiThread { model().change(model().look.copy(dim = 0f)) }
+        compose.waitForIdle()
+        assertTrue(model().tone!!.isLight(0f))
+        shot("home-bright")
+        openApps()
+        shot("grid-bright")
+        tap("Menu")
+        shot("menu-bright")
+        compose.onNodeWithText("All apps").performClick()
+        compose.waitForIdle()
+        shot("all-bright")
+        compose.runOnUiThread { model().show(Panel.Settings) }
+        compose.waitForIdle()
+        shot("settings-bright")
+        // Darkening it far enough turns the controls light again.
+        assertFalse(model().tone!!.isLight(.6f))
+    }
+
+    @Test fun `a picture with light and dark stripes stays readable`() {
+        fill()
+        background(Color.WHITE, Color.BLACK, Color.WHITE, Color.BLACK, Color.WHITE)
+        shot("home-stripes")
+        openApps()
+        shot("grid-stripes")
+    }
+
+    @Test fun `the phone's wallpaper colors are used`() {
+        compose.runOnUiThread { model().change(model().look.copy(backdrop = Backdrop.Phone)) }
+        compose.waitForIdle()
+        compose.runOnUiThread { model().phoneTone = Tone.of(android.app.WallpaperColors(android.graphics.Color.valueOf(Color.rgb(20, 90, 60)), null, null)) }
+        compose.waitForIdle()
+        assertEquals(154f, model().tone!!.hue, 4f)
+        assertFalse(model().tone!!.isLight(0f))
+        compose.runOnUiThread { model().change(model().look.copy(backdrop = Backdrop.Black)) }
+        assertNull(model().tone)
     }
 
     @Test fun `old round and square icons fill the hexagon`() {

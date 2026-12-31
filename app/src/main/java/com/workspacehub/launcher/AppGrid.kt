@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -22,6 +23,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
@@ -53,34 +55,36 @@ import kotlin.math.roundToInt
 /** Every app as a honeycomb that resizes to fit the screen, with search and a choice of order. */
 @Composable
 fun AllApps(
-    apps: List<AppEntry>?, sort: AppSort, genre: (AppEntry) -> Genre, onSort: (AppSort) -> Unit,
+    apps: List<AppEntry>?, sort: AppSort, backdrop: Boolean, genre: (AppEntry) -> Genre, onSort: (AppSort) -> Unit,
     onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, onClose: () -> Unit,
-) = Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+) = Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
     var query by remember { mutableStateOf("") }
     val results = searchApps(apps.orEmpty(), query)
-    TitleRow("All apps", "Back to home", onClose)
-    TextField(
-        query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        placeholder = { Text("Search apps") },
-        leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
-        trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") } },
-        singleLine = true, shape = CircleShape,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { if (query.isNotBlank()) results.firstOrNull()?.let(onOpen) }),
-        colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-    )
-    Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
-        for (option in AppSort.entries) FilterChip(option == sort, { onSort(option) }, { Text(option.title) })
+    Column(Modifier.background(MaterialTheme.colorScheme.bar(backdrop)).statusBarsPadding()) {
+        TitleRow("All apps", "Back to home", onClose)
+        TextField(
+            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            placeholder = { Text("Search apps") },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
+            trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") } },
+            singleLine = true, shape = CircleShape,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { if (query.isNotBlank()) results.firstOrNull()?.let(onOpen) }),
+            colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+        )
+        Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+            for (option in AppSort.entries) FilterChip(option == sort, { onSort(option) }, { Text(option.title) })
+        }
     }
     if (results.isEmpty()) Text(
         if (apps == null) "Reading your apps…" else if (query.isBlank()) "No apps found on this phone." else "No app matches “${query.trim()}”.",
-        Modifier.padding(24.dp), MaterialTheme.colorScheme.onSurfaceVariant,
-    ) else Honeycomb(arrange(results, sort, genre), onOpen, onMenu, Modifier.weight(1f).fillMaxWidth())
+        Modifier.padding(24.dp).background(MaterialTheme.colorScheme.bar(backdrop), CircleShape).padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant,
+    ) else Honeycomb(arrange(results, sort, genre), backdrop, onOpen, onMenu, Modifier.weight(1f).fillMaxWidth())
 }
 
 /** Slide over the apps to see their names and let go to open one. Pinch to zoom, then drag to move around. */
 @Composable
-private fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, modifier: Modifier) =
+private fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, modifier: Modifier) =
     BoxWithConstraints(modifier.clipToBounds().testTag("honeycomb")) {
         val density = LocalDensity.current
         val haptics = LocalHapticFeedback.current
@@ -198,7 +202,9 @@ private fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, onOpen: (AppE
         })
 
         val painter = remember { HexPainter() }
-        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+        val colors = MaterialTheme.colorScheme
+        val quiet = if (backdrop) colors.onSurface else colors.onSurfaceVariant
+        val shade = if (backdrop) Shadow(colors.surface, blurRadius = 8f) else null
         Canvas(Modifier.fillMaxSize()) {
             val plate = plate()
             val top = plate.radius * BLOCK_HEIGHT
@@ -207,7 +213,7 @@ private fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, onOpen: (AppE
             fun spot(p: Offset) = middle + (p * zoom + pan).let { plate.project(it.x, it.y, top) }
             for (title in shown.titles) {
                 val text = measurer.measure(
-                    title.text, TextStyle(quiet.copy(alpha = quiet.alpha * progress.value.coerceIn(0f, 1f)), 12.sp * zoom, FontWeight.Medium),
+                    title.text, TextStyle(quiet.copy(alpha = quiet.alpha * progress.value.coerceIn(0f, 1f)), 12.sp * zoom, FontWeight.Medium, shadow = shade),
                     TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = (title.width * zoom).toInt().coerceAtLeast(1)),
                 )
                 drawText(text, topLeft = spot(title.at) - Offset(0f, text.size.height / 2f))
@@ -220,12 +226,12 @@ private fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, onOpen: (AppE
                 val far = plate.radius * 2
                 if (seen.x < -far || seen.y < -far || seen.x > width + far || seen.y > height + far) return
                 painter.block(this, plate, at, lift, app.icon?.color ?: Color(0xFF30353B), app.icon, shape, glow = lift > 0)
-                if (names && lift == 0f) label(measurer, app.label, seen + Offset(0f, plate.radius * .62f), plate.radius * 1.3f, 10.dp.toPx())
+                if (names && lift == 0f) label(colors, measurer, app.label, seen + Offset(0f, plate.radius * .62f), plate.radius * 1.3f, 10.dp.toPx())
             }
             for (key in shown.places.keys) if (key != pressed) app(key, 0f)
             pressed?.let { key ->
                 app(key, 1f)
-                byKey[key]?.let { label(measurer, it.label, spot(placeOf(key)) - Offset(0f, plate.radius + 34.dp.toPx()), width * .8f, 16.dp.toPx()) }
+                byKey[key]?.let { label(colors, measurer, it.label, spot(placeOf(key)) - Offset(0f, plate.radius + 34.dp.toPx()), width * .8f, 16.dp.toPx()) }
             }
         }
 
@@ -245,14 +251,14 @@ private fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, onOpen: (AppE
         }
     }
 
-/** A name on a dark pill, kept on screen. */
-private fun DrawScope.label(measurer: TextMeasurer, name: String, at: Offset, widest: Float, size: Float) {
+/** A name on a pill, kept on screen. */
+private fun DrawScope.label(colors: ColorScheme, measurer: TextMeasurer, name: String, at: Offset, widest: Float, size: Float) {
     val text = measurer.measure(
-        name, TextStyle(Color.White, (size / density / fontScale).sp, FontWeight.Medium), TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = widest.toInt().coerceAtLeast(1)),
+        name, TextStyle(colors.onSurface, (size / density / fontScale).sp, FontWeight.Medium), TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = widest.toInt().coerceAtLeast(1)),
     )
     val box = Size(text.size.width + size, text.size.height + size * .4f)
     val x = (at.x - box.width / 2).coerceIn(0f, maxOf(0f, this.size.width - box.width))
     val y = (at.y - box.height / 2).coerceIn(0f, maxOf(0f, this.size.height - box.height))
-    drawRoundRect(Color(0xE6101418), Offset(x, y), box, CornerRadius(box.height / 2))
+    drawRoundRect(colors.surfaceContainer.copy(alpha = .92f), Offset(x, y), box, CornerRadius(box.height / 2))
     drawText(text, topLeft = Offset(x + size / 2, y + size * .2f))
 }

@@ -42,10 +42,6 @@ fun SettingsPanel(isDefaultHome: Boolean, look: Look, onHome: (Boolean) -> Unit,
             isDefaultHome, onHome,
         )
         Toggle("Second ring on the home tab", "Twelve more hexagons around the first six. What you put there is kept if you turn this off.", look.twoRings) { onLook(look.copy(twoRings = it)) }
-        Toggle(
-            "Hexagon buttons", "Back, home and all apps at the bottom while the launcher is open. Swipe up from the bottom edge to see Android's own bar.",
-            look.hexButtons,
-        ) { onLook(look.copy(hexButtons = it)) }
 
         Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
             Text("Background", style = MaterialTheme.typography.bodyLarge)

@@ -9,7 +9,6 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.Image
@@ -31,20 +30,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 @Composable
-fun LauncherTheme(content: @Composable () -> Unit) = MaterialTheme(
-    colorScheme = darkColorScheme(
-        primary = Color(0xFFE9ECEF), onPrimary = Color.Black,
-        secondaryContainer = Color(0xFF22262B), onSecondaryContainer = Color(0xFFF2F4F6),
-        background = Color.Black, onBackground = Color(0xFFE9ECEF),
-        surface = Color.Black, onSurface = Color(0xFFE9ECEF),
-        surfaceContainerLow = Color(0xFF0E1012), surfaceContainer = Color(0xFF121417),
-        surfaceContainerHigh = Color(0xFF181B1F), surfaceContainerHighest = Color(0xFF22262B),
-        onSurfaceVariant = Color(0xFF98A1AB), outline = Color(0xFF454C54), outlineVariant = Color(0xFF24282D),
-    ),
-    content = content,
-)
+fun LauncherTheme(colors: ColorScheme = BlackScheme, content: @Composable () -> Unit) = MaterialTheme(colors, content = content)
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LauncherScreen(
     model: LauncherViewModel,
@@ -106,9 +93,8 @@ fun LauncherScreen(
     BackHandler(panel != Panel.Home || model.choosing != null || isDefaultHome) {
         if (model.choosing != null || model.painting || model.placing != null) model.show(panel) else model.leave()
     }
-    val back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val look = model.look
-    // Pages of text keep a black background, so only the hexagon screens show the picture.
+    // Pages of text keep a plain background, so only the hexagon screens show the picture.
     val open = panel == Panel.Home || panel is Panel.Grid || panel == Panel.AllApps
     val backdrop = look.backdrop != Backdrop.Black
 
@@ -121,11 +107,11 @@ fun LauncherScreen(
             SideMenu(panel, model, ::go) { deleting = it }
         },
     ) {
-        Surface(Modifier.fillMaxSize(), color = if (open && look.backdrop == Backdrop.Phone) Color.Transparent else Color.Black) {
+        Surface(Modifier.fillMaxSize(), color = if (open && look.backdrop == Backdrop.Phone) Color.Transparent else MaterialTheme.colorScheme.background) {
             val picture = model.wallpaper
             if (open && look.backdrop == Backdrop.Picture && picture != null) Image(remember(picture) { picture.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             if (open && backdrop) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.dim)))
-            Column { Box(Modifier.weight(1f)) { when (panel) {
+            when (panel) {
                 Panel.Home, is Panel.Grid, Panel.Projects, Panel.Settings -> Column {
                     val grid = panel as? Panel.Grid
                     val workspace = grid?.let { model.workspaces.find { w -> w.id == it.id } }
@@ -135,7 +121,6 @@ fun LauncherScreen(
                         onTitle = { workspace?.let { w -> if (w.tile != null) onOpen(w.tile) else model.show(Panel.NameWorkspace(w.id)) } },
                         painting = model.painting,
                         onPaint = if (grid != null) ({ model.choosing = null; model.placing = null; model.painting = !model.painting }) else null,
-                        onPull = { model.pulled = true },
                     )
                     val rest = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
                     if (grid != null) key(grid.id) {
@@ -152,13 +137,13 @@ fun LauncherScreen(
                         tiles = model.tiles, apps = model.apps, icons = model.icons, choosing = model.choosing,
                         slots = if (look.twoRings) ALL_SLOTS else HOME_SLOTS, backdrop = backdrop,
                         onOpen = onOpen, onAdd = { model.panel = Panel.Add(Spot.Home(it)) }, onChoose = { model.choose(Spot.Home(it)) },
-                        onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, onPull = { model.pulled = true }, modifier = rest,
+                        onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, modifier = rest,
                     ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, look, onSetHome, model::change, model::useWallpaper) }
                     else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, ::openLink) }
                 }
                 is Panel.NameWorkspace -> NamePage(model.workspaces.find { it.id == panel.id }?.name, { model.nameWorkspace(panel.id, it) }, model::leave)
                 Panel.AllApps -> AllApps(
-                    model.apps, model.sort, model::genreOf, model::sortBy, { onOpen(Tile.App(it.key)) }, { appMenu = it }, model::leave,
+                    model.apps, model.sort, backdrop, model::genreOf, model::sortBy, { onOpen(Tile.App(it.key)) }, { appMenu = it }, model::leave,
                 )
                 is Panel.Repository -> ProjectPage(
                     panel.repo, model.projects, model.icons, ::openLink, { to, logo -> model.setProject(panel.repo, to, logo) }, model::leave,
@@ -178,12 +163,11 @@ fun LauncherScreen(
                     if (widget.kind == WidgetKind.Search) SearchPage(widget.data["engine"], { model.leave(); openLink(it) }, model::leave)
                     else TaskPage(widget, { model.updateWidget(panel.spot, it) }, model::leave)
                 }
-            } }
-                if (look.hexButtons && !WindowInsets.isImeVisible) HexNavigation(
-                    panel == Panel.Home, panel == Panel.AllApps, { back?.onBackPressed() }, { model.pulled = false; model.show(Panel.Home) }, { model.pulled = false; model.show(Panel.AllApps) },
-                )
             }
-            PullDown(model.pulled, { model.pulled = false }, ::start, ::say)
+            // Keeps Android's own buttons readable over a picture.
+            if (open && backdrop) Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
+                Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(MaterialTheme.colorScheme.bar(true)))
+            }
         }
     }
 
@@ -244,10 +228,13 @@ private fun NamePage(old: String?, onSave: (String) -> Unit, onBack: () -> Unit)
 
 @Composable
 private fun TopBar(
-    clear: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, painting: Boolean, onPaint: (() -> Unit)?, onPull: () -> Unit,
-) = Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (clear) .45f else 1f)).pullsDown(onPull).statusBarsPadding()) {
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onMenu) { Icon(painterResource(R.drawable.ic_menu), "Menu") }
+    clear: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, painting: Boolean, onPaint: (() -> Unit)?,
+) = Column(Modifier.background(MaterialTheme.colorScheme.bar(clear)).statusBarsPadding()) {
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Filled with the strongest color, so it stands out over any background.
+        FilledIconButton(
+            onMenu, colors = IconButtonDefaults.filledIconButtonColors(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary),
+        ) { Icon(painterResource(R.drawable.ic_menu), "Menu") }
         Box(Modifier.weight(1f)) {
             if (title != null) TextButton(onTitle) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
@@ -257,7 +244,6 @@ private fun TopBar(
                 checkedContainerColor = MaterialTheme.colorScheme.primary, checkedContentColor = MaterialTheme.colorScheme.onPrimary,
             ),
         ) { Icon(painterResource(R.drawable.ic_brush), "Paint hexagons") }
-        IconButton(onPull) { Icon(painterResource(R.drawable.ic_down), "Pull-down menu", Modifier.size(28.dp)) }
     }
     if (!clear) HorizontalDivider()
 }

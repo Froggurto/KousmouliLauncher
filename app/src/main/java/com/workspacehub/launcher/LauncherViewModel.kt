@@ -96,18 +96,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Null until the first read finishes. */
     var apps by mutableStateOf<List<AppEntry>?>(null)
         private set
-    /** How the launcher looks and is steered, from Settings. */
+    /** How the launcher looks, from Settings. */
     var look by mutableStateOf(Look.fromPrefs(prefs))
         private set
     var wallpaper by mutableStateOf<Bitmap?>(null)
         private set
-    /** Whether the pull-down menu is open. */
-    var pulled by mutableStateOf(false)
+    private var pictureTone by mutableStateOf<Tone?>(null)
+    /** The colors of the phone's own wallpaper, while that is the background. */
+    var phoneTone by mutableStateOf<Tone?>(null)
+    /** What the launcher's colors should match, or null over plain black. A background of unknown color counts as dark gray. */
+    val tone get() = when (look.backdrop) {
+        Backdrop.Black -> null
+        Backdrop.Phone -> phoneTone ?: Tone(0f, 0f, 0f)
+        Backdrop.Picture -> pictureTone
+    }
 
     fun change(to: Look) {
+        val same = to.backdrop == look.backdrop && to.picture == look.picture
         look = to
         to.save(prefs)
-        viewModelScope.launch { loadWallpaper() }
+        if (!same) viewModelScope.launch { loadWallpaper() }
     }
 
     fun useWallpaper(picture: Bitmap) {
@@ -125,7 +133,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun loadWallpaper() {
         val name = look.picture.takeIf { look.backdrop == Backdrop.Picture }
-        wallpaper = name?.let { withContext(Dispatchers.IO) { BitmapFactory.decodeFile(File(pictures, it).path) } }
+        val (picture, tone) = withContext(Dispatchers.IO) { name?.let { BitmapFactory.decodeFile(File(pictures, it).path) }.let { it to it?.let(Tone::of) } }
+        wallpaper = picture
+        pictureTone = tone
     }
 
     var sort by mutableStateOf(AppSort.entries.find { it.name == prefs.getString("sort", null) } ?: AppSort.Name)
