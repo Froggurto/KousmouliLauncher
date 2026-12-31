@@ -52,6 +52,8 @@ fun LauncherScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var menuFor by remember { mutableStateOf<Spot?>(null) }
+    var appMenu by remember { mutableStateOf<AppEntry?>(null) }
+    var genreFor by remember { mutableStateOf<AppEntry?>(null) }
     var deleting by remember { mutableStateOf<Workspace?>(null) }
     val panel = model.panel
     fun go(to: Panel) {
@@ -138,7 +140,9 @@ fun LauncherScreen(
                     ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, onSetHome) }
                     else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, ::openLink) }
                 }
-                Panel.AllApps -> AppList("All apps", model.apps, onPick = { onOpen(Tile.App(it.key)) }, onLink = null, onClose = model::leave)
+                Panel.AllApps -> AllApps(
+                    model.apps, model.sort, model::genreOf, model::sortBy, { onOpen(Tile.App(it.key)) }, { appMenu = it }, model::leave,
+                )
                 is Panel.Repository -> ProjectPage(
                     panel.repo, model.projects, model.icons, ::openLink, { to, logo -> model.setProject(panel.repo, to, logo) }, model::leave,
                 )
@@ -176,6 +180,18 @@ fun LauncherScreen(
         if (tile != null) Action("Replace") { model.panel = Panel.Add(spot) }
         Action("Remove") { model.remove(spot) }
         if (tile is Tile.App) Action("App info and uninstall") { onInfo(tile.key) }
+    }
+
+    appMenu?.let { app ->
+        TileMenu(app.label, { appMenu = null }) {
+            MenuAction("Change genre (${model.genreOf(app).title})") { appMenu = null; genreFor = app }
+            MenuAction("App info and uninstall") { appMenu = null; onInfo(app.key) }
+        }
+    }
+    genreFor?.let { app ->
+        TileMenu("Genre for ${app.label}", { genreFor = null }) {
+            for (genre in Genre.entries) MenuAction(genre.title) { genreFor = null; model.setGenre(app, genre) }
+        }
     }
 
     deleting?.let { workspace ->

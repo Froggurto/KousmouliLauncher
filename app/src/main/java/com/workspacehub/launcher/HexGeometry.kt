@@ -68,18 +68,20 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
 
         /** A unit pointy-top hexagon with rounded corners, as points in order around the edge. */
         val outline: List<Offset> = roundCorners(List(6) { Offset(sin(60 * it * RAD), -cos(60 * it * RAD)) })
+        /** The same with fewer points, for small hexagons. */
+        val simpleOutline: List<Offset> = roundCorners(List(6) { Offset(sin(60 * it * RAD), -cos(60 * it * RAD)) }, 3)
     }
 }
 
 /** Replaces each corner of a closed shape with a small curve. */
-fun roundCorners(points: List<Offset>): List<Offset> = buildList {
+fun roundCorners(points: List<Offset>, steps: Int = 6): List<Offset> = buildList {
     val corner = .17f
     for (i in points.indices) {
         val p = points[i]
         val a = p + (points[(i + points.size - 1) % points.size] - p) * corner
         val b = p + (points[(i + 1) % points.size] - p) * corner
-        for (step in 0..6) {
-            val t = step / 6f
+        for (step in 0..steps) {
+            val t = step / steps.toFloat()
             add(a * ((1 - t) * (1 - t)) + p * (2 * t * (1 - t)) + b * (t * t))
         }
     }

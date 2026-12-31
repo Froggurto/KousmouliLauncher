@@ -21,6 +21,9 @@ import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.os.Process
 import android.os.UserHandle
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -233,11 +236,12 @@ class ScreenTest {
         compose.waitForIdle()
         shot("menu")
         press("All apps")
-        wait("Weather")
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Weather").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Search apps").performTextInput("ma")
         compose.waitForIdle()
-        compose.onNodeWithText("Browser").assertDoesNotExist()
-        press("Mail")
+        hexagon("Browser").assertDoesNotExist()
+        shot("all-apps-search")
+        tap("Mail")
         assertEquals("sample.mail", started().component!!.packageName)
     }
 
@@ -528,4 +532,53 @@ class ScreenTest {
         val action = started().action
         assertTrue("$action, was home: $wasHome", action == android.provider.Settings.ACTION_HOME_SETTINGS || action == "android.app.role.action.REQUEST_ROLE")
     }
+
+    private fun manyApps(count: Int): List<AppEntry> {
+        val names = listOf("Bank", "Books", "Browser", "Calculator", "Camera", "Chat", "Chess", "Clock", "Drive", "Email", "Files", "Gallery", "Maps", "Music", "News", "Notes", "Phone", "Podcasts", "Racing", "Shop", "Solitaire", "Taxi", "Translate", "Video", "Wallet", "Weather")
+        return List(count) { i ->
+            val name = names[i * names.size / count]
+            val color = if (i % 4 == 0) Color.rgb(200 + i % 50, 200 + i % 50, 205 + i % 50) else if (i % 9 == 0) Color.rgb(20, 20, 24) else Color.HSVToColor(floatArrayOf(i * 47f % 360, .7f, .85f))
+            AppEntry("many.$i/.Main", "$name ${i + 1}", hexIcon(AdaptiveIconDrawable(ColorDrawable(color), LetterLayer(name.take(1))), 200), Genre.entries[i * 7 % 13])
+        }
+    }
+
+    @Test fun `every app fits on one screen in each order`() {
+        // Real phones hold far more apps than the ten made up above.
+        val apps = manyApps(120)
+        var sort by androidx.compose.runtime.mutableStateOf(AppSort.Name)
+        compose.runOnUiThread { compose.activity.setContentForTest { AllApps(apps, sort, { it.genre }, { sort = it }, {}, {}, {}) } }
+        for (order in AppSort.entries) {
+            press(order.title)
+            val space = compose.onNodeWithTag("honeycomb").fetchSemanticsNode().boundsInRoot
+            val boxes = apps.map { hexagon(it.label).fetchSemanticsNode().boundsInRoot }
+            for (box in boxes) assertTrue("$order $box in $space", box.left >= space.left && box.right <= space.right && box.top >= space.top && box.bottom <= space.bottom)
+            assertEquals("$order", 120, boxes.map { it.center }.distinct().size)
+            shot("all-apps-${order.name.lowercase()}")
+        }
+    }
+
+    @Test fun `sliding shows names, letting go opens, and a long press changes the genre`() {
+        hexagon("Menu").performClick()
+        press("All apps")
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Weather").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        val from = hexagon("Browser").fetchSemanticsNode().boundsInRoot.center
+        val to = hexagon("Notes").fetchSemanticsNode().boundsInRoot.center
+        touch { down(from); moveTo((from + to) / 2f); moveTo(to) }
+        shot("all-apps-sliding")
+        assertNull(started())
+        touch { up() }
+        assertEquals("sample.notes", started().component!!.packageName)
+        model().show(Panel.AllApps)
+        press("Genre")
+        hexagon("Notes").performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Change genre", substring = true).performClick()
+        press("Games")
+        assertEquals(Genre.Games, model().genreOf(model().apps!!.first { it.label == "Notes" }))
+        assertEquals(AppSort.Genre, model().sort)
+    }
 }
+
+private fun MainActivity.setContentForTest(content: @androidx.compose.runtime.Composable () -> Unit) =
+    setContent { LauncherTheme { androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color.Black, content = content) } }

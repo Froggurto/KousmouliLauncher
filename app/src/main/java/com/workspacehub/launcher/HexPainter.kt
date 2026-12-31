@@ -74,8 +74,9 @@ class HexPainter {
      */
     fun block(
         scope: DrawScope, plate: HexPlate, at: Offset, lift: Float, color: Color, picture: HexIcon?,
-        shape: List<Offset> = HexPlate.outline, scale: Float = plate.radius,
+        shape: List<Offset> = HexPlate.outline, scale: Float = plate.radius, glow: Boolean = true,
     ) = with(scope) {
+        val single = shape === HexPlate.outline || shape === HexPlate.simpleOutline
         val r = plate.radius
         val top = topOf(plate, lift)
         val base = ring(plate, at, 0f, shape, scale)
@@ -88,11 +89,13 @@ class HexPainter {
         val low = shape.maxOf { it.y } * scale
 
         // A faint pool of the block's own color on the black around it.
-        val foot = c + plate.project(at.x + (left + right) / 2, at.y + (high + low) / 2 + r * .35f, 0f)
-        val glow = color.copy(alpha = .22f + .12f * lift.coerceIn(0f, 1f))
-        val reach = Offset((right - left) / 2 + r * .6f, (low - high) / 2 + r * .45f)
-        withTransform({ scale(reach.x / reach.y, 1f, foot) }) {
-            drawCircle(Brush.radialGradient(listOf(glow, Color.Transparent), foot, reach.y), reach.y, foot)
+        if (glow) {
+            val foot = c + plate.project(at.x + (left + right) / 2, at.y + (high + low) / 2 + r * .35f, 0f)
+            val pool = color.copy(alpha = .22f + .12f * lift.coerceIn(0f, 1f))
+            val reach = Offset((right - left) / 2 + r * .6f, (low - high) / 2 + r * .45f)
+            withTransform({ scale(reach.x / reach.y, 1f, foot) }) {
+                drawCircle(Brush.radialGradient(listOf(pool, Color.Transparent), foot, reach.y), reach.y, foot)
+            }
         }
 
         // Sides: one thin strip per outline step, lit from the upper left. Very dark icons get
@@ -119,8 +122,8 @@ class HexPainter {
             val x = (w - (right - left) * fit) / 2
             val y = (h - (low - high) * fit) / 2
             // A single hexagon's picture was drawn as a square around it, not cropped to its sides.
-            val sides = if (shape === HexPlate.outline) floatArrayOf(-r, -r, r, r) else floatArrayOf(left, high, right, low)
-            val from = if (shape === HexPlate.outline) floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h) else floatArrayOf(x, y, w - x, y, w - x, h - y, x, h - y)
+            val sides = if (single) floatArrayOf(-r, -r, r, r) else floatArrayOf(left, high, right, low)
+            val from = if (single) floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h) else floatArrayOf(x, y, w - x, y, w - x, h - y, x, h - y)
             val to = listOf(sides[0] to sides[1], sides[2] to sides[1], sides[2] to sides[3], sides[0] to sides[3])
                 .flatMap { (px, py) -> (c + plate.project(at.x + px, at.y + py, top)).let { listOf(it.x, it.y) } }
             matrix.setPolyToPoly(from, 0, to.toFloatArray(), 0, 4)

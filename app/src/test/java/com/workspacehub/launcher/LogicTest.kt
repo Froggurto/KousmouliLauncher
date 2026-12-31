@@ -166,4 +166,42 @@ class LogicTest {
         assertEquals("claude://code/abc", chatLink(" claude://code/abc"))
         assertNull(chatLink("https://example.com"))
     }
+
+    @Test fun `apps always fit, never overlap, and get smaller as there are more`() {
+        var last = Float.MAX_VALUE
+        for (count in listOf(1, 3, 20, 80, 150, 400)) for (parts in listOf(1, 5, 13)) {
+            val keys = List(count) { "$it" }
+            val groups = if (parts == 1) listOf(null to keys) else keys.groupBy { it.toInt() % parts }.map { "Group ${it.key}" to it.value }
+            for ((w, h) in listOf(1100f to 1900f, 1900f to 700f)) {
+                val made = layoutApps(groups, w, h, 140f, 60f)
+                assertEquals(count, made.places.size)
+                assertTrue("$count in $parts: ${made.radius}", made.radius > 10)
+                val r = made.radius
+                for (p in made.places.values) assertTrue("$count in $parts: $p, $r", kotlin.math.abs(p.x) + r * .86f <= w / 2 + 1 && kotlin.math.abs(p.y) + r <= h / 2 + 1)
+                val all = made.places.values.toList()
+                for (i in all.indices) for (j in 0 until i) assertTrue((all[i] - all[j]).getDistance() > r * 1.73f)
+                if (parts == 1 && w < h) { assertTrue(r <= last); last = r }
+            }
+        }
+    }
+
+    @Test fun `colors fall in the group you'd expect`() {
+        val expected = mapOf(
+            0xFFFFFF to Shade.White, 0xDADCE0 to Shade.White, 0x808488 to Shade.Gray, 0x101114 to Shade.Black, 0xE53935 to Shade.Red, 0xFB8C00 to Shade.Orange,
+            0xFDD835 to Shade.Yellow, 0x25D366 to Shade.Green, 0x00ACC1 to Shade.Teal, 0x1877F2 to Shade.Blue, 0x7E57C2 to Shade.Purple, 0xE91E9C to Shade.Pink,
+        )
+        for ((color, shade) in expected) assertEquals(color.toString(16), shade, shadeOf(color))
+    }
+
+    @Test fun `genres come from the app, then from its name`() {
+        fun genre(name: String, category: Int = -1, system: Boolean = false) = genreOf(category, false, system, name)
+        assertEquals(Genre.Games, genre("com.bank.of.fun", android.content.pm.ApplicationInfo.CATEGORY_GAME))
+        val named = mapOf(
+            "com.whatsapp" to Genre.Social, "com.google.android.youtube" to Genre.Video, "com.google.android.apps.maps" to Genre.Travel, "com.google.android.gm" to Genre.Work,
+            "com.revolut.revolut" to Genre.Money, "com.android.vending" to Genre.Shopping, "com.google.android.apps.photos" to Genre.Photos, "com.spotify.music" to Genre.Music,
+            "com.android.chrome" to Genre.Tools, "com.adobe.photoshop" to Genre.Photos, "com.example.thing" to Genre.Other,
+        )
+        for ((name, genre) in named) assertEquals(name, genre, genre(name))
+        assertEquals(Genre.Tools, genre("com.example.thing", system = true))
+    }
 }

@@ -87,6 +87,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Null until the first read finishes. */
     var apps by mutableStateOf<List<AppEntry>?>(null)
         private set
+    var sort by mutableStateOf(AppSort.entries.find { it.name == prefs.getString("sort", null) } ?: AppSort.Name)
+        private set
+    /** Genres you chose yourself, by app key. */
+    private val genres = mutableStateMapOf<String, Genre>().also { all ->
+        for ((key, name) in prefs.all) if (key.startsWith("genre.")) Genre.entries.find { it.name == name }?.let { all[key.removePrefix("genre.")] = it }
+    }
     var panel by mutableStateOf<Panel>(Panel.Home)
     var choosing by mutableStateOf<Choosing?>(null)
     var painting by mutableStateOf(false)
@@ -109,6 +115,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         installed.registerCallback(changes)
         dropUnusedPictures()
         reload()
+    }
+
+    fun sortBy(to: AppSort) {
+        sort = to
+        prefs.edit().putString("sort", to.name).apply()
+    }
+
+    fun genreOf(app: AppEntry) = genres[app.key] ?: app.genre
+
+    fun setGenre(app: AppEntry, to: Genre) {
+        genres[app.key] = to
+        prefs.edit().putString("genre.${app.key}", to.name).apply()
     }
 
     fun grid(id: String): Field = grids[id] ?: Field()

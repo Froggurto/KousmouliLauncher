@@ -2,6 +2,7 @@ package com.workspacehub.launcher
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -18,11 +19,14 @@ import java.text.Normalizer
 import java.util.Locale
 
 @Immutable
-data class AppEntry(val key: String, val label: String, val icon: HexIcon? = null)
+data class AppEntry(val key: String, val label: String, val icon: HexIcon? = null, val genre: Genre = Genre.Other)
 
 /** An icon redrawn as a square that fills a hexagon edge to edge, and its main color. */
 @Immutable
-class HexIcon(val bitmap: Bitmap, val color: Color)
+class HexIcon(val bitmap: Bitmap, val color: Color) {
+    /** The color group it is sorted under. */
+    val shade by lazy { mainShade(bitmap) }
+}
 
 /** Lower-cases and drops accents, so "cafe" finds "Café" and "αθηνα" finds "Αθήνα". */
 private fun fold(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD)
@@ -98,12 +102,17 @@ class InstalledApps(private val context: Context) {
         val collator = Collator.getInstance()
         val found = service.getActivityList(null, user)
             .filter { it.componentName.packageName != context.packageName }
-            .map { it to AppEntry(it.componentName.flattenToString(), it.label.toString()) }
+            .map { it to AppEntry(it.componentName.flattenToString(), it.label.toString(), genre = genre(it.applicationInfo)) }
             .sortedWith { a, b -> collator.compare(a.second.label, b.second.label) }
         emit(found.map { it.second })
         val size = (LIST_ICON_DP * density).toInt()
-        emit(found.map { (info, app) -> app.copy(icon = runCatching { hexIcon(info.getIcon(0), size) }.getOrNull()) })
+        emit(found.map { (info, app) -> app.copy(icon = runCatching { hexIcon(info.getIcon(DisplayMetrics.DENSITY_XXHIGH), size).also { it.shade } }.getOrNull()) })
     }
+
+    @Suppress("DEPRECATION") // Older games only set this flag.
+    private fun genre(info: ApplicationInfo) = genreOf(
+        info.category, info.flags and ApplicationInfo.FLAG_IS_GAME != 0, info.flags and ApplicationInfo.FLAG_SYSTEM != 0, info.packageName,
+    )
 
     /** A sharp icon for the home screen, or null if the app is gone. */
     fun largeIcon(key: String): HexIcon? = runCatching {
@@ -124,7 +133,7 @@ class InstalledApps(private val context: Context) {
     fun unregisterCallback(callback: LauncherApps.Callback) = service.unregisterCallback(callback)
 
     private companion object {
-        const val LIST_ICON_DP = 48
+        const val LIST_ICON_DP = 80
         const val HOME_ICON_DP = 120
     }
 }
