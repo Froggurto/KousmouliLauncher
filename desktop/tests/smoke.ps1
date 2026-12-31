@@ -41,7 +41,8 @@ function Show-Stack { Stack | ForEach-Object { "  $([W]::Name($_)) | $([W]::Titl
 
 "Windows: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version), Explorer running: $([bool](Get-Process explorer -ErrorAction SilentlyContinue))"
 # The test machine shows a warning of its own that would cover the screen.
-Stack | Where-Object { [W]::Title($_) -eq 'System Properties' } | ForEach-Object { [W]::PostMessage($_, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
+function Clear-Warnings { 1..3 | ForEach-Object { Stack | Where-Object { [W]::Title($_) -in 'System Properties', 'Performance Options' } | ForEach-Object { [W]::PostMessage($_, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }; Start-Sleep 1 } }
+Clear-Warnings
 $log = "$env:APPDATA\WorkspaceHub\log.txt"
 $app = Start-Process $Exe -PassThru
 for ($i = 0; $i -lt 40 -and -not ((Test-Path $log) -and (Select-String -Quiet 'Found' $log)); $i++) { Start-Sleep 1 }
@@ -102,7 +103,8 @@ Remove-Item $log
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $app = Start-Process $Exe -PassThru
 for ($i = 0; $i -lt 40 -and -not ((Test-Path $log) -and (Select-String -Quiet 'Found' $log)); $i++) { Start-Sleep 1 }
-[W]::SetCursorPos(480, 300); Start-Sleep 2; Shot 'windows-8-wallpaper'
+Clear-Warnings
+[W]::SetCursorPos(466, 255); Start-Sleep 2; Shot 'windows-8-wallpaper'
 $was = (Get-Process).Count; [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 7
 Shot 'windows-9-opened-app'
 "After clicking an app, front to back:"; Show-Stack
