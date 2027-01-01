@@ -315,7 +315,7 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
     add(SettingsPart.Home, "Opening animation", "How the home tab appears", "animation random float roll drop pop entrance") {
         Block("How the home tab appears", "Touching the screen finishes it at once.") { ShowChoice(look.showHome, "on the home tab") { onLook(look.copy(showHome = it)) } }
     }
-    add(SettingsPart.Home, "Opening animation", "Again after an app", "animation return back") { Toggle("Again after an app", "Also when you come back from an app, not only from another page.", look.showAgain, 20.dp) { onLook(look.copy(showAgain = it)) } }
+    add(SettingsPart.Home, "Opening animation", "Move when an app closes", "animation return back again") { Toggle("Move when an app closes", "They are there at once, and grow into place very quickly.", look.showAgain, 20.dp) { onLook(look.copy(showAgain = it)) } }
 
     val disk = look.disk
     fun disk(change: DiskLook.() -> DiskLook) = onLook(look.copy(disk = disk.change()))

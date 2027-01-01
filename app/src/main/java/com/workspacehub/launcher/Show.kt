@@ -30,7 +30,9 @@ data class Show(
         val PACE = 0f..250f
         val EACH = 120f..1_500f
         val MOST = 300f..6_000f
-        val home = Show(Entrance.Float, Turns.Random, 60f, 620f, 1_500f)
+        val home = Show(Entrance.Float, Turns.Random, 20f, 260f, 400f)
+        /** What [home] was in 0.14.0, where it took too long. */
+        val slowHome = Show(Entrance.Float, Turns.Random, 60f, 620f, 1_500f)
         val apps = Show(Entrance.Roll, Turns.Clockwise)
         val folder = Show(Entrance.Roll, Turns.Clockwise, 55f, 420f, 1_200f)
 

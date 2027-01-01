@@ -63,8 +63,8 @@ data class Look(
     val swipe: Float = 1f,
     /** Whether sliding over hexagons and letting go opens one, on the home tab and in All apps. Otherwise only a tap does. */
     val slideHome: Boolean = true, val slideApps: Boolean = true,
-    /** How hexagons come in, and whether those of the home tab do so again when you come back from an app. */
-    val showHome: Show = Show.home, val showApps: Show = Show.apps, val showFolder: Show = Show.folder, val showAgain: Boolean = true,
+    /** How hexagons come in, and whether those of the home tab move a little when you come back from an app. */
+    val showHome: Show = Show.home, val showApps: Show = Show.apps, val showFolder: Show = Show.folder, val showAgain: Boolean = false,
     val disk: DiskLook = DiskLook(),
     /** How solid pages and the tabs on them are, from 0 to 1, and how round those tabs are and how thick their edge is, in dp. */
     val pageSolid: Float = 1f, val cardSolid: Float = 1f, val cardRound: Float = 22f, val cardEdge: Float = 0f,
@@ -101,7 +101,7 @@ data class Look(
         "clock" to clock, "clockSize" to clockSize, "clockAt" to clockAt, "clockSide" to clockSide.name, "clockColor" to clockColor?.toString(), "clockFont" to clockFont, "clockDate" to clockDate, "clockEvent" to clockEvent,
     ) + Area.entries.associate { "area.$it" to areas[it]?.toString() } + Gesture.entries.associate { "gesture.$it" to gestures[it] } + feel.toMap() +
         (0..HOME_RINGS).flatMap { listOf("ring.$it.size" to ringSize[it], "ring.$it.gap" to ringGap[it]) } + showHome.toMap("show.home") + showApps.toMap("show.apps") + showFolder.toMap("show.folder") + disk.toMap() +
-        mapOf("swipe" to swipe, "slideHome" to slideHome, "slideApps" to slideApps, "showAgain" to showAgain, "pageSolid" to pageSolid, "cardSolid" to cardSolid, "cardRound" to cardRound, "cardEdge" to cardEdge, "cardTint" to cardTint)
+        mapOf("swipe" to swipe, "slideHome" to slideHome, "slideApps" to slideApps, "again" to showAgain, "pageSolid" to pageSolid, "cardSolid" to cardSolid, "cardRound" to cardRound, "cardEdge" to cardEdge, "cardTint" to cardTint)
 
     fun save(prefs: SharedPreferences) = prefs.edit().apply {
         for ((name, value) in toMap()) "look.$name".let { key ->
@@ -145,8 +145,8 @@ data class Look(
                 LogoPaint.entries.find { it.name == text("logos") } ?: base.logos, Blend.read(text("logoBlend")), yes("shaded", base.shaded), all("logosOnly"),
                 yes("menuGrid", base.menuGrid), all("folded").orEmpty(), Feel.read(map), number("glassBlur", base.glassBlur, 0f..1f), number("glassBend", base.glassBend, 0f..1f), Gesture.entries.mapNotNull { gesture -> text("gesture.$gesture")?.let { gesture to it } }.toMap(),
                 // In 0.13 one switch was for everywhere, and turning it off brought apps to the middle instead.
-                number("swipe", base.swipe, SWIPE), yes("slideHome", yes("slide", base.slideHome)), yes("slideApps", yes("slide", base.slideApps)), Show.read(map, "show.home", base.showHome), Show.read(map, "show.apps", base.showApps), Show.read(map, "show.folder", base.showFolder),
-                yes("showAgain", base.showAgain), DiskLook.read(map), number("pageSolid", base.pageSolid, 0f..1f), number("cardSolid", base.cardSolid, 0f..1f), number("cardRound", base.cardRound, CARD_ROUND), number("cardEdge", base.cardEdge, CARD_EDGE), yes("cardTint", base.cardTint),
+                number("swipe", base.swipe, SWIPE), yes("slideHome", yes("slide", base.slideHome)), yes("slideApps", yes("slide", base.slideApps)), Show.read(map, "show.home", base.showHome).let { if (it == Show.slowHome) base.showHome else it }, Show.read(map, "show.apps", base.showApps), Show.read(map, "show.folder", base.showFolder),
+                /* "showAgain" in 0.14.0 was on without anyone choosing it. */ yes("again", base.showAgain), DiskLook.read(map), number("pageSolid", base.pageSolid, 0f..1f), number("cardSolid", base.cardSolid, 0f..1f), number("cardRound", base.cardRound, CARD_ROUND), number("cardEdge", base.cardEdge, CARD_EDGE), yes("cardTint", base.cardTint),
                 yes("centered", base.centered), yes("snap", base.snap) || "slideHome" !in map && !yes("slide", true), yes("hiding", base.hiding), number("hideZone", base.hideZone, 60f..500f),
                 number("showBlur", base.showBlur, 0f..1f), number("hideBlur", base.hideBlur, 0f..1f), number("hideDim", base.hideDim, 0f..1f), yes("lock", base.lock), yes("lockAsk", base.lockAsk),
                 yes("clock", base.clock), number("clockSize", base.clockSize, .5f..1.8f), number("clockAt", base.clockAt, 0f..1f), ClockSide.entries.find { it.name == text("clockSide") } ?: base.clockSide,
