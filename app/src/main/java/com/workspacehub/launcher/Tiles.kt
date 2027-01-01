@@ -11,7 +11,7 @@ const val CLAY = 0xFFC96F4E.toInt()
 const val PROJECT_LINK = "workspacehub:project/"
 
 /** What an icon is stored under, or null without one. Icons from the library, whose names start with @, are kept apart for each [url] so that each can have its own look. */
-fun iconKeyOf(icon: String?, url: String) = when { icon == null -> null; icon.startsWith("@") -> "glyph:${icon.drop(1)}#$url"; else -> "file:$icon" }
+fun iconKeyOf(icon: String?, url: String) = when { icon == null -> null; icon.startsWith("app:") -> icon.drop(4); icon.startsWith("@") -> "glyph:${icon.drop(1)}#$url"; else -> "file:$icon" }
 
 /** Something a hexagon can hold. */
 sealed interface Tile {

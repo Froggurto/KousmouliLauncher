@@ -1,5 +1,10 @@
 package com.workspacehub.launcher
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import android.app.Activity
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
@@ -109,6 +114,9 @@ class PhoneWidgets(private val context: Context) {
             (info.minWidth / density).toInt(), (info.minHeight / density).toInt(),
         )
     }.sortedWith(compareBy({ it.app.lowercase() }, { it.title.lowercase() }))
+
+    /** Whether an app offers any. */
+    fun any(app: String) = runCatching { manager.installedProviders.any { it.provider.packageName == app } }.getOrDefault(false)
 
     fun preview(widget: PhoneWidget): Bitmap? = runCatching {
         val picture = widget.info.loadPreviewImage(context, DisplayMetrics.DENSITY_XHIGH) ?: widget.info.loadIcon(context, DisplayMetrics.DENSITY_XHIGH)
@@ -291,4 +299,28 @@ fun PhoneWidgetList(widgets: PhoneWidgets, onPick: (PhoneWidget) -> Unit, onBack
             if (shown.isEmpty()) item { Text(if (all == null) "Reading your widgets…" else if (query.isBlank()) "No app on this phone offers a widget." else "No widget matches “${query.trim()}”.", Modifier.padding(8.dp), colors.onSurfaceVariant) }
         }
     }
+}
+
+/** The widgets that the app with this package offers, in a row along the bottom. */
+@Composable
+fun WidgetOffer(app: String, name: String, widgets: PhoneWidgets, onPick: (PhoneWidget) -> Unit, onClose: () -> Unit) {
+    val all by produceState(emptyList<PhoneWidget>(), app) { value = withContext(Dispatchers.IO) { runCatching { widgets.all().filter { it.info.provider.packageName == app } }.getOrDefault(emptyList()) } }
+    val colors = MaterialTheme.colorScheme
+    RisingBar(all.takeIf { it.isNotEmpty() }, Modifier.fillMaxWidth()) { list -> androidx.compose.material3.Surface(color = colors.surfaceContainerLow, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+        Column(Modifier.navigationBarsPadding().padding(vertical = 12.dp)) {
+            Row(Modifier.padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Put $name's widgets around it", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                androidx.compose.material3.TextButton(onClose) { Text("Done") }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(10.dp)) {
+                for (widget in list) androidx.compose.runtime.key(widget.info.provider) {
+                    val picture by produceState<Bitmap?>(null, widget) { value = withContext(Dispatchers.IO) { widgets.preview(widget) } }
+                    Column(Modifier.width(150.dp).clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainerHigh).clickable(role = Role.Button) { onPick(widget) }.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                        Box(Modifier.height(92.dp).fillMaxWidth(), Alignment.Center) { picture?.let { Image(remember(it) { it.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } }
+                        Text(widget.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    } }
 }

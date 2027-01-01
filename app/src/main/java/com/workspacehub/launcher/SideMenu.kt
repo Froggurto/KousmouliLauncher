@@ -77,7 +77,9 @@ fun SideMenu(panel: Panel, model: LauncherViewModel, go: (Panel) -> Unit, onDele
             val quiet = MaterialTheme.colorScheme.onSurfaceVariant
             @Composable fun Face(workspace: Workspace, tint: Color, size: Int) {
                 val tile = workspace.tile
-                if (workspace.icon == null && tile != null) HexBadge(tile.iconKey?.let(model.icons::get), workspace.name, (tile as? Tile.Link)?.color ?: Blend(SLATE), size)
+                val face = workspace.face
+                if (face != null) HexBadge(model.icons[face], workspace.name, Blend(SLATE), size)
+                else if (workspace.icon == null && tile != null) HexBadge(tile.iconKey?.let(model.icons::get), workspace.name, (tile as? Tile.Link)?.color ?: Blend(SLATE), size)
                 else Glyphs.find(Place.of(workspace).glyph)?.let { GlyphIcon(it, (size * .86f).dp, tint) }
             }
             /** A card with a heading that folds it away. */
@@ -107,7 +109,7 @@ fun SideMenu(panel: Panel, model: LauncherViewModel, go: (Panel) -> Unit, onDele
                         if (workspace == null) Hexagon("New workspace", false, { go(Panel.NameWorkspace(null)) }) { tint -> Glyphs.find("plus")?.let { GlyphIcon(it, 30.dp, tint) } }
                         else Box {
                             var menu by remember { mutableStateOf(false) }
-                            Hexagon(workspace.name, panel == Panel.Grid(workspace.id), { go(Panel.Grid(workspace.id)) }, { menu = true }, model.colorOf(workspace)) { Face(workspace, it, if (workspace.icon == null && workspace.tile != null) 66 else 36) }
+                            Hexagon(workspace.name, panel == Panel.Grid(workspace.id), { go(Panel.Grid(workspace.id)) }, { menu = true }, model.colorOf(workspace)) { Face(workspace, it, if (workspace.face != null || workspace.icon == null && workspace.tile != null) 66 else 36) }
                             val at = model.workspaces.indexOf(workspace)
                             DropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem({ Text("Edit") }, { menu = false; go(Panel.NameWorkspace(workspace.id)) })

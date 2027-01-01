@@ -41,7 +41,9 @@ val LocalGlass = staticCompositionLocalOf { Glass() }
 fun rememberGlass(look: Look, picture: Bitmap?): Glass {
     val plain = Glass(null, if (look.backdrop == Backdrop.Phone) Color.Black.copy(alpha = .6f) else Color.Black, look.glassBend)
     if (look.backdrop != Backdrop.Picture || picture == null) return plain
-    val blurred by produceState<Bitmap?>(null, picture, look.glassBlur, look.dim) { value = withContext(Dispatchers.Default) { runCatching { frosted(picture, look.glassBlur, look.dim) }.getOrNull() } }
+    // Never sharper than the background itself.
+    val blur = maxOf(look.glassBlur, look.showBlur)
+    val blurred by produceState<Bitmap?>(null, picture, blur, look.dim) { value = withContext(Dispatchers.Default) { runCatching { frosted(picture, blur, look.dim) }.getOrNull() } }
     return remember(blurred, look.glassBend) { blurred?.let { Glass(it, mainColor(it), look.glassBend) } ?: plain }
 }
 

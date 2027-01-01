@@ -247,7 +247,7 @@ class ScreenTest : PhoneTest() {
         shot("tile-menu")
         press("Give it a workspace")
         assertEquals(Panel.Grid("ws:" + model().tiles.slots[3]!!.iconKey), model().panel)
-        addToGrid(Cell(0, 0), "Notes")
+        addToGrid(Cell(0, 1), "Notes")
         hexagon("Menu").performClick()
         compose.waitForIdle()
         shot("menu-workspaces")

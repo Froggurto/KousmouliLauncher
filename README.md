@@ -4,7 +4,7 @@ A native home screen made of hexagons. Kotlin and Jetpack Compose, Android 8 or 
 
 ## Install on a phone
 
-1. Get `WorkspaceHub-0.12.0.apk` onto the phone and open it.
+1. Get `WorkspaceHub-0.13.0.apk` onto the phone and open it.
 2. If Android asks, allow installs from the app you opened it with, then tap Install.
 3. Open WorkspaceHub, then use the menu (top left) > Settings and switch on "Use as my home screen".
 

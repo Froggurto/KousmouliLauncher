@@ -58,6 +58,19 @@ data class Look(
     val glassBlur: Float = .5f, val glassBend: Float = .5f,
     /** What each gesture on the home tab does, as in [Deed.id], for those that don't do the usual. */
     val gestures: Map<Gesture, String> = emptyMap(),
+    /** Whether workspaces stay in the middle like the home tab, unless one says otherwise. */
+    val centered: Boolean = false,
+    /** Whether letting go over an app opens it, and whether the app under a resting finger comes to the middle. */
+    val slide: Boolean = true, val snap: Boolean = false,
+    /** Whether pulling down hides everything, and how far down the screen that can start, in dp below the status bar. */
+    val hiding: Boolean = true, val hideZone: Float = 130f,
+    /** How blurred the background picture is with the icons there and with them gone, and how dark it is then. */
+    val showBlur: Float = 0f, val hideBlur: Float = 0f, val hideDim: Float = 0f,
+    /** Whether there is a lock to pull down while everything is hidden, and whether it asks for the phone's fingerprint or PIN. */
+    val lock: Boolean = true, val lockAsk: Boolean = false,
+    /** The clock while everything is hidden: its size, place from 0 at the top to 1, color (null for white), font (null for the usual) and what else it says. */
+    val clock: Boolean = false, val clockSize: Float = 1f, val clockAt: Float = .12f, val clockSide: ClockSide = ClockSide.Middle, val clockColor: Blend? = null, val clockFont: String? = null,
+    val clockDate: Boolean = true, val clockEvent: Boolean = false,
 ) {
     fun fill(area: Area) = areas[area] ?: Fill()
 
@@ -66,6 +79,8 @@ data class Look(
         "backdrop" to backdrop.name, "picture" to picture, "dim" to dim, "twoRings" to twoRings, "tint" to tint, "theme" to theme?.toString(), "shine" to shine, "symbols" to symbols, "symbolLook" to symbolLook.name,
         "stay" to stay, "behind" to behind, "autoWorkspace" to autoWorkspace, "watch" to watch, "vibrancy" to vibrancy, "flow" to flow, "appsOnly" to appsOnly, "font" to font, "textSize" to textSize, "draw" to draw.name, "line" to line,
         "weight" to weight, "logos" to logos.name, "logoBlend" to logoBlend?.toString(), "shaded" to shaded, "logosOnly" to logosOnly, "menuGrid" to menuGrid, "folded" to folded, "glassBlur" to glassBlur, "glassBend" to glassBend,
+        "centered" to centered, "slide" to slide, "snap" to snap, "hiding" to hiding, "hideZone" to hideZone, "showBlur" to showBlur, "hideBlur" to hideBlur, "hideDim" to hideDim, "lock" to lock, "lockAsk" to lockAsk,
+        "clock" to clock, "clockSize" to clockSize, "clockAt" to clockAt, "clockSide" to clockSide.name, "clockColor" to clockColor?.toString(), "clockFont" to clockFont, "clockDate" to clockDate, "clockEvent" to clockEvent,
     ) + Area.entries.associate { "area.$it" to areas[it]?.toString() } + Gesture.entries.associate { "gesture.$it" to gestures[it] } + feel.toMap()
 
     fun save(prefs: SharedPreferences) = prefs.edit().apply {
@@ -100,6 +115,10 @@ data class Look(
                 SymbolDraw.entries.find { it.name == text("draw") } ?: base.draw, number("line", base.line, 1f..3f), number("weight", base.weight, -1f..1f),
                 LogoPaint.entries.find { it.name == text("logos") } ?: base.logos, Blend.read(text("logoBlend")), yes("shaded", base.shaded), all("logosOnly"),
                 yes("menuGrid", base.menuGrid), all("folded").orEmpty(), Feel.read(map), number("glassBlur", base.glassBlur, 0f..1f), number("glassBend", base.glassBend, 0f..1f), Gesture.entries.mapNotNull { gesture -> text("gesture.$gesture")?.let { gesture to it } }.toMap(),
+                yes("centered", base.centered), yes("slide", base.slide), yes("snap", base.snap), yes("hiding", base.hiding), number("hideZone", base.hideZone, 60f..500f),
+                number("showBlur", base.showBlur, 0f..1f), number("hideBlur", base.hideBlur, 0f..1f), number("hideDim", base.hideDim, 0f..1f), yes("lock", base.lock), yes("lockAsk", base.lockAsk),
+                yes("clock", base.clock), number("clockSize", base.clockSize, .5f..1.8f), number("clockAt", base.clockAt, 0f..1f), ClockSide.entries.find { it.name == text("clockSide") } ?: base.clockSide,
+                Blend.read(text("clockColor")), text("clockFont"), yes("clockDate", base.clockDate), yes("clockEvent", base.clockEvent),
             )
         }
     }

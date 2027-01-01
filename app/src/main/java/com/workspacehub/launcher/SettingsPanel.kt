@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -54,6 +55,7 @@ enum class SettingsPart(val title: String, val about: String, val glyph: String,
     Icons("Icons", "Logo colors, thickness and backgrounds", "hexagons", 0xFFE5774B),
     Feel("Shape and movement", "Size, spacing, height, tilt and speed", "adjustments", 0xFFE0A83A),
     Home("Home screen and menu", "Second ring, gestures and the side menu", "home", 0xFF2F8FE0),
+    Rest("Hide everything", "Pull down for only the background, with a clock and a lock", "eye-off", 0xFF5C6FD6),
     Apps("Opening apps", "Workspaces behind apps, hidden and locked apps", "rocket", 0xFF2FA866),
     People("Contacts", "Their pictures", "users", 0xFFC94F8D),
     Help("Help", "Freezes, the crash log and version", "tools", 0xFF35A9C9),
@@ -69,7 +71,7 @@ private class Setting(val part: SettingsPart, val group: String, val title: Stri
 /** What Settings can do besides changing the [Look]. */
 class SettingsActions(
     val home: (Boolean) -> Unit = {}, val background: (Picked) -> Unit = {}, val theme: () -> Unit = {}, val font: () -> Unit = {}, val icons: () -> Unit = {}, val troubles: () -> Unit = {}, val faces: () -> Unit = {},
-    val presets: () -> Unit = {}, val safe: () -> Unit = {}, val model: LauncherViewModel? = null, val unlocked: (String, () -> Unit) -> Unit = { _, run -> run() }, val palettes: () -> Unit = {},
+    val presets: () -> Unit = {}, val safe: () -> Unit = {}, val model: LauncherViewModel? = null, val unlocked: (String, () -> Unit) -> Unit = { _, run -> run() }, val palettes: () -> Unit = {}, val calendar: () -> Unit = {},
 )
 
 /** The front page of Settings, or one [part] of it. [samples] are icons now in use, to show what a change does. */
@@ -229,6 +231,46 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
         measure("Movement", "Speed of pages and menus", "animation fast slow instant", speed, Feel.SPEED, Steps.speed) { copy(speed = it) }
     }
 
+    add(SettingsPart.Feel, "Under your finger", "Slide to open", "hold hover release let go tap") { Toggle("Slide to open", "Touch the screen, slide onto an app and let go to open it. When this is off, that only brings the app to the middle, and a tap opens it.", look.slide, 20.dp) { onLook(look.copy(slide = it)) } }
+    add(SettingsPart.Feel, "Under your finger", "Bring the app under your finger to the middle", "snap center follow hover") { Toggle("Bring the app under your finger to the middle", "When your finger rests on an app for a moment while sliding.", look.snap, 20.dp) { onLook(look.copy(snap = it)) } }
+
+    run {
+        val page = SettingsPart.Rest
+        add(page, "Hiding", "Pull down to hide everything", "clean background enjoy shelf") { Toggle("Pull down to hide everything", "From just below the status bar. Swipe up anywhere to bring it all back.", look.hiding, 20.dp) { onLook(look.copy(hiding = it)) } }
+        if (look.hiding) add(page, "Hiding", "Where the pull can start", "height zone distance top") { Block("Where the pull can start", "How far below the status bar. Further down, a swipe does what you chose for it.") { Measure("Down to", look.hideZone, 60f..500f, Steps.zone, "Where the pull can start", { "${it.roundToInt()} dp" }) { onLook(look.copy(hideZone = (it / 10).roundToInt() * 10f)) } } }
+        if (model != null) add(page, "Hiding", "Try it", "") { Link("Try it now", "Hides everything until you swipe up.", "eye-off", 0xFF5C6FD6) { model.rest(true) } }
+        add(page, "Background", "Blur of the background", "blurry sharp focus dim darken") {
+            Block("Blur of the background", if (look.backdrop == Backdrop.Picture) null else "For a picture you choose in Look. Android doesn't let WorkspaceHub read the phone's own wallpaper.") {
+                if (look.backdrop == Backdrop.Picture) {
+                    Measure("With the icons there", look.showBlur, 0f..1f, Steps.glass) { onLook(look.copy(showBlur = (it * 20).roundToInt() / 20f)) }
+                    Measure("With everything hidden", look.hideBlur, 0f..1f, Steps.glass) { onLook(look.copy(hideBlur = (it * 20).roundToInt() / 20f)) }
+                }
+                if (look.backdrop != Backdrop.Black) Measure("Darken it while hidden", look.hideDim, 0f..(.85f), Steps.dim) { onLook(look.copy(hideDim = (it * 20).roundToInt() / 20f)) }
+            }
+        }
+        add(page, "Lock", "A lock to pull down", "secure child keep hidden") { Toggle("A lock to pull down", "Pull down again while everything is hidden and press the hexagon. Until you do that again, nothing comes back. This only locks WorkspaceHub, not your phone.", look.lock, 20.dp) { onLook(look.copy(lock = it)) } }
+        if (look.lock) add(page, "Lock", "Ask for your fingerprint or PIN", "security password unlock") { Toggle("Ask for your fingerprint or PIN", "Before it unlocks.", look.lockAsk, 20.dp) { onLook(look.copy(lockAsk = it)) } }
+        add(page, "Clock", "Show the time", "clock lock screen text") { Toggle("Show the time", "In plain large numbers, while everything is hidden. It moves a little every minute to protect the screen.", look.clock, 20.dp) { onLook(look.copy(clock = it)) } }
+        if (look.clock) {
+            add(page, "Clock", "Look of the clock", "font size place color position") {
+                val fonts = listOf(FontChoice("Same as everywhere", null)) + Fonts.own
+                val faces = remember { fonts.associateWith { Fonts.family(context, it.key) } }
+                Block("Look of the clock") {
+                    Box(Modifier.fillMaxWidth().height(210.dp).clip(CardShape).background(Brush.linearGradient(listOf(Color(0xFF25304A), Color(0xFF6A4A63))))) { RestClock(look.copy(clockAt = .5f, clockSize = look.clockSize.coerceAtMost(1f), clockEvent = false), true) }
+                    Measure("Size", look.clockSize, .5f..1.8f, Steps.clock, "Size of the clock") { onLook(look.copy(clockSize = (it * 20).roundToInt() / 20f)) }
+                    Measure("Height", look.clockAt, 0f..1f, Steps.place, "Height of the clock") { onLook(look.copy(clockAt = (it * 50).roundToInt() / 50f)) }
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                        Pick("Side", ClockSide.entries, look.clockSide, { it.title }, Modifier.weight(1f)) { onLook(look.copy(clockSide = it)) }
+                        Pick("Clock font", fonts, fonts.find { it.key == look.clockFont }, { it.title }, Modifier.weight(1f), lead = { Text("12", fontFamily = faces[it]) }) { onLook(look.copy(clockFont = it.key)) }
+                    }
+                    BlendChoice(look.clockColor, Blend(-1), null, "Clock: ", "Color of the clock", autoName = "White") { onLook(look.copy(clockColor = it)) }
+                }
+            }
+            add(page, "Clock", "Show the date", "day month") { Toggle("Show the date", "Under the time.", look.clockDate, 20.dp) { onLook(look.copy(clockDate = it)) } }
+            add(page, "Clock", "Show what is next in your calendar", "event appointment") { Toggle("Show what is next in your calendar", "Within a week. Android asks whether WorkspaceHub may read your calendar.", look.clockEvent, 20.dp) { on -> if (on) actions.calendar(); onLook(look.copy(clockEvent = on)) } }
+        }
+    }
+
     for (gesture in Gesture.entries) add(SettingsPart.Home, "Gestures on the home tab", gesture.title, "swipe gesture tap double notification search") {
         var picking by remember { mutableStateOf(false) }
         val now = look.deed(gesture)
@@ -241,11 +283,12 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
     add(SettingsPart.Home, "Hexagons", "Use as my home screen", "default launcher") { Toggle("Use as my home screen", "What the Home button opens.", isDefaultHome, 20.dp, onChange = actions.home) }
     add(SettingsPart.Home, "Hexagons", "Second ring on the home tab", "more hexagons bigger") { Toggle("Second ring on the home tab", "Twelve more hexagons around the first six. What you put there is kept if you turn this off.", look.twoRings, 20.dp) { onLook(look.copy(twoRings = it)) } }
     add(SettingsPart.Home, "Hexagons", "Shine on hexagons", "light edge 3d") { Toggle("Shine on hexagons", "A line of light along the edge of each hexagon.", look.shine, 20.dp) { onLook(look.copy(shine = it)) } }
+    add(SettingsPart.Home, "Workspaces", "Keep workspaces centered", "move pan drag fixed middle wobble") { Toggle("Keep workspaces centered", "They stay in the middle and lean like the home tab, with the same swipes, instead of being dragged around. Each workspace can have its own way.", look.centered, 20.dp) { onLook(look.copy(centered = it)) } }
     add(SettingsPart.Home, "Side menu", "Side menu as hexagons", "grid list drawer") { Toggle("Side menu as hexagons", "Instead of a list.", look.menuGrid, 20.dp) { onLook(look.copy(menuGrid = it)) } }
 
     add(SettingsPart.Apps, "When you close an app", "Stay on All apps and Projects", "back home") { Toggle("Stay on All apps and Projects", "They are still there when you close an app. Pressing Home again goes to the home tab.", look.stay, 20.dp) { onLook(look.copy(stay = it)) } }
     add(SettingsPart.Apps, "When you close an app", "Show an app's workspace when you close it", "behind") { Toggle("Show an app's workspace when you close it", "For apps that have one, when you open them from the home tab or a workspace.", look.behind, 20.dp) { onLook(look.copy(behind = it)) } }
-    add(SettingsPart.Apps, "Workspaces", "Give every app a workspace", "automatic") { Toggle("Give every app a workspace", "One is made the first time you open an app.", look.autoWorkspace, 20.dp) { onLook(look.copy(autoWorkspace = it)) } }
+    add(SettingsPart.Apps, "Workspaces", "Give every app a workspace", "automatic") { Toggle("Give every app a workspace", "One is made the first time you open an app, with the app in the middle.", look.autoWorkspace, 20.dp) { onLook(look.copy(autoWorkspace = it)) } }
 
     if (model != null) {
         fun which(now: Set<String>, then: (Set<String>) -> Unit) { picked = now to then }

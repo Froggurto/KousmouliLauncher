@@ -22,7 +22,7 @@ private val settingKeys = listOf("genre.", "sort", "apps.", "swatches.")
 /** Everything that a layout is made of. */
 private val layoutKeys = listOf("tiles", "workspaces", "field.")
 /** What of the look isn't about looks, and stays when only a look is taken over. */
-private val habits = setOf("twoRings", "stay", "behind", "autoWorkspace", "watch", "menuGrid", "folded") + Gesture.entries.map { "gesture.$it" }
+private val habits = setOf("twoRings", "stay", "behind", "autoWorkspace", "watch", "menuGrid", "folded", "centered", "slide", "snap", "hiding", "hideZone", "lock", "lockAsk", "clock", "clockDate", "clockEvent") + Gesture.entries.map { "gesture.$it" }
 
 private fun SharedPreferences.under(starts: List<String>) = all.filter { (key, value) -> value != null && starts.any { if (it.endsWith(".")) key.startsWith(it) else key == it } }
 

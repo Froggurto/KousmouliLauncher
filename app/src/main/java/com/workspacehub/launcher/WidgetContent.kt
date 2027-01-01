@@ -276,15 +276,19 @@ private fun EventsFace(now: LocalDateTime, room: Room) {
         for (event in list) Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(4.dp, 28.dp).background(Color(0xFFFFC25C), CircleShape))
             Column(Modifier.padding(start = 8.dp)) {
-                // All-day events are stored at midnight UTC, whatever the phone's time zone.
-                val start = Instant.ofEpochMilli(event.start).atZone(if (event.allDay) ZoneId.of("UTC") else ZoneId.systemDefault())
-                val day = if (start.toLocalDate() == now.toLocalDate()) "Today" else start.format(DateTimeFormatter.ofPattern("EEE"))
-                val time = if (event.allDay) "" else start.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) " HH:mm" else " h:mm a"))
                 Line(event.title, 14f, weight = FontWeight.Medium)
-                Line(day + time, 12f, faint = true)
+                Line(event.at(now, context), 12f, faint = true)
             }
         }
     }
+}
+
+/** When it starts, such as "Today 14:30". */
+fun Event.at(now: LocalDateTime, context: android.content.Context): String {
+    // All-day events are stored at midnight UTC, whatever the phone's time zone.
+    val from = Instant.ofEpochMilli(start).atZone(if (allDay) ZoneId.of("UTC") else ZoneId.systemDefault())
+    val day = if (from.toLocalDate() == now.toLocalDate()) "Today" else from.format(DateTimeFormatter.ofPattern("EEE"))
+    return day + if (allDay) "" else from.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) " HH:mm" else " h:mm a"))
 }
 
 /** Counts up when calendar permission is answered, so that widgets look again. */
