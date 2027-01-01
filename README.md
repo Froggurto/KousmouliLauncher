@@ -4,7 +4,7 @@ A native home screen made of hexagons. Kotlin and Jetpack Compose, Android 8 or 
 
 ## Install on a phone
 
-1. Get the newest APK from the [releases](https://github.com/Froggurto/KousmouliLauncher/releases) onto the phone and open it. Every merge to `main` makes one.
+1. Get the newest APK from the [releases](https://github.com/Froggurto/KousmouliLauncher/releases) onto the phone and open it. Every merge to `main` makes one. The one "with-navigation" adds Kousmouli's own back, home and recents; Play Protect may refuse it when it comes from a browser.
 2. If Android asks, allow installs from the app you opened it with, then tap Install.
 3. Open Kousmouli, then tap the logo (top left) > Settings and switch on "Use as my home screen".
 

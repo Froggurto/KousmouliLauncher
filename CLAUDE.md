@@ -17,7 +17,9 @@ Android home screen made of hexagons. Kotlin and Jetpack Compose only, one modul
 
 ## Build
 
-`gradle :app:assembleRelease`, tests `gradle :app:testDebugUnitTest -Proborazzi.test.record=true` (Gradle 8.14, JDK 21, compileSdk 36). There is no wrapper. Raise `versionCode` and `versionName` in `app/build.gradle.kts` for a new version.
+`gradle :app:assembleRelease`, tests `gradle :app:testDebugUnitTest -Proborazzi.test.record=true` (Gradle 8.14, JDK 21, compileSdk 36). There is no wrapper.
+
+Two editions: `release`, and `navigation` (`:app:assembleNavigation`) with the notification and accessibility services from `src/navigation`. Those must never get into `release`: Play Protect blocks it when it comes from a browser. Raise `versionCode` and `versionName` in `app/build.gradle.kts` for a new version.
 
 ## Map (app/src/main/java/com/workspacehub/launcher)
 

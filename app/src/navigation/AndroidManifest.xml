@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Only in the edition with navigation. Play Protect blocks apps with a notification or accessibility service when they come from a browser,
+    so the usual edition must stay without them. A test looks after that.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The next four are only for trying out a shade and navigation of Kousmouli's own, and each is asked for on that page. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <!-- Counts notifications for the test on the shade and navigation page. Android starts it only once you allow it. -->
+        <service
+            android:name="com.workspacehub.launcher.KousNotices"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <!-- Presses Back, Home and Recents, and shows Kousmouli's own controls for them. It can't read the screen. -->
+        <service
+            android:name="com.workspacehub.launcher.KousAccess"
+            android:exported="true"
+            android:label="@string/access_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/access" />
+        </service>
+        <receiver
+            android:name="com.workspacehub.launcher.NavOff"
+            android:exported="false" />
+    </application>
+</manifest>

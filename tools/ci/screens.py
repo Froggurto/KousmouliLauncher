@@ -29,6 +29,17 @@ if not new:
     print("No screenshots were made.")
     sys.exit()
 if not old:
+    # Nothing to compare with, so everything on a few sheets instead.
+    names = [name for name in sorted(new) if Image.open(new[name]).height > Image.open(new[name]).width]
+    for sheet in range(-(-len(names) // 21)):
+        some = [(name, Image.open(new[name]).convert("RGB")) for name in names[sheet * 21:(sheet + 1) * 21]]
+        some = [(name, one.resize((230, round(one.height * 230 / one.width)))) for name, one in some]
+        high = max(one.height for _, one in some) + 18
+        page = Image.new("RGB", (234 * 7, high * -(-len(some) // 7)), (40, 42, 48))
+        for i, (name, one) in enumerate(some):
+            page.paste(one, (i % 7 * 234, i // 7 * high + 16))
+            ImageDraw.Draw(page).text((i % 7 * 234 + 2, i // 7 * high + 2), name.removesuffix(".png"), fill="white")
+        page.save(out / f"all-{sheet + 1:02}.jpg", quality=78)
     print(f"{len(new)} screenshots, and none from main yet to compare them with.")
     sys.exit()
 

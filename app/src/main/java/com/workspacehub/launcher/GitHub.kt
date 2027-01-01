@@ -52,7 +52,9 @@ fun readRuns(json: String): List<Entry> = JSONObject(json).getJSONArray("workflo
 }
 
 fun readReleases(json: String): List<Entry> = JSONArray(json).objects().map { made ->
-    val apk = made.optJSONArray("assets")?.objects()?.find { it.text("name").endsWith(".apk", ignoreCase = true) }
+    val apk = made.optJSONArray("assets")?.objects()?.filter { it.text("name").endsWith(".apk", ignoreCase = true) }
+        // Special editions have something added to the name of the usual one.
+        ?.minByOrNull { it.text("name").length }
     val kind = if (made.optBoolean("draft")) "Draft" else if (made.optBoolean("prerelease")) "Test version" else ""
     Entry(made.text("name").ifEmpty { made.text("tag_name") }, kind, made.text("published_at").ifEmpty { made.text("created_at") }, made.text("html_url"), apk?.text("browser_download_url"))
 }

@@ -81,6 +81,13 @@ fun NavPage(look: Look, onLook: (Look) -> Unit, onBack: () -> Unit) {
     @Composable fun Heading(text: String) = Text(text, Modifier.padding(top = 12.dp), colors.primary, style = MaterialTheme.typography.titleSmall)
     @Composable fun DeedPick(label: String, now: NavDeed, modifier: Modifier = Modifier, then: (NavDeed) -> Unit) = Pick(label, NavDeed.entries.filter { Build.VERSION.SDK_INT >= it.since }, now, { it.title }, modifier, lead = { one -> Glyphs.find(one.glyph)?.let { GlyphIcon(it, 20.dp) } }, onPick = then)
 
+    val here = remember { runCatching { context.packageManager.getServiceInfo(ComponentName(context, KousAccess::class.java), 0) }.isSuccess }
+    if (!here) return FormPage("Shade and navigation", onBack) {
+        Text("This is in the edition “with navigation”")
+        Quiet("It needs Accessibility and access to notifications. Google Play Protect blocks apps that could ask for those when they come from a browser, so the usual edition of Kousmouli leaves them out.")
+        Quiet("The other edition is beside this one on the download page. It installs over this one and keeps everything you set up, and you can go back the same way. Play Protect may refuse it when you download it on the phone; Android Studio can install it over a cable.")
+        MainButton({ open(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Froggurto/KousmouliLauncher/releases"))) }) { Text("Download page") }
+    }
     FormPage("Shade and navigation", onBack, keep = true) {
         Heading("What this phone allows")
         Quiet("Kousmouli's own notification shade doesn't exist yet. This asks for what it would need and tests each part, to see whether it could work here. Android's own shade always stays underneath.")

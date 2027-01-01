@@ -36,7 +36,7 @@ jobs:
         id: app
         continue-on-error: true
         shell: bash
-        run: gradle :app:assembleRelease --console=plain 2>&1 | tee build.log
+        run: gradle :app:assembleRelease :app:assembleNavigation --console=plain 2>&1 | tee build.log
       - name: Name the APK
         id: name
         if: steps.app.outcome == 'success'
@@ -44,6 +44,7 @@ jobs:
           version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir -p out && cp app/build/outputs/apk/release/app-release.apk "out/Kousmouli-$version-build$GITHUB_RUN_NUMBER.apk"
+          cp app/build/outputs/apk/navigation/app-navigation.apk "out/Kousmouli-$version-build$GITHUB_RUN_NUMBER-with-navigation.apk"
       # Before the tests, so that a failing one never keeps the app from you.
       - uses: actions/upload-artifact@v7
         if: steps.app.outcome == 'success'

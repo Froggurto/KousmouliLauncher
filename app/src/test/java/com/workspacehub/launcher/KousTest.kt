@@ -253,6 +253,9 @@ class KousTest : PhoneTest() {
         style()
         settle { icon("Maps").duo && icon("Phone").duo && model().apps!!.filter { it.label != "Music" }.all { it.icon?.duo == true } }
         assertFalse(icon("Music").duo)
+        // The style has its light rim from the start, and a switch of its own for it.
+        assertTrue(model().own.rim)
+        compose.runOnUiThread { model().change(model().own.copy(duoRim = false)) }
         assertFalse(model().own.rim)
         shot("k-home")
         // An icon that is changed while the style is on is left alone from then on.

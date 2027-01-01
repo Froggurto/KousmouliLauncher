@@ -34,6 +34,12 @@ android {
             signingConfig = signingConfigs.getByName("personalTest")
             isMinifyEnabled = false
         }
+        // The same app with its own back, home and recents. See src/navigation/AndroidManifest.xml for why that is apart.
+        create("navigation") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            versionNameSuffix = "-navigation"
+        }
     }
 
     compileOptions {
