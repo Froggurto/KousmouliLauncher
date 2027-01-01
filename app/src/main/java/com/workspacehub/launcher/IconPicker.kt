@@ -32,12 +32,14 @@ class IconChoice(color: Int, private val oldFile: String?, private val oldIcon: 
     var picture by mutableStateOf<Bitmap?>(null)
     /** How the new picture is shown. */
     var style by mutableStateOf(IconStyle())
+    /** One from the library instead, by its key. */
+    var glyph by mutableStateOf(oldFile?.takeIf { it.startsWith("@") })
     val picked get() = picture?.let { Picked(it, style) }
-    var keepsOld by mutableStateOf(oldFile != null)
+    var keepsOld by mutableStateOf(oldFile != null && !oldFile.startsWith("@"))
     var busy by mutableStateOf(false)
 
-    /** The file to keep using, when no new picture was chosen. */
-    val file get() = oldFile.takeIf { keepsOld && picture == null }
+    /** The file or library icon to use, when no new picture was chosen. */
+    val file get() = if (picture != null) null else glyph ?: oldFile.takeIf { keepsOld }
     val old get() = oldIcon.takeIf { keepsOld }
 }
 
@@ -57,13 +59,14 @@ fun IconPicker(choice: IconChoice, letter: String, offersSite: Boolean = false, 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var note by remember { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf(false) }
     fun load(failed: String, read: () -> Bitmap?) {
         choice.busy = true
         note = null
         scope.launch {
             val found = withContext(Dispatchers.IO) { read() }
             choice.busy = false
-            if (found != null) { choice.picture = found; choice.style = IconStyle() } else note = failed
+            if (found != null) { choice.picture = found; choice.glyph = null; choice.style = IconStyle() } else note = failed
         }
     }
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
@@ -73,19 +76,22 @@ fun IconPicker(choice: IconChoice, letter: String, offersSite: Boolean = false, 
     val icon = remember(logo, choice.style) { logo?.at(choice.style, 256) } ?: choice.old
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        HexBadge(icon, letter, Color(choice.color), 84)
+        val glyph = choice.glyph
+        if (glyph != null) Box(Modifier.size(84.dp).clipHex()) { GlyphBadge(glyph) } else HexBadge(icon, letter, Color(choice.color), 84)
         Column(Modifier.padding(start = 12.dp)) {
             if (offersSite) TextButton({ site?.let { load("No icon found on that site.") { fetchSiteIcon(it) } } }, enabled = site != null && !choice.busy) {
                 Text(if (choice.busy) "Looking…" else "Use the site's icon")
             }
             TextButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, enabled = !choice.busy) { Text("Choose a picture") }
-            if (icon != null) TextButton({ choice.picture = null; choice.keepsOld = false }) { Text("Use a letter instead") }
+            TextButton({ picking = true }, enabled = !choice.busy) { Text("Choose an icon") }
+            if (icon != null || choice.glyph != null) TextButton({ choice.picture = null; choice.glyph = null; choice.keepsOld = false }) { Text("Use a letter instead") }
         }
     }
     note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (logo != null) IconLook(logo, choice.style) { choice.style = it }
     // The color is only for the letter.
-    else if (icon == null) ColorRow(choice.color) { choice.color = it }
+    else if (icon == null && choice.glyph == null) ColorRow(choice.color) { choice.color = it }
+    if (picking) GlyphPicker(choice.glyph, { picking = false }) { choice.glyph = it.key; choice.picture = null; picking = false }
 }
 
 /** A titled page with a back arrow and a scrolling column of fields. */

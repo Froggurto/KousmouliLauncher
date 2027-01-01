@@ -1,0 +1,200 @@
+package com.workspacehub.launcher
+
+import android.content.SharedPreferences
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import androidx.compose.material3.ColorScheme
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import android.graphics.Color as Rgb
+
+/** How well one color shows on another, from 1 to 21. Words need 4.5, and signs and large things 3. */
+fun contrast(a: Color, b: Color): Float {
+    val (x, y) = a.luminance() to b.luminance()
+    return (maxOf(x, y) + .05f) / (minOf(x, y) + .05f)
+}
+
+/** [color], made lighter or darker until it shows on [ground]. */
+fun readable(color: Color, ground: Color, least: Float = 4.5f): Color {
+    val toward = if (contrast(Color.White, ground) >= contrast(Color.Black, ground)) Color.White else Color.Black
+    var shown = color
+    repeat(20) { if (contrast(shown, ground) < least) shown = lerp(shown, toward, .12f) else return shown }
+    return toward
+}
+
+/** One color, or two that shift into each other toward [angle], in degrees clockwise from up. */
+@Immutable
+data class Blend(val first: Int, val second: Int? = null, val angle: Int = 135) {
+    constructor(color: Color) : this(color.toArgb())
+
+    override fun toString() = "$first ${second ?: "none"} $angle"
+
+    val middle: Color get() = if (second == null) Color(first) else lerp(Color(first), Color(second), .5f)
+
+    /** Black or white, whichever can be read over all of it. */
+    val ink: Color get() {
+        fun worst(ink: Color) = minOf(contrast(ink, Color(first)), contrast(ink, Color(second ?: first)))
+        // White looks calmer on strong colors, so it only gives way when it is clearly worse.
+        return if (worst(Color.White) >= 3f || worst(Color.White) >= worst(Ink)) Color.White else Ink
+    }
+
+    /** Black or white, for small words that need the most contrast. */
+    val words: Color get() = if (minOf(contrast(Color.White, Color(first)), contrast(Color.White, Color(second ?: first))) >= 4.5f) Color.White else
+        listOf(Color.White, Ink).maxBy { minOf(contrast(it, Color(first)), contrast(it, middle), contrast(it, Color(second ?: first))) }
+
+    /** The color at a point, where [x] and [y] run from 0 to 1 over a space of [size]. */
+    fun at(x: Float, y: Float, size: Size): Color {
+        if (second == null) return Color(first)
+        val (dx, dy, reach) = way(size)
+        return lerp(Color(first), Color(second), (((x - .5f) * size.width * dx + (y - .5f) * size.height * dy) / (2 * reach) + .5f).coerceIn(0f, 1f))
+    }
+
+    private fun way(size: Size): Triple<Float, Float, Float> {
+        val turn = Math.toRadians(angle.toDouble())
+        val dx = sin(turn).toFloat()
+        val dy = -cos(turn).toFloat()
+        return Triple(dx, dy, ((abs(dx) * size.width + abs(dy) * size.height) / 2).coerceAtLeast(1f))
+    }
+
+    /** Fills whatever it is drawn on from corner to corner. */
+    val brush: Brush by lazy {
+        if (second == null) androidx.compose.ui.graphics.SolidColor(Color(first)) else object : ShaderBrush() {
+            override fun createShader(size: Size): Shader {
+                val (dx, dy, reach) = way(size)
+                val (x, y) = size.width / 2 to size.height / 2
+                return LinearGradient(x - dx * reach, y - dy * reach, x + dx * reach, y + dy * reach, first, second, Shader.TileMode.CLAMP)
+            }
+        }
+    }
+
+    /** With every color passed through [change]. */
+    fun map(change: (Color) -> Color) = copy(first = change(Color(first)).toArgb(), second = second?.let { change(Color(it)).toArgb() })
+
+    /** More colorful above 1, grayer below. Gray stays gray. */
+    fun vivid(by: Float) = if (by == 1f) this else map { color ->
+        val hsv = FloatArray(3).also { Rgb.colorToHSV(color.toArgb(), it) }
+        Color(Rgb.HSVToColor(floatArrayOf(hsv[0], (hsv[1] * by).coerceAtMost(1f), if (by > 1 && hsv[1] > .08f) (hsv[2] * (1 + (by - 1) * .25f)).coerceAtMost(1f) else hsv[2])))
+    }
+
+    companion object {
+        val Ink = Color(0xFF14171A)
+        fun read(text: String?): Blend? = runCatching {
+            val (first, second, angle) = text!!.split(' ')
+            Blend(first.toInt(), second.toIntOrNull(), angle.toInt().mod(360))
+        }.getOrNull()
+    }
+}
+
+/** A color that makes a soft gradient with [color]: its neighbor on the color wheel, darker or lighter so that it shows. */
+fun partner(color: Color): Color {
+    val hsv = FloatArray(3).also { Rgb.colorToHSV(color.toArgb(), it) }
+    return Color(Rgb.HSVToColor(floatArrayOf((hsv[0] + 28) % 360, hsv[1], if (hsv[2] > .55f) hsv[2] * .6f else hsv[2] + .35f)))
+}
+
+/** Parts of the launcher that can have a color of their own. The [soft] ones are large, so they can be toned down. */
+enum class Area(val title: String, val about: String, val soft: Boolean = false) {
+    Menu("Side menu", "The panel that slides in from the left.", true),
+    Pages("Pages", "Behind Settings, Projects and forms.", true),
+    MenuButton("Menu button", "The hexagon at the top left."),
+    Buttons("Buttons", "Save, Add and the like, and the words that act as buttons."),
+    Switches("Switches and sliders", "Also the small choices like these."),
+    Outlines("Empty hexagons", "Their outlines, and the lines in workspaces."),
+    Symbols("WorkspaceHub's own icons", "Basic apps and shortcut buttons."),
+    Apps("App icons", "Behind every app's logo, or only the ones you choose."),
+    Widgets("Widgets", "Those without a color of their own."),
+}
+
+/** Where a part gets its color. */
+enum class From { Standard, Theme, Own }
+
+data class Fill(val from: From = From.Standard, val own: Blend? = null, val strength: Float = 1f) {
+    override fun toString() = "$from $strength ${own ?: ""}".trim()
+
+    companion object {
+        fun read(text: String?): Fill = runCatching {
+            val parts = text!!.split(' ', limit = 3)
+            Fill(From.valueOf(parts[0]), Blend.read(parts.getOrNull(2)), parts[1].toFloat().coerceIn(.1f, 1f))
+        }.getOrDefault(Fill())
+    }
+}
+
+/** The color of one part, or null to leave it as it is without a theme. [theme] is the one for everything. */
+fun Look.blendOf(area: Area, theme: Blend, light: Boolean = false): Blend? {
+    val fill = fill(area)
+    val blend = when (fill.from) {
+        From.Own -> fill.own ?: theme
+        From.Theme -> theme
+        // A theme you chose yourself should show as it is where there is something to press.
+        From.Standard -> if (this.theme != null && area in setOf(Area.MenuButton, Area.Buttons, Area.Switches)) theme else return null
+    }
+    return if (area.soft && fill.strength < 1f) blend.map { lerp(if (light) Color.White else Color.Black, it, fill.strength) } else blend
+}
+
+/** Ready-made ways to spread the theme over the launcher. */
+enum class Mix(val title: String, val apply: (Look, auto: Blend) -> Look) {
+    Standard("Standard", { look, _ -> look.copy(areas = emptyMap(), flow = false) }),
+    Black("Black menu, colored buttons", { look, _ ->
+        look.copy(areas = (listOf(Area.Menu, Area.Pages).associateWith { Fill(From.Own, Blend(Color.Black)) } + listOf(Area.MenuButton, Area.Buttons, Area.Switches, Area.Outlines, Area.Symbols).associateWith { Fill(From.Theme) }), flow = false)
+    }),
+    Tint("Soft tint", { look, _ ->
+        look.copy(areas = (listOf(Area.Menu, Area.Pages).associateWith { Fill(From.Theme, strength = .4f) } + (Area.entries - Area.Menu - Area.Pages - Area.Apps).associateWith { Fill(From.Theme) }), flow = false)
+    }),
+    One("All one color", { look, auto -> look.copy(theme = (look.theme ?: auto).copy(second = null), areas = Area.entries.associateWith { Fill(From.Theme, strength = if (it == Area.Pages) .6f else 1f) }, flow = false) }),
+    Full("Full gradient", { look, auto ->
+        val theme = look.theme ?: auto
+        look.copy(theme = if (theme.second != null) theme else theme.copy(second = partner(Color(theme.first)).toArgb()), areas = Area.entries.associateWith { Fill(From.Theme, strength = if (it == Area.Pages) .6f else 1f) }, flow = true)
+    }),
+}
+
+/** These colors for something that lies on [ground]. */
+fun ColorScheme.over(ground: Blend): ColorScheme {
+    val ink = ground.words
+    val middle = ground.middle
+    fun toward(by: Float) = lerp(middle, ink, by)
+    val strong = readable(primary, middle)
+    return copy(
+        background = middle, surface = middle, onBackground = ink, onSurface = ink, onSurfaceVariant = toward(.84f), primary = strong, onPrimary = Blend(strong).ink, tertiary = readable(tertiary, middle),
+        surfaceContainerLow = toward(.04f), surfaceContainer = toward(.07f), surfaceContainerHigh = toward(.1f), surfaceContainerHighest = toward(.14f),
+        secondaryContainer = toward(.2f), onSecondaryContainer = ink, outline = toward(.5f), outlineVariant = toward(.24f), error = readable(error, middle),
+    )
+}
+
+/** Colors and gradients you used lately, and the ones you saved under a name. */
+class Swatches(private val prefs: SharedPreferences) {
+    var recent by mutableStateOf(prefs.getString("swatches.recent", null).orEmpty().split(',').mapNotNull(Blend::read))
+        private set
+    var saved by mutableStateOf(readSaved())
+        private set
+
+    private fun readSaved(): List<Pair<String, Blend>> = runCatching {
+        val list = JSONArray(prefs.getString("swatches.saved", null)!!)
+        List(list.length()) { i -> list.getJSONObject(i).let { it.getString("name") to Blend.read(it.getString("blend"))!! } }
+    }.getOrDefault(emptyList())
+
+    fun use(blend: Blend) {
+        recent = (listOf(blend) + recent.filter { it != blend }).take(12)
+        prefs.edit().putString("swatches.recent", recent.joinToString(",")).apply()
+    }
+
+    fun save(name: String, blend: Blend) = keep(saved.filter { it.second != blend } + (name to blend))
+    fun forget(blend: Blend) = keep(saved.filter { it.second != blend })
+
+    private fun keep(to: List<Pair<String, Blend>>) {
+        saved = to
+        prefs.edit().putString("swatches.saved", JSONArray(to.map { (name, blend) -> JSONObject().put("name", name).put("blend", blend.toString()) }).toString()).apply()
+    }
+}

@@ -905,13 +905,13 @@ class ScreenTest {
     @Test fun `a theme color comes from the wallpaper or anywhere`() {
         fill()
         background(Color.rgb(20, 60, 140), Color.rgb(240, 120, 90))
-        compose.runOnUiThread { model().show(Panel.Settings) }
+        compose.runOnUiThread { model().show(Panel.Theme) }
         compose.waitForIdle()
         val colors = model().themeColors
         assertTrue("$colors", colors.size in 2..6 && colors !== Paints)
         hexagon(colors[1].first).performClick()
         compose.waitForIdle()
-        assertEquals(colors[1].second, model().look.theme)
+        assertEquals(Blend(colors[1].second), model().look.theme)
         hexagon("Any color").performClick()
         compose.waitForIdle()
         hexagon("Color").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(140f) }
@@ -1048,10 +1048,16 @@ class ScreenTest {
         java.io.File("build/outputs/roborazzi/icon-looks.png").outputStream().use { sheet.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         paper.drawColor(Color.rgb(90, 80, 76))
         Symbol.entries.forEachIndexed { i, symbol ->
-            val (ground, ink) = symbolColors(symbol, if (i % 2 == 0) SymbolLook.Colorful else SymbolLook.Dark, BlackScheme)
-            place(Logo.ofSymbol(drawSymbol(symbol, 400, java.time.LocalTime.of(10, 9)), ground, ink).at(IconStyle(), 400), i % 5, i / 5, 180f)
+            val (ground, ink) = symbolColors(Glyphs.find(symbol.glyph)!!, if (i % 2 == 0) SymbolLook.Colorful else SymbolLook.Dark, BlackScheme, Blend(-1))
+            place(Logo.ofSymbol(drawGlyph(Glyphs.find(symbol.glyph)!!, 400, time = java.time.LocalTime.of(10, 9)), ground, ink).at(IconStyle(), 400), i % 5, i / 5, 180f)
         }
         java.io.File("build/outputs/roborazzi/symbols.png").outputStream().use { sheet.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        paper.drawColor(Color.rgb(20, 22, 26))
+        SymbolDraw.entries.forEachIndexed { row, draw -> listOf("calculator", "files", "camera", "message-dots", "calendar", "settings", "device-gamepad-2", "rocket").forEachIndexed { i, name ->
+            val theme = Blend(Color.rgb(56, 132, 255), Color.rgb(150, 70, 240))
+            place(Logo.ofSymbol(drawGlyph(Glyphs.find(name)!!, 400, draw, time = java.time.LocalTime.of(10, 9)), theme, theme.ink).at(IconStyle(), 400), i, row, 112f)
+        } }
+        java.io.File("build/outputs/roborazzi/glyph-styles.png").outputStream().use { sheet.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private fun pressHome() {
@@ -1127,7 +1133,7 @@ class ScreenTest {
         compose.runOnUiThread { model().show(Panel.Settings) }
         compose.waitForIdle()
         flip("WorkspaceHub's own icons")
-        compose.onNodeWithText("Match the launcher").performScrollTo()
+        compose.onNodeWithText("Your theme").performScrollTo()
         flip("A color each")
         shot("settings-icons")
         compose.waitUntil(5_000) { model().icons[phone]!!.bitmap.getPixel(20, 180) == Symbol.Phone.color.toInt() }
@@ -1164,6 +1170,191 @@ class ScreenTest {
         assertEquals(made, model().styleOf(model().tiles.slots[1]!!.iconKey!!))
         compose.waitUntil(5_000) { model().icons[model().tiles.slots[2]!!.iconKey!!]!!.bitmap.getPixel(180, 4) == Color.RED }
         shot("home-gradient")
+    }
+
+    /** A round logo with three clear lines through it, as Spotify's is. */
+    private fun lined() = adaptive(Color.BLACK) { canvas, paint ->
+        canvas.saveLayer(0f, 0f, 108f, 108f, null)
+        canvas.drawCircle(54f, 54f, 32f, paint.apply { color = Color.rgb(30, 215, 96) })
+        val clear = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR); strokeWidth = 5f; strokeCap = Paint.Cap.ROUND }
+        for (y in listOf(43f, 54f, 65f)) canvas.drawLine(38f, y, 70f, y, clear)
+        canvas.restore()
+    }
+
+    @Test fun `the lines inside a round logo keep their color unless they are joined`() {
+        val (purple, white, green) = listOf(Color.rgb(120, 60, 230), Color.WHITE, Color.rgb(30, 215, 96))
+        fun at(style: IconStyle) = hexIcon(lined(), 400, style).bitmap.let { listOf(it.getPixel(200, 200), it.getPixel(200, 110), it.getPixel(200, 8)) }
+        at(IconStyle(purple)).let { near("line", Color.BLACK, it[0]); near("circle", green, it[1]); near("around", purple, it[2]) }
+        at(IconStyle(purple, joined = true)).let { near("line", purple, it[0]); near("circle", green, it[1]) }
+        at(IconStyle(purple, shape = white, inner = Color.RED)).let { near("line", Color.RED, it[0]); near("circle", white, it[1]); near("around", purple, it[2]) }
+        // The logo on a filled circle works the same.
+        val keep = IconStyle(purple, keep = true)
+        near("sky", sky, hexIcon(gallery(), 400, keep).bitmap.getPixel(200, 100))
+        near("inside", Color.RED, hexIcon(gallery(), 400, keep.copy(inner = Color.RED)).bitmap.getPixel(247, 185), 12f)
+        near("joined", purple, hexIcon(gallery(), 400, keep.copy(joined = true)).bitmap.getPixel(247, 185), 12f)
+        val sheet = android.graphics.Bitmap.createBitmap(1230, 250, android.graphics.Bitmap.Config.ARGB_8888)
+        listOf(IconStyle(), IconStyle(purple), IconStyle(purple, joined = true), IconStyle(purple, shape = white), IconStyle(white, shape = purple, inner = Color.rgb(255, 200, 60), second = Color.rgb(250, 110, 90))).forEachIndexed { i, style ->
+            Canvas(sheet).run {
+                clipPath(android.graphics.Path().apply { HexPlate.outline.forEachIndexed { n, p -> if (n == 0) moveTo(125f + i * 245 + p.x * 118, 125 + p.y * 118) else lineTo(125f + i * 245 + p.x * 118, 125 + p.y * 118) }; close() })
+                drawBitmap(hexIcon(lined(), 236, style).bitmap, 7f + i * 245, 7f, null)
+            }
+        }
+        java.io.File("build/outputs/roborazzi/lines-inside.png").outputStream().use { sheet.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun `each mix and each way of drawing, for the pictures`() {
+        fill()
+        background(Color.rgb(20, 60, 140), Color.rgb(240, 120, 90))
+        compose.runOnUiThread { model().nameWorkspace(null, "Games", icon = "@device-gamepad-2"); model().nameWorkspace(null, "Studio"); model().visit(Panel.Home) }
+        val theme = Blend(Color.rgb(124, 58, 237), Color.rgb(236, 72, 153))
+        for (mix in Mix.entries - Mix.Standard) {
+            compose.runOnUiThread { model().change(mix.apply(model().look.copy(backdrop = Backdrop.Black, theme = theme), theme)) }
+            compose.waitForIdle()
+            if (mix == Mix.Full) compose.waitUntil(8_000) { model().tiles.slots.filterNotNull().all { model().icons[it.iconKey]!!.flow != null } }
+            if (mix == Mix.One) compose.waitUntil(8_000) { model().tiles.slots.filterNotNull().all { model().icons[it.iconKey]!!.bitmap.getPixel(180, 4) == theme.first } }
+            shot("mix-${mix.name.lowercase()}-home")
+            tap("Menu")
+            shot("mix-${mix.name.lowercase()}-menu")
+            press("Settings")
+            shot("mix-${mix.name.lowercase()}-settings")
+            compose.runOnUiThread { model().visit(Panel.Home) }
+            compose.waitForIdle()
+        }
+    }
+
+    @Test fun `parts of the launcher get colors of their own`() {
+        fill()
+        val phone = model().tiles.slots[0]!!.iconKey!!
+        compose.runOnUiThread { model().show(Panel.Theme) }
+        compose.waitForIdle()
+        flip("Black menu, colored buttons")
+        assertEquals(Fill(From.Own, Blend(Color.BLACK)), model().look.fill(Area.Menu))
+        shot("theme-page")
+        flip("App icons")
+        flip("Follow theme")
+        flip("Choose which apps")
+        compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("Phone"))
+        press("Phone")
+        press("Save")
+        assertEquals(false, phone in model().look.appsOnly!!)
+        assertNull(model().baseOf(phone).fill)
+        assertEquals(model().theme.first, model().baseOf(model().tiles.slots[1]!!.iconKey!!).fill)
+        shot("theme-apps")
+        assertEquals(model().look, Look.fromPrefs(compose.activity.getSharedPreferences("home", Context.MODE_PRIVATE)))
+    }
+
+    @Test fun `colors are remembered, saved under a name and typed as a code`() {
+        compose.runOnUiThread { model().show(Panel.Theme) }
+        compose.waitForIdle()
+        hexagon("Any color").performScrollTo().performClick()
+        compose.waitForIdle()
+        hexagon("Color code").performScrollTo().performTextReplacement("#3366cc")
+        compose.waitForIdle()
+        assertEquals(Color.rgb(0x33, 0x66, 0xCC), model().look.theme!!.first)
+        flip("Gradient")
+        flip("Save this gradient")
+        compose.onNodeWithText("Name for it").performScrollTo().performTextInput("Evening")
+        flip("Save color")
+        val made = model().look.theme!!
+        assertEquals(listOf("Evening" to made), model().swatches.saved)
+        compose.runOnUiThread { model().leave() }
+        compose.waitForIdle()
+        compose.runOnUiThread { model().change(model().look.copy(theme = null)) }
+        compose.waitForIdle()
+        assertEquals(made, model().swatches.recent.first())
+        compose.runOnUiThread { model().show(Panel.Theme) }
+        compose.waitForIdle()
+        hexagon("Saved Evening").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(made, model().look.theme)
+        shot("theme-saved")
+        hexagon("Saved Evening").performTouchInput { longClick() }
+        press("Remove")
+        assertTrue(model().swatches.saved.isEmpty())
+    }
+
+    @Test fun `a color can be taken from the background picture, and a theme from before 0_9 still loads`() {
+        val prefs = compose.activity.getSharedPreferences("before", Context.MODE_PRIVATE)
+        prefs.edit().putInt("look.theme", -5).apply()
+        assertEquals(Blend(-5), Look.fromPrefs(prefs).theme)
+        background(Color.rgb(20, 60, 140), Color.rgb(240, 120, 90))
+        compose.runOnUiThread { model().show(Panel.Theme) }
+        compose.waitForIdle()
+        hexagon("Any color").performScrollTo().performClick()
+        compose.waitForIdle()
+        flip("Pick from background")
+        hexagon("Background picture").performTouchInput { click(Offset(width / 2f, height * .97f)) }
+        compose.waitForIdle()
+        shot("pick-from-picture")
+        val picture = model().wallpaper!!
+        press("Use it")
+        near("picked", picture.getPixel(picture.width / 2, (picture.height * .97f).toInt()), model().look.theme!!.first, 8f)
+    }
+
+    @Test fun `an icon page for a round logo with something inside, for the picture`() {
+        compose.activity.setContentForTest {
+            IconPage("Spotify", { Logo.of(lined(), 400) }, IconStyle(Color.rgb(120, 60, 230)), onSave = {}, onBack = {})
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Background shows through the middle").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Color inside the shape").performScrollTo()
+        shot("icon-inside")
+        flip("Background shows through the middle")
+        compose.onNodeWithText("Color inside the shape").assertDoesNotExist()
+    }
+
+    @Test fun `a button leads to a workspace and back`() {
+        fill()
+        compose.runOnUiThread { model().nameWorkspace(null, "Games"); model().visit(Panel.Home) }
+        compose.waitForIdle()
+        val games = model().workspaces.single()
+        hold("Empty hexagon 6")
+        pickApp("Workspace or page")
+        shot("add-page")
+        compose.onAllNodesWithText("Games").onFirst().performClick()
+        compose.waitForIdle()
+        press("Choose an icon")
+        compose.onNodeWithText("Search icons").performTextInput("controller")
+        compose.waitForIdle()
+        hexagon("Controller icon").performClick()
+        compose.waitForIdle()
+        press("Add")
+        compose.waitUntil(5_000) { model().icons[model().tiles.slots[5]!!.iconKey] != null }
+        shot("home-button")
+        tap("Games")
+        assertEquals(Panel.Grid(games.id), model().panel)
+        compose.runOnUiThread { model().leave() }
+        assertEquals(Panel.Home, model().panel)
+        // Renaming the workspace renames the button, but leaves the icon that was chosen for it.
+        compose.runOnUiThread { model().nameWorkspace(games.id, "Play", icon = "@trophy"); model().visit(Panel.Home) }
+        compose.waitForIdle()
+        assertEquals("Play" to "@device-gamepad-2", (model().tiles.slots[5] as Tile.Link).let { it.name to it.icon })
+        tap("Menu")
+        hexagon("Delete Play workspace").performClick()
+        compose.onNodeWithText("The button that leads to it goes too", substring = true).assertExists()
+        press("Delete")
+        assertNull(model().tiles.slots[5])
+    }
+
+    @Test fun `the icon library, for the picture`() {
+        compose.runOnUiThread { model().show(Panel.NameWorkspace(null)) }
+        compose.waitForIdle()
+        press("Choose an icon")
+        shot("icon-library")
+    }
+
+    @Test fun `the font and text size change everywhere`() {
+        compose.runOnUiThread { model().show(Panel.Font) }
+        compose.waitForIdle()
+        flip("Comfortaa")
+        hexagon("Text size").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(1.2f) }
+        compose.waitForIdle()
+        shot("font-page")
+        assertEquals("app:comfortaa" to 1.2f, model().look.let { it.font to it.textSize })
+        for (choice in Fonts.own) assertNotNull(choice.title, Fonts.family(compose.activity, choice.key))
+        assertNull(Fonts.family(compose.activity, "file:/nowhere.ttf"))
+        compose.runOnUiThread { model().show(Panel.Settings) }
+        compose.waitForIdle()
+        shot("font-settings")
     }
 
     @Test fun `the crash log can be read and cleared`() {

@@ -33,7 +33,7 @@ fun LinkForm(artifact: Boolean, old: Tile.Link?, oldIcon: HexIcon?, onSave: (Til
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         )
         IconPicker(icon, name, offersSite = !artifact, site = url)
-        Button(
+        MainButton(
             { url?.let { onSave(Tile.Link(name.trim(), it, icon.color, icon.file), icon.picked) } },
             enabled = name.isNotBlank() && url != null && !icon.busy,
         ) { Text(if (old == null) "Add" else "Save") }

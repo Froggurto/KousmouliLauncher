@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
@@ -164,22 +166,22 @@ fun HexHome(
     }
     // Each block rises out of the plate when it arrives.
     val rises = List(slots) { slot -> key(slot, tiles.slots[slot]) { remember { Animatable(0f) }.also { LaunchedEffect(Unit) { kotlinx.coroutines.delay(60L + slot * 35); it.animateTo(1f, spring(.55f, 170f)) } } } }
-    val shine = LocalShine.current
-    val painter = remember(shine) { HexPainter(shine) }
-    val (first, second) = MaterialTheme.colorScheme.run { primary to tertiary }
+    val painter = rememberPainter()
     // The outlines shift from one of the wallpaper's colors to the other down the screen.
-    fun ink(y: Float) = lerp(first, second, (.5f + y / (radius * if (two) 8 else 5)).coerceIn(0f, 1f))
+    val outlines = LocalSkin.current.outlines ?: MaterialTheme.colorScheme.run { Blend(primary.toArgb(), tertiary.toArgb(), 180) }
+    val spread = (radius * if (two) 8 else 5).let { Size(it, it) }
+    fun ink(at: Offset) = outlines.at(.5f + at.x / spread.width, .5f + at.y / spread.height, spread)
     val behind = if (backdrop) MaterialTheme.colorScheme.surface.copy(alpha = .28f) else Color.Transparent
     Canvas(Modifier.fillMaxSize()) {
         val plate = plate(lean.value)
-        painter.outline(this, plate, Offset.Zero, ink(0f).copy(alpha = if (backdrop) .5f else .16f), behind)
+        painter.outline(this, plate, Offset.Zero, ink(Offset.Zero).copy(alpha = if (backdrop) .5f else .16f), behind)
         // Farthest first, so a nearer block covers the side of the one behind it.
         for (slot in (0 until slots).sortedBy { plate.depth(plate.center(it)) }) {
             val at = plate.center(slot)
             val lift = lifts[slot].value - (1 - rises[slot].value) * 1.8f
             val tile = tiles.slots[slot]
             if (tile != null) painter.tile(this, plate, at, lift, tile, icons, measurer) else {
-                val ink = ink(at.y)
+                val ink = ink(at)
                 val faint = ink.copy(alpha = if (choosing != null) (if (backdrop) .95f else .6f) else if (backdrop) .75f else .28f)
                 painter.outline(this, plate, at, lerp(faint, ink, lift.coerceIn(0f, 1f) * .4f), behind)
             }

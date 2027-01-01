@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
@@ -292,10 +293,10 @@ fun HexField(
         }
     )
 
-    val shine = LocalShine.current
-    val painter = remember(shine) { HexPainter(shine) }
-    val ink = MaterialTheme.colorScheme.primary
-    val second = MaterialTheme.colorScheme.tertiary
+    val painter = rememberPainter()
+    val skin = LocalSkin.current
+    val outlines = skin.outlines ?: MaterialTheme.colorScheme.run { Blend(primary.toArgb(), tertiary.toArgb()) }
+    val ink = Color(outlines.first)
     val behind = MaterialTheme.colorScheme.surface
     // Everything rises out of the grid when you arrive, and what you touch rises a little more.
     val rise = remember { Animatable(0f) }
@@ -305,7 +306,10 @@ fun HexField(
     val press = animateFloatAsState(if (pressed != null) 1f else 0f, spring(.5f, 380f), label = "press")
     val editing = choosing != null || painting || placing != null
     val glow = animateFloatAsState(if (holding != null) 1f else 0f, tween(if (holding != null) 450 else 200), label = "glow")
-    val art = field.widgets.associate { (cell, widget) -> key(cell) { cell to if (widget.data["picture"] != null) null else widgetArt(widget, minute, unit * 1.3f) } }
+    // Widgets without a color of their own take the theme's, a gradient spreading over the whole grid.
+    fun tinted(cell: Cell, widget: FieldItem.Widget) = if (skin.widgets == null || widget.color != SLATE) widget else
+        (field.side * 3.6f).let { across -> widget.copy(color = skin.widgets.at(.5f + cell.center.x / across, .5f + cell.center.y / across, androidx.compose.ui.geometry.Size(1f, 1f)).toArgb()) }
+    val art = field.widgets.associate { (cell, widget) -> key(cell) { cell to if (widget.data["picture"] != null) null else widgetArt(tinted(cell, widget), minute, unit * 1.3f) } }
     Canvas(Modifier.fillMaxSize()) {
         val plate = plate()
         val scale = unit * view.zoom
@@ -328,7 +332,7 @@ fun HexField(
         // A wider line of the opposite shade under each one, for pictures with both light and dark parts.
         if (backdrop) for (lines in listOf(quiet, rim)) drawPoints(lines, PointMode.Lines, behind.copy(alpha = .22f), 3.dp.toPx(), StrokeCap.Round)
         // The lines shift from one of the wallpaper's colors to the other across the screen.
-        val shift = Brush.linearGradient(listOf(ink, second), Offset.Zero, Offset(width, height))
+        val shift = outlines.brush
         drawPoints(quiet, PointMode.Lines, shift, thin, StrokeCap.Round, alpha = (bright * strength).coerceAtMost(1f))
         drawPoints(rim, PointMode.Lines, shift, thin, StrokeCap.Round, alpha = (maxOf(bright * 1.4f, .2f) * strength).coerceAtMost(1f))
 
@@ -424,7 +428,7 @@ fun HexField(
         Column(Modifier.navigationBarsPadding()) {
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                for (t in Tool.entries) FilterChip(tool == t, { tool = t }, { Text(t.name) })
+                for (t in Tool.entries) Chip(tool == t, { tool = t }, { Text(t.name) })
                 Spacer(Modifier.weight(1f))
                 TextButton(onUndo, enabled = canUndo) { Text("Undo") }
                 TextButton(onDonePainting) { Text("Done") }
@@ -441,7 +445,7 @@ fun HexField(
                     Text("${shown.cells.size} chosen. Start on a chosen one to take away.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onCancel) { Text("Cancel") }
-                Button(onPlace, enabled = shown.cells.isNotEmpty()) { Text("Done") }
+                MainButton(onPlace, enabled = shown.cells.isNotEmpty()) { Text("Done") }
             }
         }
     } }

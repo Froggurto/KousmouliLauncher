@@ -368,9 +368,30 @@ class LogicTest {
         assertEquals(0f, tone(0xFF808080.toInt()).vivid, .01f)
     }
 
+    @Test fun `colors, gradients and where they go are saved, and words on them can be read`() {
+        for (blend in listOf(Blend(-1), Blend(0xFF102030.toInt(), -5, 90))) assertEquals(blend, Blend.read(blend.toString()))
+        for (fill in listOf(Fill(), Fill(From.Theme, strength = .25f), Fill(From.Own, Blend(-1, -2, 45), .5f))) assertEquals(fill, Fill.read(fill.toString()))
+        assertEquals(Fill(), Fill.read("what"))
+        val (black, white) = androidx.compose.ui.graphics.Color.Black to androidx.compose.ui.graphics.Color.White
+        assertEquals(white, Blend(0xFF7C3AED.toInt(), 0xFFEC4899.toInt()).ink)
+        assertEquals(Blend.Ink, Blend(0xFFFFE066.toInt()).ink)
+        for (ground in listOf(0xFF7C3AED, 0xFFFFE066, 0xFF000000, 0xFFFFFFFF, 0xFF808080).map { Blend(it.toInt()) }) {
+            val scheme = BlackScheme.over(ground)
+            for (words in listOf(scheme.onSurface, scheme.primary)) assertTrue("$ground $words", contrast(words, ground.middle) >= 4.4f)
+        }
+        assertTrue(contrast(readable(black, black), black) >= 4.5f)
+    }
+
+    @Test fun `fonts on the phone are grouped by family, without other alphabets`() {
+        val files = listOf("Roboto-Regular.ttf", "Roboto-BoldItalic.ttf", "NotoSansArabic-Regular.ttf", "NotoColorEmoji.ttf", "DancingScript-Bold.ttf", "DancingScript-Regular.ttf", "SlateForOnePlus-Medium.ttf", "AndroidClock.ttf", "fonts.xml").map { java.io.File("/system/fonts/$it") }
+        assertEquals(listOf("Dancing Script" to "file:/system/fonts/DancingScript-Regular.ttf", "Roboto" to "file:/system/fonts/Roboto-Regular.ttf", "Slate For One Plus" to "file:/system/fonts/SlateForOnePlus-Medium.ttf"), Fonts.choices(files).map { it.title to it.key })
+    }
+
     @Test fun `every part of an icon's look is saved, and older ones still load`() {
         for (style in listOf(IconStyle(-1, 1.2f, 0xFF102030.toInt(), 315, true, false, Symbol.Clock.name), IconStyle(symbol = IconStyle.ORIGINAL, carry = true))) assertEquals(style, IconStyle.read(style.toString()))
+        IconStyle(-1, shape = -2, inner = -3, joined = true).let { assertEquals(it, IconStyle.read(it.toString())) }
         assertEquals(IconStyle(-5, 1.5f), IconStyle.read("-5 1.5"))
+        assertEquals(IconStyle(-5, 1.5f, angle = 90, carry = true), IconStyle.read("-5 1.5 none 90 false true auto"))
         assertEquals(IconStyle(), IconStyle.read("auto 1.0"))
     }
 

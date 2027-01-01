@@ -15,12 +15,19 @@ class IconPlate private constructor(
     private val w: Int, private val h: Int, private val pixels: IntArray,
     private val left: IntArray, private val right: IntArray, private val upper: IntArray, private val lower: IntArray,
     private val top: Int, private val bottom: Int, private val first: Int, private val last: Int,
+    /** Clear places inside it, such as the lines in Spotify's circle. */
+    private val holes: BooleanArray?,
 ) {
     private enum class Way { Rows, Columns, Nearest }
 
     /** The outermost pixels are often shaded or blurred, so colors are read from a little further in. */
     private val inset = maxOf(1, (last - first) / 22)
     val width get() = last - first
+
+    /** Its colors, with any clear places in the color around them. */
+    private val colors = if (holes == null) pixels else IntArray(pixels.size).also { to ->
+        for (y in top until bottom) for (x in left[y] until right[y]) (y * w + x).let { at -> to[at] = if (holes[at] && x > left[y]) to[at - 1] else pixels[at] or (255 shl 24) }
+    }
 
     private fun rowEnds(y: Int) = y.coerceIn(top + inset, bottom - 1 - inset).let { at -> at * w + (left[at] + inset).coerceAtMost(right[at] - 1) to at * w + (right[at] - 1 - inset).coerceAtLeast(left[at]) }
     private fun columnEnds(x: Int) = x.coerceIn(first + inset, last - 1 - inset).let { at -> (upper[at] + inset).coerceAtMost(lower[at] - 1) * w + at to (lower[at] - 1 - inset).coerceAtLeast(upper[at]) * w + at }
@@ -29,7 +36,7 @@ class IconPlate private constructor(
     val rim: List<Int> = (0..24).flatMap { i ->
         val (a, b) = rowEnds(top + (bottom - 1 - top) * i / 24)
         val (c, d) = columnEnds(first + (last - 1 - first) * i / 24)
-        listOf(pixels[a], pixels[b], pixels[c], pixels[d])
+        listOf(colors[a], colors[b], colors[c], colors[d])
     }
 
     /** How much its color changes along its sides, from 0 to 1. */
@@ -37,7 +44,7 @@ class IconPlate private constructor(
 
     /** A picture whose left and right sides match goes on in rows, such as a sky over a sea. */
     private val way = run {
-        fun mismatch(ends: List<Pair<Int, Int>>) = ends.sumOf { (a, b) -> apart(pixels[a], pixels[b]) } / ends.size
+        fun mismatch(ends: List<Pair<Int, Int>>) = ends.sumOf { (a, b) -> apart(colors[a], colors[b]) } / ends.size
         val across = mismatch((1..23).map { rowEnds(top + (bottom - top) * it / 24) })
         val down = mismatch((1..23).map { columnEnds(first + (last - first) * it / 24) })
         if (minOf(across, down) > 45) Way.Nearest else if (across <= down) Way.Rows else Way.Columns
@@ -50,11 +57,11 @@ class IconPlate private constructor(
         when (way) {
             Way.Rows -> for (row in 0 until size) {
                 val (a, b) = rowEnds(from(row, y).toInt())
-                for (i in 0 until size) out[row * size + i] = blend(pixels[a], pixels[b], (from(i, x) - a % w) / maxOf(1, b - a))
+                for (i in 0 until size) out[row * size + i] = blend(colors[a], colors[b], (from(i, x) - a % w) / maxOf(1, b - a))
             }
             Way.Columns -> for (i in 0 until size) {
                 val (a, b) = columnEnds(from(i, x).toInt())
-                for (row in 0 until size) out[row * size + i] = blend(pixels[a], pixels[b], (from(row, y) - a / w) / maxOf(1, (b - a) / w))
+                for (row in 0 until size) out[row * size + i] = blend(colors[a], colors[b], (from(row, y) - a / w) / maxOf(1, (b - a) / w))
             }
             Way.Nearest -> {
                 // Where the side is in each direction. Every color goes straight outward from there.
@@ -66,7 +73,7 @@ class IconPlate private constructor(
                     val dy = sin(turn).toFloat()
                     var reach = 0f
                     while (depth((cx + dx * (reach + 1)).toInt(), (cy + dy * (reach + 1)).toInt()) >= inset) reach++
-                    pixels[(cy + dy * reach).toInt() * w + (cx + dx * reach).toInt()]
+                    colors[(cy + dy * reach).toInt() * w + (cx + dx * reach).toInt()]
                 }
                 for (row in 0 until size) for (i in 0 until size) {
                     val turn = (atan2((from(row, y) - cy).toDouble(), (from(i, x) - cx).toDouble()) / (2 * Math.PI) + 1) * SPOKES
@@ -94,8 +101,17 @@ class IconPlate private constructor(
     /** The picture with its sides faded out, to lie on its own [carried] colors without a seam. */
     val soft: Bitmap by lazy { picture { _, depth -> (depth - inset * .5f) / inset } }
 
+    /** Solid wherever the plate has or surrounds clear places, to lie under it. Null if it has none. */
+    val cover: Bitmap? by lazy {
+        if (holes == null) null else IntArray(w * h).let { out ->
+            for (y in top until bottom) for (x in first until last) if (depth(x, y) > 1) out[y * w + x] = -1
+            Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+        }
+    }
+
     /** Only the logo on the plate, or null when nothing can be told apart from it. */
     val bare: Bitmap? by lazy {
+        if (holes != null) return@lazy null
         // The plate's color spreads in from every side, over slow changes but not over an edge.
         val seed = IntArray(w * h)
         val gone = BooleanArray(w * h)
@@ -172,10 +188,13 @@ class IconPlate private constructor(
             val last = upper.indexOfLast { it < h } + 1
             val wide = last - first
             val high = bottom - top
-            if (wide < 24 || abs(wide - high) > wide * .05f || count < wide * high * .74f) return null
+            if (wide < 24 || abs(wide - high) > wide * .05f || count < wide * high * .5f) return null
             // Solid all the way across, and the same on every side.
             if ((top until bottom).any { left[it] >= right[it] } || (first until last).any { upper[it] >= lower[it] }) return null
-            if (count < (top until bottom).sumOf { right[it] - left[it] } * .985f) return null
+            val whole = (top until bottom).sumOf { right[it] - left[it] }
+            if (whole < wide * high * .74f) return null
+            val holes = if (count < whole * .985f) enclosed(pixels, w, h) else null
+            if (holes != null && (count < whole * .68f || count + holes.count { it } < whole * .97f)) return null
             val lopsided = (0 until high).sumOf { i ->
                 val near = left[top + i] - first
                 abs(near - (last - right[top + i])) + abs(near - (left[bottom - 1 - i] - first))
@@ -187,7 +206,26 @@ class IconPlate private constructor(
                 left[top + i] - first - wide / 2f * (1 - sqrt(maxOf(0f, 1 - y * y)))
             }
             if (deepest > wide * .07f) return null
-            return IconPlate(w, h, pixels, left, right, upper, lower, top, bottom, first, last)
+            return IconPlate(w, h, pixels, left, right, upper, lower, top, bottom, first, last, holes)
+        }
+
+        /** The places that aren't solid and can't be reached from outside. */
+        private fun enclosed(pixels: IntArray, w: Int, h: Int): BooleanArray {
+            val inside = BooleanArray(w * h) { pixels[it] ushr 24 <= 200 }
+            val queue = IntArray(w * h)
+            var end = 0
+            fun reach(at: Int) { if (inside[at]) { inside[at] = false; queue[end++] = at } }
+            for (x in 0 until w) { reach(x); reach((h - 1) * w + x) }
+            for (y in 0 until h) { reach(y * w); reach(y * w + w - 1) }
+            var next = 0
+            while (next < end) {
+                val at = queue[next++]
+                if (at % w > 0) reach(at - 1)
+                if (at % w < w - 1) reach(at + 1)
+                if (at >= w) reach(at - w)
+                if (at < w * (h - 1)) reach(at + w)
+            }
+            return inside
         }
     }
 }

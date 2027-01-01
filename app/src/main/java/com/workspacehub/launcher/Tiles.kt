@@ -9,6 +9,9 @@ const val CLAY = 0xFFC96F4E.toInt()
 /** How the launcher links to a project of its own. Followed by the repository's name. */
 const val PROJECT_LINK = "workspacehub:project/"
 
+/** What an icon is stored under, or null without one. Icons from the library, whose names start with @, are kept apart for each [url] so that each can have its own look. */
+fun iconKeyOf(icon: String?, url: String) = when { icon == null -> null; icon.startsWith("@") -> "glyph:${icon.drop(1)}#$url"; else -> "file:$icon" }
+
 /** Something a hexagon can hold. */
 sealed interface Tile {
     /** What its picture is stored under, or null when it shows a letter instead. */
@@ -23,16 +26,18 @@ sealed interface Tile {
     }
 
     /**
-     * A website, Claude artifact, contact or project, opened by its link as if it were an app. [icon] is a file name.
+     * A website, Claude artifact, contact or project, opened by its link as if it were an app. [icon] is a file name, or @ and a name in the icon library.
      * For a contact, [via] names the [ChatApp] and [to] is the number or username as it was typed.
      */
     data class Link(val name: String, val url: String, val color: Int = CLAY, val icon: String? = null, val via: String? = null, val to: String? = null) : Tile {
-        override val iconKey get() = icon?.let { "file:$it" }
+        override val iconKey get() = iconKeyOf(icon, url)
         val chat get() = ChatApp.named(via)
         /** What the small mark for a contact's app is stored under. */
         val badgeKey get() = chat?.let { "chat:${it.name}" }
         /** The repository this opens, if it is a project. */
         val project get() = url.takeIf { it.startsWith(PROJECT_LINK) }?.removePrefix(PROJECT_LINK)
+        /** The page of the launcher this goes to, if it is a button for one. */
+        val place get() = url.takeIf { it.startsWith(PLACE_LINK) }?.removePrefix(PLACE_LINK)
         val isArtifact get() = claudeLink(url) != null
     }
 

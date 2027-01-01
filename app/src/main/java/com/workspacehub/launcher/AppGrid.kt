@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -79,7 +80,7 @@ fun AllApps(
             colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
         )
         Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
-            for (option in AppSort.entries) FilterChip(option == sort, { onSort(option) }, { Text(option.title) }, colors = FilterChipDefaults.filterChipColors(containerColor = if (backdrop) plate else Color.Transparent))
+            for (option in AppSort.entries) Chip(option == sort, { onSort(option) }, { Text(option.title) }, idle = if (backdrop) plate else Color.Transparent)
         }
     }
     if (results.isEmpty()) Text(
@@ -215,8 +216,8 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
             }
         })
 
-        val shine = LocalShine.current
-    val painter = remember(shine) { HexPainter(shine) }
+        val painter = rememberPainter()
+        val font = LocalSkin.current.font
         val colors = MaterialTheme.colorScheme
         val quiet = if (backdrop) colors.onSurface else colors.onSurfaceVariant
         val shade = if (backdrop) Shadow(colors.surface, blurRadius = 8f) else null
@@ -228,7 +229,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
             fun spot(p: Offset) = middle + (p * zoom + pan).let { plate.project(it.x, it.y, top) }
             for (title in shown.titles) {
                 val text = measurer.measure(
-                    title.text, TextStyle(quiet.copy(alpha = quiet.alpha * progress.value.coerceIn(0f, 1f)), 12.sp * zoom, FontWeight.Medium, shadow = shade),
+                    title.text, TextStyle(quiet.copy(alpha = quiet.alpha * progress.value.coerceIn(0f, 1f)), 12.sp * zoom, FontWeight.Medium, fontFamily = font, shadow = shade),
                     TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = (title.width * zoom).toInt().coerceAtLeast(1)),
                 )
                 drawText(text, topLeft = spot(title.at) - Offset(0f, text.size.height / 2f))
@@ -241,12 +242,12 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                 val far = plate.radius * 2
                 if (seen.x < -far || seen.y < -far || seen.x > width + far || seen.y > height + far) return
                 painter.block(this, plate, at, lift, app.icon?.color ?: Color(0xFF30353B), app.icon, shape, glow = lift > 0)
-                if (names && lift == 0f) label(colors, measurer, app.label, seen + Offset(0f, plate.radius * .62f), plate.radius * 1.3f, 10.dp.toPx())
+                if (names && lift == 0f) label(colors, measurer, font, app.label, seen + Offset(0f, plate.radius * .62f), plate.radius * 1.3f, 10.dp.toPx())
             }
             for (key in shown.places.keys.sortedBy { plate.depth(placeOf(it)) }) if (key != pressed) app(key, 0f)
             pressed?.let { key ->
                 app(key, 1f)
-                byKey[key]?.let { label(colors, measurer, it.label, spot(placeOf(key)) - Offset(0f, plate.radius + 34.dp.toPx()), width * .8f, 16.dp.toPx()) }
+                byKey[key]?.let { label(colors, measurer, font, it.label, spot(placeOf(key)) - Offset(0f, plate.radius + 34.dp.toPx()), width * .8f, 16.dp.toPx()) }
             }
         }
 
@@ -267,9 +268,9 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
     }
 
 /** A name on a pill, kept on screen. */
-private fun DrawScope.label(colors: ColorScheme, measurer: TextMeasurer, name: String, at: Offset, widest: Float, size: Float) {
+private fun DrawScope.label(colors: ColorScheme, measurer: TextMeasurer, font: FontFamily?, name: String, at: Offset, widest: Float, size: Float) {
     val text = measurer.measure(
-        name, TextStyle(colors.onSurface, (size / density / fontScale).sp, FontWeight.Medium), TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = widest.toInt().coerceAtLeast(1)),
+        name, TextStyle(colors.onSurface, (size / density / fontScale).sp, FontWeight.Medium, fontFamily = font), TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = widest.toInt().coerceAtLeast(1)),
     )
     val box = Size(text.size.width + size, text.size.height + size * .4f)
     val x = (at.x - box.width / 2).coerceIn(0f, maxOf(0f, this.size.width - box.width))

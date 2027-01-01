@@ -80,7 +80,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
                 val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
                     if (uri != null) readPicture(context, uri).let { if (it != null) photo = it else note = "That picture couldn't be read." }
                 }
-                OutlinedButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) {
+                SideButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) {
                     Text(if (photo != null) "Picture chosen. Change it" else if (widget.data["picture"] != null) "Change the picture" else "Choose a picture")
                 }
             }
@@ -96,7 +96,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
             WidgetKind.Photo -> photo != null || widget.data["picture"] != null
             else -> true
         }
-        Button({
+        MainButton({
             // The ring starts closing on the day you set it up.
             if (kind == WidgetKind.Countdown && (isNew || widget.data["date"] != old.data["date"])) set("from", LocalDate.now().toString())
             if (kind == WidgetKind.Contact) widget = widget.copy(data = widget.data - "number" + mapOf("via" to person.app.name, "name" to person.name.trim(), "to" to person.to.trim()))
@@ -114,7 +114,7 @@ private fun TextLine(label: String, value: String?, onChange: (String) -> Unit) 
 private fun Choices(label: String, options: List<String>, selected: String, onPick: (String) -> Unit) = Column {
     Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (option in options) FilterChip(option == selected, { onPick(option) }, { Text(option) })
+        for (option in options) Chip(option == selected, { onPick(option) }, { Text(option) })
     }
 }
 
@@ -141,7 +141,7 @@ private fun ZoneField(zone: String?, onPick: (String?) -> Unit) {
 private fun DateField(date: String?, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val chosen = date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-    OutlinedButton({ open = true }) { Text(chosen?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)) ?: "Pick a date") }
+    SideButton({ open = true }) { Text(chosen?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)) ?: "Pick a date") }
     if (open) {
         // The picker counts in UTC, so convert in UTC too or the day can slip.
         val state = rememberDatePickerState((chosen ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
@@ -170,7 +170,7 @@ fun SearchPage(engine: String?, onGo: (String) -> Unit, onBack: () -> Unit) {
             text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text("Search or web address") }, singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { go() }),
         )
-        Button(::go, enabled = text.isNotBlank()) { Text("Search") }
+        MainButton(::go, enabled = text.isNotBlank()) { Text("Search") }
     }
 }
 

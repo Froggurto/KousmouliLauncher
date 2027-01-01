@@ -36,9 +36,17 @@ data class Tone(
     val hue: Float, val vivid: Float, val brightness: Float, val second: Float = (hue + 40) % 360, val colors: List<Color> = emptyList(), val chosen: Color? = null,
 ) {
     /** The same background with the controls in [color]. */
-    fun with(color: Color): Tone {
+    fun with(color: Color, other: Color? = null): Tone {
         val hsl = FloatArray(3).also { ColorUtils.colorToHSL(color.toArgb(), it) }
-        return copy(hue = hsl[0], vivid = hsl[1], second = (hsl[0] + 18) % 360, chosen = color)
+        return copy(hue = hsl[0], vivid = hsl[1], second = other?.let { FloatArray(3).also { to -> ColorUtils.colorToHSL(it.toArgb(), to) }[0] } ?: ((hsl[0] + 18) % 360), chosen = color)
+    }
+
+    /** Its two colors at full strength, for a theme that follows the background. Gray backgrounds give light gray. */
+    val blend: Blend get() {
+        if (vivid < .04f) return Blend(BlackScheme.primary)
+        // Colors far apart on the color wheel turn gray where they meet.
+        val apart = (second - hue).mod(360f).let { if (it > 180) it - 360 else it }
+        return Blend(Color.hsv(hue, .76f, .88f).toArgb(), Color.hsv((hue + apart.coerceIn(-60f, 60f)).mod(360f), .74f, .84f).toArgb())
     }
 
     /** Whether dark writing suits the background once it is darkened by [dim]. */

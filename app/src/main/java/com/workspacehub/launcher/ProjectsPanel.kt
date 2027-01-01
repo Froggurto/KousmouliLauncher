@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,14 +34,14 @@ private fun dayOf(time: String) = runCatching {
 }.getOrNull()
 
 /** A letter on a color, as a picture. */
-private fun letterIcon(letter: String, color: Color): HexIcon {
+private fun letterIcon(letter: String, color: Color, face: Typeface): HexIcon {
     val side = 200
     val picture = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = (if (color.luminance() > .6f) Color.Black else Color.White).toArgb()
         textSize = side * .4f
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        typeface = face
     }
     Canvas(picture).run {
         drawColor(color.toArgb())
@@ -53,10 +56,13 @@ fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -
     LaunchedEffect(model.signedIn) { if (model.signedIn && model.repos.isEmpty()) model.refresh() }
     if (!model.signedIn) return SignIn(model, onLink)
     var query by remember { mutableStateOf("") }
-    val letters = remember { HashMap<Pair<String, Int>, HexIcon>() }
+    val font = LocalSkin.current.font ?: FontFamily.Default
+    val resolver = LocalFontFamilyResolver.current
+    val face = remember(font, resolver) { resolver.resolve(font, FontWeight.Bold).value as Typeface }
+    val letters = remember(face) { HashMap<Pair<String, Int>, HexIcon>() }
     val entries = model.repos.filter { it.name.contains(query.trim(), ignoreCase = true) }.map { repo ->
         val project = model.projects[repo.name] ?: Project()
-        val icon = project.logo?.let { icons["file:$it"] } ?: letters.getOrPut(repo.short.take(1) to project.color) { letterIcon(repo.short, Color(project.color)) }
+        val icon = repo.tile(project).iconKey?.let(icons::get) ?: letters.getOrPut(repo.short.take(1) to project.color) { letterIcon(repo.short, Color(project.color), face) }
         project.favorite to AppEntry(repo.name, repo.short, icon)
     }
     val (favorites, others) = entries.partition { it.first }.let { (a, b) -> a.map { it.second } to b.map { it.second } }
@@ -83,7 +89,7 @@ fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -
 
 @Composable
 private fun RepoLogo(repo: Repo, project: Project?, icons: Map<String, HexIcon>, size: Int) =
-    HexBadge(project?.logo?.let { icons["file:$it"] }, repo.short, Color(project?.color ?: SLATE), size)
+    HexBadge(repo.tile(project).iconKey?.let(icons::get), repo.short, Color(project?.color ?: SLATE), size)
 
 @Composable
 private fun SignIn(model: Projects, onLink: (String) -> Unit) = Column(
@@ -93,13 +99,13 @@ private fun SignIn(model: Projects, onLink: (String) -> Unit) = Column(
     Text("Connect GitHub", style = MaterialTheme.typography.headlineSmall)
     Text("GitHub signs apps in with a token, a password you make just for this app. It only needs to read, and it's stored encrypted on this phone.")
     Text("1. Open GitHub and choose \"All repositories\". The rest is filled in.\n2. Tap Generate token and copy it.\n3. Paste it here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    OutlinedButton({ onLink(GitHub.NEW_TOKEN) }) { Text("Make a token on GitHub") }
+    SideButton({ onLink(GitHub.NEW_TOKEN) }) { Text("Make a token on GitHub") }
     OutlinedTextField(
         token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Token") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
     )
     model.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    Button({ model.signIn(token) }, enabled = token.isNotBlank() && !model.busy) { Text(if (model.busy) "Connecting…" else "Connect") }
+    MainButton({ model.signIn(token) }, enabled = token.isNotBlank() && !model.busy) { Text(if (model.busy) "Connecting…" else "Connect") }
 }
 
 private enum class Part(val title: String) { Work("Work"), Activity("Activity"), Issues("Issues"), Releases("Releases") }
@@ -110,7 +116,7 @@ private enum class Part(val title: String) { Work("Work"), Activity("Activity"),
 fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink: (String) -> Unit, onSave: (Project, Picked?) -> Unit, onBack: () -> Unit) {
     val project = model.projects[repo.name] ?: Project()
     var editing by remember { mutableStateOf(false) }
-    if (editing) return ProjectForm(repo, project, project.logo?.let { icons["file:$it"] }, { to, picture -> editing = false; onSave(to, picture) }) { editing = false }
+    if (editing) return ProjectForm(repo, project, repo.tile(project).iconKey?.let(icons::get), { to, picture -> editing = false; onSave(to, picture) }) { editing = false }
 
     var part by rememberSaveable { mutableStateOf(Part.Work) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -138,12 +144,12 @@ fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (option in Part.entries) FilterChip(option == part, { part = option }, { Text(option.title) })
+            for (option in Part.entries) Chip(option == part, { part = option }, { Text(option.title) })
         }
         if (part == Part.Work) {
-            for (chat in project.chats) Button({ onLink(chat.link) }, Modifier.fillMaxWidth()) { Text(chat.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            OutlinedButton({ onLink("claude://code/new?repo=${repo.name}") }, Modifier.fillMaxWidth()) { Text("Start a new Claude Code chat") }
-            OutlinedButton({ onLink(repo.page) }, Modifier.fillMaxWidth()) { Text("Open on GitHub") }
+            for (chat in project.chats) MainButton({ onLink(chat.link) }, Modifier.fillMaxWidth()) { Text(chat.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            SideButton({ onLink("claude://code/new?repo=${repo.name}") }, Modifier.fillMaxWidth()) { Text("Start a new Claude Code chat") }
+            SideButton({ onLink(repo.page) }, Modifier.fillMaxWidth()) { Text("Open on GitHub") }
             Heading("To-dos")
             TaskList(project.tasks) { onSave(project.copy(tasks = it.ifEmpty { null }), null) }
             Heading("Notes")
@@ -209,7 +215,7 @@ private fun ProjectForm(repo: Repo, old: Project, oldIcon: HexIcon?, onSave: (Pr
             if (chats.size > 1) TextButton({ chats.removeAt(i) }, contentPadding = PaddingValues(0.dp)) { Text("Remove chat ${i + 1}") }
         }
         TextButton({ chats.add(Chat("", "")) }, contentPadding = PaddingValues(0.dp)) { Text("Add another chat") }
-        Button({
+        MainButton({
             val kept = chats.filter { it.link.isNotBlank() }.mapIndexed { i, chat -> Chat(chat.name.trim().ifEmpty { "Claude chat" + if (i > 0) " ${i + 1}" else "" }, chatLink(chat.link)!!) }
             onSave(old.copy(chats = kept, color = icon.color, logo = icon.file), icon.picked)
         }, enabled = chats.none(::wrong) && !icon.busy) { Text("Save") }

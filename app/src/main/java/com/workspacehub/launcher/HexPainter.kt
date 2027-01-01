@@ -4,6 +4,8 @@ import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.center
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,13 +34,22 @@ import kotlin.math.sqrt
 /** Whether blocks have light catching their edge, from Settings. */
 val LocalShine = staticCompositionLocalOf { true }
 
+/** A painter with the chosen shine and font. */
+@Composable
+fun rememberPainter(): HexPainter {
+    val shine = LocalShine.current
+    val font = LocalSkin.current.font
+    return remember(shine, font) { HexPainter(shine, font) }
+}
+
 /** Draws hexagons, reusing its objects so that animation doesn't churn memory. */
-class HexPainter(private val shine: Boolean = true) {
+class HexPainter(private val shine: Boolean = true, private val font: FontFamily? = null) {
     private val path = Path()
     private val wall = Path()
     private val matrix = Matrix()
     private val face = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shaders = WeakHashMap<HexIcon, BitmapShader>()
+    private val badges = WeakHashMap<HexIcon, BitmapShader>()
 
     private fun ring(plate: HexPlate, at: Offset, z: Float, shape: List<Offset>, scale: Float): List<Offset> =
         shape.map { plate.project(at.x + it.x * scale, at.y + it.y * scale, z) }
@@ -69,7 +81,7 @@ class HexPainter(private val shine: Boolean = true) {
         block(scope, plate, at, lift, color, icon)
         if (icon == null && tile is Tile.Link) with(scope) {
             val ink = if (color.luminance() > .6f) Color.Black else Color.White
-            val drawn = measurer.measure(tile.name.take(1).uppercase(), TextStyle(ink, (plate.radius * .8f / density / fontScale).sp, FontWeight.Medium))
+            val drawn = measurer.measure(tile.name.take(1).uppercase(), TextStyle(ink, (plate.radius * .8f / density / fontScale).sp, FontWeight.Medium, fontFamily = font))
             val middle = size.center + plate.project(at.x, at.y, topOf(plate, lift))
             drawText(drawn, topLeft = middle - Offset(drawn.size.width / 2f, drawn.size.height / 2f))
         }
@@ -85,7 +97,7 @@ class HexPainter(private val shine: Boolean = true) {
         drawPath(path, Color(0xFF14171A))
         path.trace(ring(plate, at, top, HexPlate.outline, r), c)
         if (icon != null) drawIntoCanvas { canvas ->
-            val shader = shaders.getOrPut(icon) { BitmapShader(icon.bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+            val shader = badges.getOrPut(icon) { BitmapShader(icon.bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
             val side = icon.bitmap.width.toFloat()
             val to = listOf(-r to -r, r to -r, r to r, -r to r).flatMap { (x, y) -> (c + plate.project(at.x + x, at.y + y, top)).let { listOf(it.x, it.y) } }
             matrix.setPolyToPoly(floatArrayOf(0f, 0f, side, 0f, side, side, 0f, side), 0, to.toFloatArray(), 0, 4)
@@ -94,7 +106,7 @@ class HexPainter(private val shine: Boolean = true) {
             canvas.nativeCanvas.drawPath(path.asAndroidPath(), face)
         } else {
             drawPath(path, Color(chat.color))
-            val drawn = measurer.measure(chat.title.take(1), TextStyle(Color.White, (r / density / fontScale).sp, FontWeight.Bold))
+            val drawn = measurer.measure(chat.title.take(1), TextStyle(Color.White, (r / density / fontScale).sp, FontWeight.Bold, fontFamily = font))
             drawText(drawn, topLeft = c + plate.project(at.x, at.y, top) - Offset(drawn.size.width / 2f, drawn.size.height / 2f))
         }
     }
@@ -116,6 +128,10 @@ class HexPainter(private val shine: Boolean = true) {
         val rim = ring(plate, at, top, shape, scale)
         val c = size.center
 
+        // A gradient across the screen gives each block the colors of the place it is at.
+        val flow = picture?.flow
+        fun across(p: Offset) = flow!!.at((c.x + p.x) / size.width, (c.y + p.y) / size.height, size)
+
         val left = shape.minOf { it.x } * scale
         val right = shape.maxOf { it.x } * scale
         val high = shape.minOf { it.y } * scale
@@ -124,7 +140,7 @@ class HexPainter(private val shine: Boolean = true) {
         // A faint pool of the block's own color on the black around it.
         if (glow) {
             val foot = c + plate.project(at.x + (left + right) / 2, at.y + (high + low) / 2 + r * .35f, 0f)
-            val pool = color.copy(alpha = .22f + .12f * lift.coerceIn(0f, 1f))
+            val pool = (if (flow != null) across(rim[0]) else color).copy(alpha = .22f + .12f * lift.coerceIn(0f, 1f))
             val reach = Offset((right - left) / 2 + r * .6f, (low - high) / 2 + r * .45f)
             withTransform({ scale(reach.x / reach.y, 1f, foot) }) {
                 drawCircle(Brush.radialGradient(listOf(pool, Color.Transparent), foot, reach.y), reach.y, foot)
@@ -145,13 +161,14 @@ class HexPainter(private val shine: Boolean = true) {
             val spill = edge / edge.getDistance() * 1.5f // Overlap the next strip so no hairline shows between them.
             wall.trace(listOf(rim[i], rim[next] + spill, base[next] + spill, base[i]), c)
             val step = (shape[next] - shape[i]).let { it / it.getDistance() }
-            val side = if (rims == null) plain else sideOf(rims[i * rims.size / rim.size])
+            val side = if (flow != null) sideOf(across(rim[i])) else if (rims == null) plain else sideOf(rims[i * rims.size / rim.size])
             drawPath(wall, lerp(Color.Black, side, .61f - step.y * .17f + step.x * .15f))
         }
 
         path.trace(rim, c)
+        if (flow != null) drawPath(path, flow.brush)
         if (picture != null) drawIntoCanvas { canvas ->
-            val shader = shaders.getOrPut(picture) { BitmapShader(picture.bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+            val shader = shaders.getOrPut(picture) { BitmapShader(picture.loose ?: picture.bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
             // Crop the picture evenly to the block's proportions.
             val w = picture.bitmap.width.toFloat()
             val h = picture.bitmap.height.toFloat()

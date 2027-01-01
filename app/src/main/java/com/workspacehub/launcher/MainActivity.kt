@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -49,18 +50,22 @@ class MainActivity : ComponentActivity() {
             WatchPhoneWallpaper { model.phoneTone = it }
             val tone = model.tone
             val light = model.light
-            LaunchedEffect(light) {
-                WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light }
+            val font = remember(look.font) { Fonts.family(this, look.font) }
+            val skin = remember(look, tone, light, font, model.theme, model.wallpaper) { model.skin(font) }
+            val dark = skin.pages?.takeIf { !model.panel.isOpen }?.let { it.words != Color.White } ?: light
+            LaunchedEffect(dark) {
+                WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = dark; isAppearanceLightNavigationBars = dark }
             }
-            val scheme = remember(tone, light, look.backdrop) { model.scheme }
-            LaunchedEffect(scheme) { model.redrawSymbols() }
+            val scheme = remember(look, tone, light) { model.scheme }
+            LaunchedEffect(model.symbolPaint) { model.redrawSymbols() }
+            LaunchedEffect(model.appPaint) { model.repaintApps() }
             val minute by currentMinute()
-            LaunchedEffect(minute) { model.redrawSymbols(Symbol.Clock) }
+            LaunchedEffect(minute) { model.redrawSymbols(Symbol.Clock.glyph) }
             // Shows the watchdog that animations still run.
             LaunchedEffect(Unit) {
                 repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { withFrameNanos { }; Watchdog.pulse.page = SystemClock.uptimeMillis(); delay(1_000) } }
             }
-            LauncherTheme(scheme, look.shine) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
+            LauncherTheme(scheme, look.shine, skin, model.swatches) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
         }
     }
 
@@ -102,6 +107,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun open(tile: Tile) {
+        (tile as? Tile.Link)?.place?.let { return model.goTo(it) }
         window.decorView.removeCallbacks(settled)
         val opened = model.open(tile) {
             when (tile) {

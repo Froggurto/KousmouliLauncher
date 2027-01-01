@@ -17,9 +17,12 @@ import java.util.Locale
 @Immutable
 data class AppEntry(val key: String, val label: String, val icon: HexIcon? = null, val genre: Genre = Genre.Other)
 
-/** An icon redrawn as a square that fills a hexagon edge to edge, its main color, and the color along its sides: on average, and at each point of the outline. */
+/**
+ * An icon redrawn as a square that fills a hexagon edge to edge, its main color, and the color along its sides: on average,
+ * and at each point of the outline. With [flow], a gradient goes on from hexagon to hexagon behind [loose], the same icon without its background.
+ */
 @Immutable
-class HexIcon(val bitmap: Bitmap, val color: Color, val edge: Color = color, val rims: List<Color> = emptyList()) {
+class HexIcon(val bitmap: Bitmap, val color: Color, val edge: Color = color, val rims: List<Color> = emptyList(), val flow: Blend? = null, val loose: Bitmap? = null) {
     /** The color group it is sorted under. */
     val shade by lazy { mainShade(bitmap) }
 }
@@ -73,7 +76,7 @@ class InstalledApps(private val context: Context) {
     private val density = context.resources.displayMetrics.density
 
     /** Calls [emit] with names first so the list appears at once, then again with icons, each [dress]ed in its own style. */
-    fun load(dress: (key: String, original: () -> Logo?) -> Pair<Logo, IconStyle>?, emit: (List<AppEntry>) -> Unit) {
+    fun load(dress: (key: String, original: () -> Logo?) -> Pair<Logo, IconStyle>?, flows: (key: String) -> Boolean, emit: (List<AppEntry>) -> Unit) {
         val collator = Collator.getInstance()
         val found = service.getActivityList(null, user)
             .filter { it.componentName.packageName != context.packageName }
@@ -82,7 +85,7 @@ class InstalledApps(private val context: Context) {
         emit(found.map { it.second })
         val size = (LIST_ICON_DP * density).toInt()
         emit(found.map { (info, app) -> app.copy(icon = runCatching {
-            dress(app.key) { Logo.of(info.getIcon(DisplayMetrics.DENSITY_XXHIGH), size) }?.let { (logo, style) -> logo.at(style, size).also { it.shade } }
+            dress(app.key) { Logo.of(info.getIcon(DisplayMetrics.DENSITY_XXHIGH), size) }?.let { (logo, style) -> logo.at(style, size, flows(app.key)).also { it.shade } }
         }.getOrNull()) })
     }
 

@@ -34,10 +34,13 @@ val HexShape = GenericShape { size, _ ->
     close()
 }
 
+/** Cut out as a hexagon. */
+fun Modifier.clipHex() = clip(HexShape)
+
 /** Every installed app with a search box. [onLink] adds rows for a website or a Claude artifact, and [onWidget] one for widgets. */
 @Composable
 fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, onLink: ((Tile.Link, Picked?) -> Unit)?, onWidget: ((WidgetKind) -> Unit)? = null,
-    installed: Set<String> = emptySet(), projects: List<Tile.Link> = emptyList(), icons: Map<String, HexIcon> = emptyMap(), onClose: () -> Unit) {
+    installed: Set<String> = emptySet(), projects: List<Tile.Link> = emptyList(), icons: Map<String, HexIcon> = emptyMap(), workspaces: List<Workspace> = emptyList(), onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var linking by remember { mutableStateOf<Boolean?>(null) } // True for an artifact, false for a website.
     val results = remember(apps, query) { searchApps(apps.orEmpty(), query) }
@@ -50,6 +53,8 @@ fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, on
     if (person && onLink != null) return ContactForm(null, null, installed, onLink) { person = false }
     var project by remember { mutableStateOf(false) }
     if (project && onLink != null) return ProjectList(projects, icons, { onLink(it, null) }) { project = false }
+    var place by remember { mutableStateOf(false) }
+    if (place && onLink != null) return PlaceList(workspaces, { onLink(it, null) }) { place = false }
     val artifact = linking
     if (artifact != null && onLink != null) {
         LinkForm(artifact, old = null, oldIcon = null, onSave = onLink, onBack = { linking = null })
@@ -75,6 +80,7 @@ fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, on
                 AddRow("Widget", SLATE) { widgets = true }
             }
             if (onLink != null && query.isBlank()) {
+                item(key = "place") { ListRow("Workspace or page", { place = true }) { GlyphBadge("hexagons") } }
                 item(key = "contact") { AddRow("Contact", ChatApp.WhatsApp.color) { person = true } }
                 if (projects.isNotEmpty()) item(key = "project") { AddRow("Project", 0xFF8B5CF0.toInt()) { project = true } }
             }
@@ -127,7 +133,7 @@ fun TitleRow(title: String, backLabel: String, onBack: () -> Unit) =
     }
 
 @Composable
-private fun ListRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: @Composable () -> Unit) = Row(
+fun ListRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: @Composable () -> Unit) = Row(
     modifier.clickable(role = Role.Button, onClick = onClick).fillMaxWidth().padding(horizontal = 24.dp, vertical = 9.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {

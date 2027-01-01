@@ -140,10 +140,10 @@ fun ContactFields(choice: ContactChoice, installed: Set<String>, onApp: (ChatApp
     Text("Reach them with", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
     val (here, missing) = ChatApp.entries.partition { it.packages.isEmpty() || it.packages.any(installed::contains) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (option in here + missing) FilterChip(option == app, { choice.app = option; choice.problem = null; onApp(option) }, { Text(option.title) })
+        for (option in here + missing) Chip(option == app, { choice.app = option; choice.problem = null; onApp(option) }, { Text(option.title) })
     }
     Text(app.hint + if (app in missing) " It doesn't seem to be on this phone." else "", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (app.finds in setOf(Finds.Number, Finds.Either, Finds.Mail)) OutlinedButton({
+    if (app.finds in setOf(Finds.Number, Finds.Either, Finds.Mail)) SideButton({
         val from = if (app.finds == Finds.Mail) Email.CONTENT_URI else Phone.CONTENT_URI
         runCatching { picker.launch(Intent(Intent.ACTION_PICK, from)) }.onFailure { choice.problem = "No contacts app was found." }
     }) { Text("Pick from your contacts") }
@@ -182,7 +182,7 @@ fun ContactForm(old: Tile.Link?, oldIcon: HexIcon?, installed: Set<String>, onSa
         // The color follows the app until you choose one yourself.
         ContactFields(choice, installed, { app -> if (ChatApp.entries.any { it.color == icon.color }) icon.color = app.color }, { icon.picture = it })
         IconPicker(icon, choice.name)
-        Button(
+        MainButton(
             { address?.let { onSave(Tile.Link(choice.name.trim(), it, icon.color, icon.file, choice.app.name, choice.to.trim()), icon.picked) } },
             enabled = choice.name.isNotBlank() && address != null && !icon.busy,
         ) { Text(if (old == null) "Add" else "Save") }

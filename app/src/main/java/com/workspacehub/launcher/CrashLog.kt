@@ -88,11 +88,11 @@ fun CrashLogPage(log: CrashLog, onBack: () -> Unit) {
     FormPage("Crash log", onBack) {
         Text(if (troubles.isEmpty()) "Nothing has gone wrong since the log was last cleared." else "This stays on your phone. A report can mention things you were using, so look through it before you share it.", color = quiet)
         if (troubles.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({
+            MainButton({
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "WorkspaceHub crash log").putExtra(Intent.EXTRA_TEXT, text())
                 runCatching { context.startActivity(Intent.createChooser(send, "Share the crash log")) }
             }) { Text("Share") }
-            OutlinedButton({ context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Crash log", text())) }) { Text("Copy") }
+            SideButton({ context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Crash log", text())) }) { Text("Copy") }
             TextButton({ log.clear(); troubles = log.all() }) { Text("Clear") }
         }
         for (trouble in troubles) Column(Modifier.fillMaxWidth().clickable { open = if (open == trouble.at) null else trouble.at }.padding(vertical = 8.dp)) {

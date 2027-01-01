@@ -13,21 +13,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /** [onHome] asks Android for the change; the switch follows what the phone is really set to. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsPanel(isDefaultHome: Boolean, look: Look, auto: Color, colors: List<Pair<String, Int>>, onHome: (Boolean) -> Unit, onLook: (Look) -> Unit, onPicture: (Bitmap) -> Unit, onIcons: () -> Unit = {}, onTroubles: () -> Unit = {}) =
+fun SettingsPanel(isDefaultHome: Boolean, look: Look, onHome: (Boolean) -> Unit, onLook: (Look) -> Unit, onPicture: (Bitmap) -> Unit, onIcons: () -> Unit = {}, onTheme: () -> Unit = {}, onFont: () -> Unit = {}, onTroubles: () -> Unit = {}) =
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
         val context = LocalContext.current
@@ -48,30 +46,39 @@ fun SettingsPanel(isDefaultHome: Boolean, look: Look, auto: Color, colors: List<
 
         Toggle("Shine on hexagons", "A line of light along the edge of each hexagon.", look.shine) { onLook(look.copy(shine = it)) }
 
-        Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
-            Text("Color of buttons and menus", style = MaterialTheme.typography.bodyLarge)
-            Text("A follows the background. ${if (colors === Paints) "Or pick one" else "The next ones are your wallpaper's main colors"}, and the rainbow mixes any color.", color = quiet, style = MaterialTheme.typography.bodyMedium)
-            ColorChoice(look.theme, auto, colors) { onLook(look.copy(theme = it)) }
-        }
+        Link("Theme and colors", "One color or gradient for everything, or a different one for the menu, buttons, hexagons and more.", onTheme)
+        Link("Font", "The font and size of everything WorkspaceHub writes.", onFont)
         Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
             Text("Background", style = MaterialTheme.typography.bodyLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in Backdrop.entries) FilterChip(
+                for (option in Backdrop.entries) Chip(
                     look.backdrop == option, { if (option == Backdrop.Picture && look.picture == null) pick() else onLook(look.copy(backdrop = option)) }, { Text(option.title) },
                 )
             }
             if (unreadable) Text("That picture couldn't be read.", color = MaterialTheme.colorScheme.error)
             if (look.backdrop == Backdrop.Picture) TextButton(::pick, contentPadding = PaddingValues(0.dp)) { Text("Choose another picture") }
-            if (look.backdrop == Backdrop.Black && look.theme == null) FilterChip(look.tint, { onLook(look.copy(tint = !look.tint)) }, { Text("Color the menus like the phone's wallpaper") })
+            if (look.backdrop == Backdrop.Black && look.theme == null) Chip(look.tint, { onLook(look.copy(tint = !look.tint)) }, { Text("Color the menus like the phone's wallpaper") })
             if (look.backdrop != Backdrop.Black) {
                 Text("Darken it", Modifier.padding(top = 8.dp), quiet)
-                Slider(look.dim, { onLook(look.copy(dim = it)) }, Modifier.semantics { contentDescription = "Darken the background" }, valueRange = 0f..(.85f))
+                Slide(look.dim, { onLook(look.copy(dim = it)) }, "Darken the background", 0f..(.85f))
             }
         }
         Heading("Icons")
-        Toggle("WorkspaceHub's own icons", "Simple drawings for basic apps such as the camera, clock and files. The clock shows the real time. Hold any app to choose for it alone.", look.symbols) { onLook(look.copy(symbols = it)) }
-        if (look.symbols) FlowRow(Modifier.padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
-            for (option in SymbolLook.entries) FilterChip(look.symbolLook == option, { onLook(look.copy(symbolLook = option)) }, { Text(option.title) })
+        Toggle("WorkspaceHub's own icons", "Drawings for basic apps such as the camera, clock and files. The clock shows the real time. Hold any app to choose for it alone.", look.symbols) { onLook(look.copy(symbols = it)) }
+        Column(Modifier.padding(horizontal = 24.dp)) {
+            Text("How WorkspaceHub's icons look, also on buttons and in the menu", color = quiet, style = MaterialTheme.typography.bodyMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in SymbolDraw.entries) Chip(look.draw == option, { onLook(look.copy(draw = option)) }, { Text(option.title) })
+            }
+            // Choosing one of these takes back a color set for them on the theme page.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in SymbolLook.entries) Chip(Area.Symbols !in look.areas && look.symbolLook == option, { onLook(look.copy(symbolLook = option, areas = look.areas - Area.Symbols)) }, { Text(option.title) })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                for (name in listOf("calculator", "files", "camera", "message-dots", "calendar", "device-gamepad-2")) Box(Modifier.size(44.dp).clipHex()) { GlyphBadge(name) }
+            }
+            Text("Line thickness", color = quiet, style = MaterialTheme.typography.bodyMedium)
+            Slide(look.line, { onLook(look.copy(line = (it * 10).roundToInt() / 10f)) }, "Line thickness", 1f..3f)
         }
         Link("Background of every app icon", "A color, gradient and zoom for all apps you haven't changed yourself.", onIcons)
 
@@ -83,7 +90,8 @@ fun SettingsPanel(isDefaultHome: Boolean, look: Look, auto: Color, colors: List<
         Heading("Help")
         Toggle("Offer help when it freezes", "A window lets you restart WorkspaceHub or go back to your normal home screen.", look.watch) { onLook(look.copy(watch = it)) }
         Link("Crash log", "What went wrong and when, to read or share.", onTroubles)
-        Text("Version ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", Modifier.padding(24.dp), quiet, style = MaterialTheme.typography.bodyMedium)
+        Text("Version ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp), quiet, style = MaterialTheme.typography.bodyMedium)
+        Text("Icon library by Tabler (MIT License). Built-in fonts under the SIL Open Font License.", Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp), quiet, style = MaterialTheme.typography.bodySmall)
     }
 
 @Composable
@@ -104,5 +112,5 @@ fun Toggle(title: String, about: String, on: Boolean, side: Dp = 24.dp, onChange
         Text(title, style = MaterialTheme.typography.bodyLarge)
         Text(about, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
-    Switch(on, null)
+    Flip(on)
 }

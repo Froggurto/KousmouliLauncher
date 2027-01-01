@@ -6,6 +6,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.AdaptiveIconDrawable
@@ -31,10 +32,19 @@ data class IconStyle(
     val keep: Boolean = false,
     /** Whether its own colors go on to the sides, or null to do so where it looks right. */
     val carry: Boolean? = null,
-    /** The name of a [Symbol] to show instead, [ORIGINAL] for the app's own icon, or null to do as Settings says. */
+    /** The name of a [Symbol] or the key of a [Glyph] to show instead, [ORIGINAL] for the app's own icon, or null to do as Settings says. */
     val symbol: String? = null,
+    /** One color for the logo itself, or for the round shape when it has something inside. */
+    val shape: Int? = null,
+    /** A color for what is inside such a shape, like the lines in Spotify's circle. Null keeps its usual one. */
+    val inner: Int? = null,
+    /** Whether the background shows through there instead. */
+    val joined: Boolean = false,
 ) {
-    override fun toString() = listOf(fill ?: "auto", zoom, second ?: "none", angle, keep, carry ?: "auto", symbol ?: "auto").joinToString(" ")
+    override fun toString() = listOf(fill ?: "auto", zoom, second ?: "none", angle, keep, carry ?: "auto", symbol ?: "auto", shape ?: "auto", inner ?: "auto", joined).joinToString(" ")
+
+    val blend get() = fill?.let { Blend(it, second, angle) }
+    fun with(blend: Blend?) = copy(fill = blend?.first, second = blend?.second, angle = blend?.angle ?: angle)
 
     companion object {
         const val ORIGINAL = "original"
@@ -45,6 +55,7 @@ data class IconStyle(
             IconStyle(
                 parts[0].toIntOrNull(), parts[1].toFloat().coerceIn(ZOOM), parts.getOrNull(2)?.toIntOrNull(), (parts.getOrNull(3)?.toIntOrNull() ?: 180).mod(360),
                 parts.getOrNull(4) == "true", parts.getOrNull(5)?.toBooleanStrictOrNull(), parts.getOrNull(6)?.takeIf { it != "auto" },
+                parts.getOrNull(7)?.toIntOrNull(), parts.getOrNull(8)?.toIntOrNull(), parts.getOrNull(9) == "true",
             )
         }.getOrDefault(IconStyle())
     }
@@ -55,50 +66,78 @@ class Picked(val bitmap: Bitmap, val style: IconStyle = IconStyle())
 
 /**
  * An icon kept whole, which can be shown at any zoom on a fill that suits it. [reach] is how many of its pixels span
- * the hexagon's radius at zoom 1, [plate] the color around it when nobody chose another, and [back] a background of its own.
+ * the hexagon's radius at zoom 1, [ground] the color around it when nobody chose another, and [back] a background of its own.
  * [round] is the plate it is drawn on, if it has one, and [carries] whether that should go on to the sides.
- * A drawing in one color has an [ink], which changes when it couldn't be seen.
+ * A drawing in one color has an [ink], which changes when it couldn't be seen. A [full] picture has no logo to tell apart.
  */
 class Logo private constructor(
-    private val front: Bitmap, private val middle: Offset, private val reach: Float, val plate: Color, private val back: Bitmap? = null,
-    private val round: IconPlate? = null, val carries: Boolean = false, private val ink: Color? = null,
+    private val front: Bitmap, private val middle: Offset, private val reach: Float, val ground: Blend, private val back: Bitmap? = null,
+    private val round: IconPlate? = null, val carries: Boolean = false, private val ink: Color? = null, private val full: Boolean = false,
 ) {
     /** Whether it has colors of its own that can go on to the sides. */
     val canCarry get() = round != null
     /** Whether its own background can be taken away. */
     val canCut get() = round?.bare != null
 
-    /** Draws it as a square around the hexagon. */
-    fun at(style: IconStyle, size: Int): HexIcon {
+    /** Whether the logo itself can be given another color. */
+    val canTint get() = ink != null || round?.cover != null || round?.bare != null || round == null && !full
+
+    /** Whether it shows as a shape with something inside, which then have a color each. */
+    fun hasInner(style: IconStyle) = round?.cover != null || canCut && style.fill != null && style.keep
+
+    /** The usual color of what is inside. */
+    val innerColor: Color by lazy { if (round?.cover != null) ground.middle else round?.bare?.let(::mainColor) ?: Color.White }
+
+    /** The round shape with the logo cut out of it. */
+    private val stencil: Bitmap by lazy {
+        front.copy(Bitmap.Config.ARGB_8888, true).also { to -> round?.bare?.let { Canvas(to).drawBitmap(it, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }) } }
+    }
+
+    /** Draws it as a square around the hexagon. With [flow] there is also a version without its background, for one that goes on across hexagons. */
+    fun at(style: IconStyle, size: Int, flow: Boolean = false): HexIcon {
+        val result = draw(style, size, true)
+        val rims = rimColors(result)
+        val spread = (style.blend ?: ground).takeIf { flow && (style.fill != null || ink != null) }
+        return HexIcon(result, mainColor(result), averageOf(rims), rims, spread, if (spread != null) draw(style, size, false) else null)
+    }
+
+    private fun draw(style: IconStyle, size: Int, grounded: Boolean): Bitmap {
         val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-        fun draw(picture: Bitmap, zoom: Float) {
+        fun draw(picture: Bitmap, zoom: Float = style.zoom, tint: Int? = null) {
             val scale = size / 2f / reach * zoom
             val left = size / 2f - middle.x * scale
             val top = size / 2f - middle.y * scale
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            if (tint != null) paint.colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)
             canvas.drawBitmap(picture, null, RectF(left, top, left + picture.width * scale, top + picture.height * scale), paint)
         }
-        val fill = style.fill
-        if (fill == null) canvas.drawColor(plate.toArgb())
-        else if (style.second == null) canvas.drawColor(fill)
-        else canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), Paint(Paint.DITHER_FLAG).apply { shader = slope(size, style.angle, fill, style.second) })
-        // Its own background always reaches the sides, however far the rest is zoomed out.
-        if (back != null && fill == null) draw(back, maxOf(style.zoom, 2 * reach / back.width))
-        if (round != null && fill == null && style.carry ?: carries) {
-            canvas.drawBitmap(round.carried(size, middle.x, middle.y, size / 2f / reach * style.zoom), 0f, 0f, null)
-            draw(round.soft, style.zoom)
-        } else {
-            if (ink != null) paint.colorFilter = PorterDuffColorFilter(inkOn(style).toArgb(), PorterDuff.Mode.SRC_IN)
-            draw(if (fill != null && !style.keep) round?.bare ?: front else front, style.zoom)
+        val own = style.fill == null
+        val around = style.blend ?: ground
+        if (grounded) {
+            if (around.second == null) canvas.drawColor(around.first)
+            else canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), Paint(Paint.DITHER_FLAG).apply { shader = slope(size, around.angle, around.first, around.second) })
+            // Its own background always reaches the sides, however far the rest is zoomed out.
+            if (back != null && own) draw(back, maxOf(style.zoom, 2 * reach / back.width))
         }
-        val rims = rimColors(result)
-        return HexIcon(result, mainColor(result), averageOf(rims), rims)
-    }
-
-    private fun inkOn(style: IconStyle): Color {
-        val ground = style.fill?.let { if (style.second == null) Color(it) else lerp(Color(it), Color(style.second), .5f) } ?: return ink!!
-        return if (ground.luminance() > .42f) Color(0xFF16191C) else Color.White
+        var picture = front
+        if (round != null && own && style.carry ?: carries) {
+            canvas.drawBitmap(round.carried(size, middle.x, middle.y, size / 2f / reach * style.zoom), 0f, 0f, null)
+            picture = round.soft
+        }
+        if (ink != null) draw(picture, tint = style.shape ?: (if (own) ink else style.blend!!.ink).toArgb())
+        else if (round?.cover != null) {
+            // What is inside is clear, so whatever lies under the shape gives it its color.
+            if (!style.joined) draw(round.cover!!, tint = style.inner ?: ground.middle.toArgb())
+            draw(picture, tint = style.shape)
+        } else if (round?.bare != null && hasInner(style)) {
+            draw(if (style.joined) stencil else picture, tint = style.shape)
+            if (!style.joined && (style.shape != null || style.inner != null)) draw(round.bare!!, tint = style.inner)
+        } else if (round?.bare != null) {
+            if (own) draw(picture)
+            if (!own || style.shape != null) draw(round.bare!!, tint = style.shape)
+        } else draw(picture, tint = style.shape.takeIf { canTint })
+        return result
     }
 
     /** The colors it is made of, the most common first, for choosing a fill. */
@@ -123,12 +162,12 @@ class Logo private constructor(
             val round = IconPlate.find(front)?.takeIf { it.width > side * .4f }
             // Some phones put a finished icon on a plain background. Its colors go on if they change along its sides or nearly
             // match that background, but a plain circle on another color is meant to be one.
-            val carries = round != null && (round.varied > .07f || averageOf(round.rim.map(::Color)).let { maxOf(abs(it.red - ground.red), abs(it.green - ground.green), abs(it.blue - ground.blue)) } < .12f)
-            return Logo(front, Offset(side / 2f, side / 2f), size / 2f, ground, back, round, carries)
+            val carries = round != null && round.cover == null && (round.varied > .07f || averageOf(round.rim.map(::Color)).let { maxOf(abs(it.red - ground.red), abs(it.green - ground.green), abs(it.blue - ground.blue)) } < .12f)
+            return Logo(front, Offset(side / 2f, side / 2f), size / 2f, Blend(ground), back, round, carries, full = front.pixels().let { all -> all.count { it ushr 24 > 200 } > all.size * .8f })
         }
 
         /** A drawing in one color, [ink], on [ground]. */
-        fun ofSymbol(drawing: Bitmap, ground: Color, ink: Color) = Logo(drawing, Offset(drawing.width / 2f, drawing.height / 2f), drawing.width / 2f, ground, ink = ink)
+        fun ofSymbol(drawing: Bitmap, ground: Blend, ink: Color) = Logo(drawing, Offset(drawing.width / 2f, drawing.height / 2f), drawing.width / 2f, ground, ink = ink)
 
         /** A loose logo, or a plate of any shape, fitted whole. */
         fun ofIcon(icon: Bitmap): Logo {
@@ -153,7 +192,8 @@ class Logo private constructor(
                 // The smallest hexagon that still holds this point.
                 reach = maxOf(reach, dx * 2 / root, dy + dx / root)
             }
-            val plate = if (count > (right - left) * (bottom - top) * .87f) {
+            val full = count > (right - left) * (bottom - top) * .87f
+            val plate = if (full) {
                 // It brings its own background, so carry that on to the sides.
                 val inset = maxOf(1, (right - left) / 24)
                 val rim = buildList {
@@ -164,12 +204,12 @@ class Logo private constructor(
                 Color(middleOf(16), middleOf(8), middleOf(0))
             } else around(icon)
             val round = IconPlate.find(icon)
-            return Logo(icon, middle, reach * 1.12f, plate, round = round, carries = round != null)
+            return Logo(icon, middle, reach * 1.12f, Blend(plate), round = round, carries = round != null && round.cover == null, full = full)
         }
 
         /** A photo, which covers the hexagon. */
         fun filling(picture: Bitmap) =
-            Logo(picture, Offset(picture.width / 2f, picture.height / 2f), minOf(picture.width / sqrt(3f), picture.height / 2f), mainColor(picture))
+            Logo(picture, Offset(picture.width / 2f, picture.height / 2f), minOf(picture.width / sqrt(3f), picture.height / 2f), Blend(mainColor(picture)), full = true)
 
         /** A chosen picture: logos with clear corners fit whole, photos cover the hexagon. */
         fun ofPicture(picture: Bitmap): Logo {
