@@ -22,6 +22,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -58,9 +64,11 @@ import kotlin.math.roundToInt
 @Composable
 fun AllApps(
     apps: List<AppEntry>?, sort: AppSort, backdrop: Boolean, genre: (AppEntry) -> Genre, onSort: (AppSort) -> Unit,
-    onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, onSwipe: (way: Int) -> Unit, onClose: () -> Unit,
+    onOpen: (AppEntry) -> Unit, onMenu: (AppEntry, Rect) -> Unit, onSwipe: (way: Int) -> Unit, onClose: () -> Unit, searching: Boolean = false,
 ) = Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
     var query by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (searching) runCatching { focus.requestFocus() } }
     val results = searchApps(apps.orEmpty(), query)
     val plate = MaterialTheme.colorScheme.bar(backdrop)
     Column(Modifier.statusBarsPadding()) {
@@ -70,7 +78,7 @@ fun AllApps(
             Text("All apps", style = MaterialTheme.typography.titleLarge)
         }
         TextField(
-            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            query, { query = it }, Modifier.focusRequester(focus).fillMaxWidth().padding(horizontal = 16.dp),
             placeholder = { Text("Search apps") },
             leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
             trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") } },
@@ -79,9 +87,7 @@ fun AllApps(
             keyboardActions = KeyboardActions(onGo = { if (query.isNotBlank()) results.firstOrNull()?.let(onOpen) }),
             colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
         )
-        Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
-            for (option in AppSort.entries) Chip(option == sort, { onSort(option) }, { Text(option.title) }, idle = if (backdrop) plate else Color.Transparent)
-        }
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).background(plate, RoundedCornerShape(16.dp))) { Pick("Order", AppSort.entries, sort, { it.title }, onPick = onSort) }
     }
     if (results.isEmpty()) Text(
         if (apps == null) "Reading your apps…" else if (query.isBlank()) "No apps found on this phone." else "No app matches “${query.trim()}”.",
@@ -91,7 +97,7 @@ fun AllApps(
 
 /** Slide over the apps to see their names and let go to open one, or swipe sideways to leave. Pinch to zoom, then drag to move around. */
 @Composable
-fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, modifier: Modifier, onSwipe: ((way: Int) -> Unit)? = null) =
+fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry, Rect) -> Unit, modifier: Modifier, onSwipe: ((way: Int) -> Unit)? = null) =
     BoxWithConstraints(modifier.clipToBounds().testTag("honeycomb")) {
         val density = LocalDensity.current
         val haptics = LocalHapticFeedback.current
@@ -128,6 +134,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
             progress.animateTo(1f, spring(.8f, 220f))
         }
 
+        var origin by remember { mutableStateOf(Offset.Zero) }
         val lean = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
         var pressed by remember { mutableStateOf<String?>(null) }
         val open by rememberUpdatedState(onOpen)
@@ -139,6 +146,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
             val at = (plate().unproject(finger - middle) - pan) / zoom
             return shown.places.keys.minByOrNull { (placeOf(it) - at).getDistanceSquared() }?.takeIf { (placeOf(it) - at).getDistance() < radius() }
         }
+        fun boxOf(key: String) = boxAround(listOf(origin + middle + (placeOf(key) * zoom + pan).let { plate().project(it.x, it.y, radius() * zoom * BLOCK_HEIGHT) }), radius() * zoom)
         fun moveTo(to: Offset) {
             val x = width / 2 * (zoom - 1)
             val y = height / 2 * (zoom - 1)
@@ -147,7 +155,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
         fun leanTo(finger: Offset) {
             val raw = (finger - middle) / (minOf(width, height) / 2)
             val far = raw.getDistance()
-            scope.launch { lean.animateTo((if (far > 1) raw / far else raw) * .3f, spring(.6f, 200f)) }
+            scope.launch { lean.animateTo((if (far > 1) raw / far else raw) * .3f * Feel.now.lean, spring(.6f, 200f)) }
         }
 
         Box(Modifier.fillMaxSize().pointerInput(width, height) {
@@ -171,10 +179,12 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                             val app = pressed?.let(entries::get)
                             if (app == null) { moved = true; continue }
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            menu(app)
+                            menu(app, boxOf(app.key))
                             break
                         }
                         val fingers = event.changes.filter { it.pressed }
+                        // The phone took the finger over, for its own back gesture for example.
+                        if (fingers.isEmpty() && event.changes.all { it.isConsumed }) break
                         if (fingers.size > 1) {
                             two = true
                             pressed = null
@@ -211,7 +221,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                     }
                 } finally {
                     pressed = null
-                    scope.launch { lean.animateTo(Offset.Zero, spring(.35f, 160f)) }
+                    scope.launch { lean.animateTo(Offset.Zero, spring((Feel.now.calm + .07f).coerceAtMost(1f), 160f)) }
                 }
             }
         })
@@ -221,7 +231,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
         val colors = MaterialTheme.colorScheme
         val quiet = if (backdrop) colors.onSurface else colors.onSurfaceVariant
         val shade = if (backdrop) Shadow(colors.surface, blurRadius = 8f) else null
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
             val plate = plate()
             val top = plate.radius * BLOCK_HEIGHT
             // Small hexagons get simpler corners, which look the same and keep a full screen smooth.
@@ -261,7 +271,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                     contentDescription = app.label
                     role = Role.Button
                     onClick { onOpen(app); true }
-                    onLongClick("Options") { onMenu(app); true }
+                    onLongClick("Options") { onMenu(app, boxOf(key)); true }
                 }
             )
         }

@@ -29,6 +29,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
@@ -103,7 +106,8 @@ fun HexField(
     onOpen: (Tile) -> Unit,
     onChoose: (Cell) -> Unit,
     onCancel: () -> Unit,
-    onMenu: (Cell) -> Unit,
+    /** Something was held. The second is where it is in the window. */
+    onMenu: (Cell, Rect) -> Unit,
     onAdd: (Cell) -> Unit,
     onSelect: (Set<Cell>) -> Unit,
     onPlace: () -> Unit,
@@ -113,6 +117,9 @@ fun HexField(
     onUndo: () -> Unit,
     onDonePainting: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The held thing is being dragged, so its menu should go. */
+    onDrag: () -> Unit = {},
+    onMove: (from: Cell, to: Cell, into: Boolean) -> Unit = { _, _, _ -> },
 ) = BoxWithConstraints(modifier.clipToBounds()) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -145,6 +152,12 @@ fun HexField(
     val pick by rememberUpdatedState(onChoose)
     val menu by rememberUpdatedState(onMenu)
     val add by rememberUpdatedState(onAdd)
+    val startDrag by rememberUpdatedState(onDrag)
+    val move by rememberUpdatedState(onMove)
+    var carried by remember { mutableStateOf<Carried?>(null) }
+    val into = rememberInto(carried?.takeIf { it.widget == null && it.tile !is Tile.Folder }?.over?.takeIf { it != carried?.from && field.tile(it) != null })
+    val inside by rememberUpdatedState(into)
+    var origin by remember { mutableStateOf(Offset.Zero) }
     val select by rememberUpdatedState(onSelect)
     val useWidget by rememberUpdatedState(onWidget)
     val hosted = LocalPhoneWidgets.current
@@ -164,13 +177,32 @@ fun HexField(
         view.pan = Offset(pan.x.coerceIn(-x, x), pan.y.coerceIn(-y, y))
     }
 
+    /** The room hexagons take in the window. */
+    fun boxOf(cells: List<Cell>) = boxAround(cells.map { c -> origin + middle + plate().let { it.project(c.center.x * unit * view.zoom + view.pan.x, c.center.y * unit * view.zoom + view.pan.y, it.radius * BLOCK_HEIGHT) } }, unit * view.zoom)
+    fun boxAt(cell: Cell) = boxOf((now.items[cell] as? FieldItem.Widget)?.cells(cell) ?: listOf(cell))
+
+    // Near the edge of the screen, what you drag takes the view along.
+    fun push(finger: Offset): Offset {
+        val edge = with(density) { 56.dp.toPx() }
+        fun push(at: Float, most: Float) = if (at < edge) (edge - at) / edge else if (at > most - edge) (most - edge - at) / edge else 0f
+        return Offset(push(finger.x, width), push(finger.y, height)) * with(density) { 9.dp.toPx() }
+    }
+    val pushing by remember(width, height) { derivedStateOf { carried?.let { push(it.finger) != Offset.Zero } == true } }
+    LaunchedEffect(pushing) {
+        while (pushing) withFrameNanos {
+            val held = carried ?: return@withFrameNanos
+            moveTo(view.pan + push(held.finger))
+            carried = held.copy(over = Cell.at(toGrid(held.at), now.side))
+        }
+    }
+
     /** Whether there is something here to tap, rather than bare grid or paint. */
     fun solid(cell: Cell?) = cell != null && now.solid(cell)
 
     fun leanTo(finger: Offset) {
         val raw = (finger - middle) / (minOf(width, height) / 2)
         val far = raw.getDistance()
-        scope.launch { lean.animateTo((if (far > 1) raw / far else raw) * FIELD_LEAN, spring(.6f, 200f)) }
+        scope.launch { lean.animateTo((if (far > 1) raw / far else raw) * FIELD_LEAN * Feel.now.lean, spring(.6f, 200f)) }
     }
 
     fun use(on: Field, at: Offset): Field = Cell.at(at, on.side)?.let { on.paint(it, if (tool == Tool.Brush) color else null) } ?: on
@@ -192,7 +224,7 @@ fun HexField(
     fun tinted(cell: Cell, widget: FieldItem.Widget) = if (skin.widgets == null || widget.color != SLATE) widget else
         (field.side * 3.6f).let { across -> widget.copy(color = skin.widgets.at(.5f + cell.center.x / across, .5f + cell.center.y / across, androidx.compose.ui.geometry.Size(1f, 1f)).toArgb()) }
     val art = field.widgets.associate { (cell, widget) -> key(cell) { cell to if (widget.data["picture"] != null || widget.kind == WidgetKind.Phone) null else widgetArt(tinted(cell, widget), minute, unit * 1.3f) } }
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
         val plate = plate()
         val scale = unit * view.zoom
         val top = plate.radius * BLOCK_HEIGHT
@@ -236,6 +268,7 @@ fun HexField(
         }
         val sunk = (1 - rise.value) * 1.8f
         for ((cell, item) in field.items.entries.sortedBy { plate.depth(it.key.center) }) {
+            if (cell == carried?.from) continue
             val at = cell.center * scale + view.pan
             val lift = press.value * (if (cell == lifted) 1f else 0f) - sunk
             if (item is FieldItem.Holds && visible(place(cell.center))) painter.tile(this, plate, at, lift, item.tile, icons, measurer)
@@ -245,6 +278,15 @@ fun HexField(
                 painter.block(this, plate, at, lift, picture?.color ?: Color(groundOf(item, hosted)), picture, joinedOutline(item.cells(cell), cell), scale)
             }
         }
+        carried?.let { held ->
+            val at = plate.unproject(held.at - middle)
+            held.over?.let { over -> if (over != held.from) for (c in held.widget?.shape ?: listOf(Cell(0, 0))) drawPath(flat(over + c), ink.copy(alpha = if (into) .6f else .32f)) }
+            if (held.tile != null) painter.tile(this, plate, at, 1.3f, held.tile, icons, measurer)
+            if (held.widget != null) {
+                val picture = art[held.from] ?: held.widget.data["picture"]?.let { icons["file:$it"] }
+                painter.block(this, plate, at, 1f, picture?.color ?: Color(groundOf(held.widget, hosted)), picture, joinedOutline(held.widget.shape, Cell(0, 0)), scale)
+            }
+        }
         for (cell in placing?.cells.orEmpty()) flat(cell).let {
             drawPath(it, Color(0xFF6FB2FF).copy(alpha = .5f))
             drawPath(it, ink, style = Stroke(1.5.dp.toPx()))
@@ -252,8 +294,8 @@ fun HexField(
     }
 
     WidgetLayer(
-        field.widgets.filter { it.first != placing?.from }, minute, { GridView(middle, unit, view.zoom, view.pan, plate()) }, { lean.value },
-        onPress = { if (choosing != null) onChoose(it) else onWidget(it, .5f) }, onMenu = onMenu,
+        field.widgets.filter { it.first != placing?.from && it.first != carried?.from }, minute, { GridView(middle, unit, view.zoom, view.pan, plate()) }, { lean.value },
+        onPress = { if (choosing != null) onChoose(it) else onWidget(it, .5f) }, onMenu = { onMenu(it, boxAt(it)) },
     )
 
     Box(
@@ -302,12 +344,24 @@ fun HexField(
                             held = true
                             if (start != null && waiting == null) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                if (solid(start)) menu(now.owner(start)) else add(start)
+                                if (!solid(start)) { add(start); break }
+                                val from = now.owner(start)
+                                menu(from, boxAt(from))
+                                val grip = (toGrid(down.position) - from.center) * (unit * view.zoom)
+                                val item = now.items[from]
+                                carry(down, { startDrag(); haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }) { finger ->
+                                    pressed = null
+                                    // One hexagon jumps to the finger, and a widget stays where you took hold of it.
+                                    val to = if (item is FieldItem.Widget) finger - grip else finger
+                                    carried = Carried(from, (item as? FieldItem.Holds)?.tile, item as? FieldItem.Widget, to, Cell.at(toGrid(to), now.side), finger)
+                                }?.let { carried?.over?.let { to -> if (to != from) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); move(from, to, inside) } } }
                                 break
                             }
                             continue
                         }
                         val fingers = event.changes.filter { it.pressed }
+                        // The phone took the finger over, for its own back gesture for example.
+                        if (fingers.isEmpty() && event.changes.all { it.isConsumed }) break
                         if (fingers.size > 1) {
                             if (passing) { relay?.cancel(down.position); passing = false }
                             if (!two && drawing) {
@@ -380,10 +434,11 @@ fun HexField(
                         change.consume()
                     }
                 } finally {
+                    carried = null
                     pressed = null
                     holding = null
                     if (brushOn && shaping == null && drawing) strokeEnd(before)
-                    scope.launch { lean.animateTo(Offset.Zero, spring(.35f, 160f)) }
+                    scope.launch { lean.animateTo(Offset.Zero, spring((Feel.now.calm + .07f).coerceAtMost(1f), 160f)) }
                 }
             }
         }
@@ -402,7 +457,7 @@ fun HexField(
                 contentDescription = tile?.let { tileName(it, apps) } ?: "Empty hexagon, row ${cell.r + field.side}, place ${cell.q + minOf(field.side, field.side + cell.r)}"
                 role = Role.Button
                 onClick { if (choosing != null) onChoose(cell) else if (tile != null) onOpen(tile); true }
-                if (tile != null) onLongClick("Options") { onMenu(cell); true }
+                if (tile != null) onLongClick("Options") { onMenu(cell, boxAt(cell)); true }
             }
         )
     }
@@ -415,6 +470,7 @@ fun HexField(
 
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = TOP_CONTROLS + 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Hint(choosing != null) { ChoosingHint(onCancel) }
+        DropHint(carried, into, carried?.over?.let(field::tile), apps)
         Hint(field.items.isEmpty() && !editing) { Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black) {
             Text("Hold a hexagon to add something", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         } }
@@ -438,15 +494,21 @@ fun HexField(
 /** The color of a widget's block: for another app's, the one it has along its own sides unless you chose one. */
 fun groundOf(widget: FieldItem.Widget, hosted: PhoneWidgets?): Int = if (widget.kind == WidgetKind.Phone && widget.color == SLATE) widget.phoneId?.let { hosted?.edges?.get(it) } ?: SLATE else widget.color
 
+/** Chooses one plain color from the open palette. [first] is offered before the others. */
 @Composable
-fun ColorRow(selected: Int, paints: List<Pair<String, Int>> = Paints, onPick: (Int) -> Unit) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-    for ((name, paint) in paints) Box(
-        Modifier.size(48.dp).selectable(selected == paint, role = Role.RadioButton) { onPick(paint) }.semantics { contentDescription = name },
-        Alignment.Center,
-    ) {
-        Box(
-            Modifier.size(38.dp).clip(HexShape).then(if (selected == paint) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, HexShape).padding(5.dp) else Modifier.padding(4.dp))
-                .clip(HexShape).background(Color(paint))
-        )
+fun ColorRow(selected: Int, first: Pair<String, Int>? = null, onPick: (Int) -> Unit) = Column(Modifier.fillMaxWidth()) {
+    val palettes = palettesFor(null, gradients = false)
+    val open = openPalette(palettes)
+    PalettePick(palettes, open)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        for ((name, paint) in listOfNotNull(first) + open.colors.map { it.first to it.second.first }) Box(
+            Modifier.size(48.dp).selectable(selected == paint, role = Role.RadioButton) { onPick(paint) }.semantics { contentDescription = name },
+            Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(HexShape).then(if (selected == paint) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, HexShape).padding(5.dp) else Modifier.padding(4.dp))
+                    .clip(HexShape).background(Color(paint))
+            )
+        }
     }
 }

@@ -38,7 +38,7 @@ private const val TURN = 460
 
 /** Glides the side menu in or out. */
 @Suppress("DEPRECATION") // Its replacement has no say in the speed, and the usual one is abrupt.
-suspend fun DrawerState.glide(to: DrawerValue) = animateTo(to, tween(TURN, easing = Settle))
+suspend fun DrawerState.glide(to: DrawerValue) = animateTo(to, tween(Feel.ms(TURN), easing = Settle))
 
 /** Whether it is one of the places in the side menu, rather than a page opened from one. */
 private val Panel.isTab get() = this == Panel.Home || this is Panel.Grid || this == Panel.AllApps || this == Panel.Projects || this == Panel.Settings
@@ -50,18 +50,18 @@ fun turning(from: Panel, to: Panel, way: Int?, instant: Boolean = false): Conten
     // All apps lies beside the other tabs.
     from.isTab && to.isTab && (from == Panel.AllApps || to == Panel.AllApps) -> {
         val side = way ?: if (to == Panel.AllApps) 1 else -1
-        slideInHorizontally(tween(TURN, easing = Settle)) { it * side } + fadeIn(tween(TURN)) togetherWith slideOutHorizontally(tween(TURN, easing = Settle)) { -it * side } + fadeOut(tween(TURN))
+        slideInHorizontally(tween(Feel.ms(TURN), easing = Settle)) { it * side } + fadeIn(tween(Feel.ms(TURN))) togetherWith slideOutHorizontally(tween(Feel.ms(TURN), easing = Settle)) { -it * side } + fadeOut(tween(Feel.ms(TURN)))
     }
-    from.isTab && to.isTab -> fadeIn(tween(340, 90)) + scaleIn(tween(TURN, easing = Settle), .9f) togetherWith fadeOut(tween(200)) + scaleOut(tween(TURN, easing = Settle), 1.06f)
+    from.isTab && to.isTab -> fadeIn(tween(Feel.ms(340), Feel.ms(90))) + scaleIn(tween(Feel.ms(TURN), easing = Settle), .9f) togetherWith fadeOut(tween(Feel.ms(200))) + scaleOut(tween(Feel.ms(TURN), easing = Settle), 1.06f)
     // Pages rise over the tab they belong to and sink back.
-    to.isTab -> (fadeIn(tween(300)) togetherWith fadeOut(tween(260)) + slideOutVertically(tween(380, easing = Settle)) { it / 5 }).apply { targetContentZIndex = -1f }
-    else -> fadeIn(tween(260)) + slideInVertically(tween(TURN, easing = Settle)) { it / 5 } togetherWith fadeOut(tween(300))
+    to.isTab -> (fadeIn(tween(Feel.ms(300))) togetherWith fadeOut(tween(Feel.ms(260))) + slideOutVertically(tween(Feel.ms(380), easing = Settle)) { it / 5 }).apply { targetContentZIndex = -1f }
+    else -> fadeIn(tween(Feel.ms(260))) + slideInVertically(tween(Feel.ms(TURN), easing = Settle)) { it / 5 } togetherWith fadeOut(tween(Feel.ms(300)))
 }
 
 /** Lets a dialog grow in softly instead of appearing at once. */
 fun Modifier.growIn() = composed {
     val grown = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { grown.animateTo(1f, tween(380, easing = Settle)) }
+    LaunchedEffect(Unit) { grown.animateTo(1f, tween(Feel.ms(380), easing = Settle)) }
     graphicsLayer {
         alpha = (grown.value * 1.6f).coerceAtMost(1f)
         scaleX = .82f + .18f * grown.value
@@ -74,16 +74,19 @@ fun Modifier.growIn() = composed {
 fun <T : Any> RisingBar(value: T?, modifier: Modifier, content: @Composable (T) -> Unit) {
     var last by remember { mutableStateOf(value) }
     if (value != null) last = value
-    AnimatedVisibility(value != null, modifier, slideInVertically(tween(420, easing = Settle)) { it } + fadeIn(tween(200)), slideOutVertically(tween(320, easing = Settle)) { it } + fadeOut(tween(320))) { last?.let { content(it) } }
+    AnimatedVisibility(value != null, modifier, slideInVertically(tween(Feel.ms(420), easing = Settle)) { it } + fadeIn(tween(Feel.ms(200))), slideOutVertically(tween(Feel.ms(320), easing = Settle)) { it } + fadeOut(tween(Feel.ms(320)))) { last?.let { content(it) } }
 }
 
 /** Shows a hint while [on], growing in and fading out. */
 @Composable
 fun Hint(on: Boolean, content: @Composable () -> Unit) =
-    AnimatedVisibility(on, enter = fadeIn(tween(240)) + scaleIn(tween(320, easing = Settle), .85f), exit = fadeOut(tween(220)) + scaleOut(tween(220), .92f)) { content() }
+    AnimatedVisibility(on, enter = fadeIn(tween(Feel.ms(240))) + scaleIn(tween(Feel.ms(320), easing = Settle), .85f), exit = fadeOut(tween(Feel.ms(220))) + scaleOut(tween(Feel.ms(220)), .92f)) { content() }
 
 /** Whether a finger that went by [moved] swiped sideways, rather than wandered. */
 fun Density.sideways(moved: Offset) = abs(moved.x) > 72.dp.toPx() && abs(moved.x) > abs(moved.y) * 1.6f
+
+/** The same for up and down. */
+fun Density.upright(moved: Offset) = abs(moved.y) > 90.dp.toPx() && abs(moved.y) > abs(moved.x) * 1.8f
 
 /** Whether it was still moving sideways fast when it let go, at [speed] pixels a second. */
 fun Density.flicked(moved: Offset, speed: Float) = sideways(moved) && speed * moved.x > 0 && abs(speed) > 650.dp.toPx()

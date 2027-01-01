@@ -49,6 +49,10 @@ sealed interface Panel {
     data class Part(val part: SettingsPart) : Panel
     /** Deciding what a picture shared from another app is for. */
     data object Shared : Panel
+    /** Saved looks and layouts, and files of them. */
+    data object Saved : Panel
+    /** The first steps, when WorkspaceHub is new on this phone. */
+    data object Welcome : Panel
     /** What went wrong lately, from Settings. */
     data object Troubles : Panel
     /** The theme and what follows it, and the font, both from Settings. */
@@ -60,7 +64,7 @@ sealed interface Panel {
     /** The full app list, for opening apps. */
     data object AllApps : Panel
     /** The app list, for filling one hexagon. */
-    data class Add(val spot: Spot) : Panel
+    data class Add(val spot: Spot, /** Whether it joins what is in the folder there. */ val inFolder: Boolean = false) : Panel
     /** Changing the color around an icon and its zoom. [key] is a [Tile.iconKey]. */
     data class EditIcon(val key: String, val name: String, val from: Panel, val person: Person? = null) : Panel
     /** Changing a website or artifact that is already placed. */
@@ -90,6 +94,12 @@ data class Workspace(val name: String, val tile: Tile?, val id: String = tile!!.
 
 /** What is added to the file name of a picture for the whole one it was cut from. */
 private const val WHOLE = ".whole"
+
+/** The look of safe mode: as plain as it gets. */
+private val SAFE = Look(shine = false, feel = Feeling.Flat.feel)
+
+/** When the night look is on. */
+enum class Dusk(val title: String) { Never("Same look all day"), Phone("With the phone's dark mode"), Hours("Between two hours") }
 
 /** Someone with a hexagon or widget. [to] is their number or the like. */
 data class Person(val name: String, val to: String)
@@ -132,8 +142,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var apps by mutableStateOf<List<AppEntry>?>(null)
         private set
     /** How the launcher looks, from Settings. */
-    var look by mutableStateOf(Look.fromPrefs(prefs))
+    var own by mutableStateOf(Look.fromPrefs(prefs))
         private set
+    /** Whether your own look is put aside because something in it may be what goes wrong. */
+    var safe by mutableStateOf(false)
+        private set
+    /** The look in use. Settings show and change [own]. */
+    val look get() = if (safe) SAFE else own
+    init { Feel.now = own.feel }
     var wallpaper by mutableStateOf<Bitmap?>(null)
         private set
     private var pictureTone by mutableStateOf<Tone?>(null)
@@ -180,13 +196,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val widgets = PhoneWidgets(application)
 
     fun change(to: Look) {
-        val redraw = to.symbols != look.symbols
+        val redraw = to.symbols != own.symbols
         Watchdog.asks = to.watch
-        val same = to.backdrop == look.backdrop && to.picture == look.picture
-        look = to
+        val same = to.backdrop == own.backdrop && to.picture == own.picture
+        own = to
+        if (!safe) Feel.now = to.feel
         to.save(prefs)
         if (!same) viewModelScope.launch { loadWallpaper() }
         if (redraw) reload()
+    }
+
+    /** Shows the plainest look until you leave it, without changing yours. */
+    fun beSafe(on: Boolean) {
+        if (safe == on) return
+        safe = on
+        Feel.now = look.feel
+        viewModelScope.launch { loadWallpaper() }
+        reload()
     }
 
     /** Shows [picture] behind the hexagons. If it was [cut] from the [whole] of a larger one, that is kept too. */
@@ -197,8 +223,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val saved = withContext(Dispatchers.IO) { runCatching { File(pictures, name).outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) } }.isSuccess }
             if (!saved) message = "That picture couldn't be saved."
             else {
-                val old = look.picture
-                change(look.copy(backdrop = Backdrop.Picture, picture = name))
+                val old = own.picture.takeIf { it != spare?.picture }
+                change(own.copy(backdrop = Backdrop.Picture, picture = name))
                 if (old != null) withContext(Dispatchers.IO) { File(pictures, old).delete(); File(pictures, old + WHOLE).delete() }
             }
         }
@@ -222,21 +248,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun paintOf(key: String) = if (isApp(key) && look.appsOnly?.contains(key) != false && (!look.symbols || Symbol.of(key) == null)) blendOf(Area.Apps) else null
 
     /** How an icon looks until you change it. */
-    fun baseOf(key: String): IconStyle = ((if (isApp(key)) styles[EVERY_APP] else null) ?: IconStyle()).let { every -> paintOf(key)?.let(every::with) ?: every }.let { base ->
+    fun baseOf(key: String): IconStyle = plainOf(key).let { if (isApp(key) && it.weight == 0f) it.copy(weight = look.weight) else it }
+
+    private fun plainOf(key: String): IconStyle = ((if (isApp(key)) styles[EVERY_APP] else null) ?: IconStyle()).let { every -> paintOf(key)?.let(every::with) ?: every }.let { base ->
         if (look.logos == LogoPaint.Own || !isApp(key) || look.logosOnly?.contains(key) == false || look.symbols && Symbol.of(key) != null) base
         else base.painted(when (look.logos) { LogoPaint.Theme -> theme; LogoPaint.Chosen -> look.logoBlend ?: theme; else -> null }).copy(brand = look.logos == LogoPaint.Brand, shaded = look.shaded)
     }
-
-    /** Whether an app's logo is turned into lines. */
-    private fun lined(key: String, style: IconStyle) = style.symbol == IconStyle.LINES || style.symbol == null && look.lines && isApp(key) && look.linesOnly?.contains(key) != false
 
     /** Whether its gradient goes on from one hexagon to the next. */
     private fun flows(key: String) = look.flow && key !in styles && (paintOf(key) != null || glyphOf(key, styleOf(key)) != null && styleOf(key).fill == null)
 
     /** Everything that the icons of apps, and those of WorkspaceHub itself, depend on. */
     val appPaint: Any get() = listOf(
-        blendOf(Area.Apps), look.appsOnly, look.flow, look.lines, look.linesOnly, look.logos, look.logoBlend, look.shaded, look.logosOnly, theme.takeIf { look.logos == LogoPaint.Theme || look.logos == LogoPaint.Chosen && look.logoBlend == null },
-        if (look.lines || styles.values.any { it.symbol == IconStyle.LINES }) Triple(look.detail, look.draw, look.line) else null,
+        blendOf(Area.Apps), look.appsOnly, look.flow, look.weight, look.logos, look.logoBlend, look.shaded, look.logosOnly, theme.takeIf { look.logos == LogoPaint.Theme || look.logos == LogoPaint.Chosen && look.logoBlend == null },
     )
     val symbolPaint get() = listOf(blendOf(Area.Symbols), look.symbolLook, theme, scheme.secondaryContainer, look.draw, look.line, look.flow)
     private var painted: Any? = null
@@ -259,16 +283,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun glyphOf(key: String, style: IconStyle): Glyph? = when {
         key.startsWith("glyph:") -> Glyphs.find(key.removePrefix("glyph:").substringBefore('#'))
         style.symbol == null -> if (look.symbols) Symbol.of(key)?.let { Glyphs.find(it.glyph) } else null
-        style.symbol == IconStyle.ORIGINAL || style.symbol == IconStyle.LINES || style.symbol.startsWith("file:") -> null
+        style.symbol == IconStyle.ORIGINAL || style.symbol.startsWith("file:") -> null
         else -> Symbol.glyph(style.symbol)
     }
 
     private fun dress(key: String, style: IconStyle, original: () -> Logo?): Logo? = glyphOf(key, style)?.let { glyph ->
         val (ground, ink) = symbolColors(glyph, look.symbolLook, scheme, theme, blendOf(Area.Symbols))
         Logo.ofSymbol(drawGlyph(glyph, iconSize, look.draw, look.line), ground, ink)
-    } ?: (style.symbol?.takeIf { it.startsWith("file:") }?.let(::pictureOf) ?: original()).let { logo ->
-        if (logo != null && lined(key, style)) logo.lines(look.draw, look.line, style.detail ?: look.detail, style.blend) ?: logo else logo
-    }
+    } ?: (style.symbol?.takeIf { it.startsWith("file:") }?.let(::pictureOf) ?: original())
 
     /** A picture saved as [key], after "file:". */
     private fun pictureOf(key: String): Logo? = key.removePrefix("file:").let { name -> BitmapFactory.decodeFile(File(pictures, name).path)?.let { Logo.ofPicture(it, prefs.contains("cut.$name")) } }
@@ -352,14 +374,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         override fun onPackagesUnavailable(names: Array<String>, user: UserHandle, replacing: Boolean) = reload()
     }
 
-    init {
-        installed.registerCallback(changes)
-        dropUnusedPictures()
-        widgets.keepOnly(grids.values.flatMap { grid -> grid.widgets.mapNotNull { it.second.phoneId } }.toSet())
-        viewModelScope.launch { loadWallpaper() }
-        reload()
-    }
-
     fun sortBy(to: AppSort) {
         sort = to
         prefs.edit().putString("sort", to.name).apply()
@@ -378,8 +392,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Every icon that is on show somewhere, by its key. */
     private fun iconKeys(): Set<String> = buildSet {
-        for (tile in tiles.slots + workspaces.mapNotNull { it.tile } + grids.values.flatMap { grid -> grid.tiles.map { it.second } }) {
-            tile?.iconKey?.let(::add)
+        for (tile in (tiles.slots.filterNotNull() + workspaces.mapNotNull { it.tile } + grids.values.flatMap { grid -> grid.tiles.map { it.second } }).flatMap { it.each }) {
+            tile.iconKey?.let(::add)
             (tile as? Tile.Link)?.badgeKey?.let(::add)
         }
         for (grid in grids.values) for ((_, widget) in grid.widgets) for (part in listOf("picture", "face")) widget.data[part]?.let { add("file:$it") }
@@ -387,11 +401,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun dropUnusedPictures() {
-        val used = (iconKeys() + styles.values.mapNotNull { style -> style.symbol?.takeIf { it.startsWith("file:") } }).map { it.removePrefix("file:") }.toSet() + setOfNotNull(look.picture)
+        val used = (iconKeys() + styles.values.mapNotNull { style -> style.symbol?.takeIf { it.startsWith("file:") } }).map { it.removePrefix("file:") }.toSet() + setOfNotNull(own.picture, spare?.picture)
+        // What a preset replaced can still come back.
+        val before = prefs.getString("before", null).orEmpty()
         prefs.edit().run { for (key in prefs.all.keys) if (key.startsWith("cut.") && key.removePrefix("cut.") !in used) remove(key); apply() }
         for (key in styles.keys.toList()) if (key.startsWith("file:") && key.removePrefix("file:") !in used) keepStyle(key, IconStyle())
         for (key in styles.keys.toList()) if (key.startsWith("glyph:") && key !in used) keepStyle(key, IconStyle())
-        viewModelScope.launch(Dispatchers.IO) { pictures.listFiles()?.forEach { if (it.name.removeSuffix(WHOLE) !in used) it.delete() } }
+        viewModelScope.launch(Dispatchers.IO) { pictures.listFiles()?.forEach { if (it.name.removeSuffix(WHOLE).let { name -> name !in used && name !in before }) it.delete() } }
     }
 
     private fun reload() {
@@ -454,6 +470,211 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Saves a picture for an icon that shows something else until now. Returns the name for [IconStyle.symbol]. */
     suspend fun savePicture(picked: Picked) = "file:${keep(picked)}"
 
+    // Presets
+
+    /** Looks and layouts you saved. */
+    var presets by mutableStateOf(runCatching { JSONArray(prefs.getString("presets", null)!!).let { list -> List(list.length()) { Presets.read(list.getString(it))!! } } }.getOrDefault(emptyList()))
+        private set
+    /** The name of a preset you are trying out. */
+    var trying by mutableStateOf<String?>(null)
+        private set
+    /** Whether there is something from before the last preset to go back to. */
+    var canGoBack by mutableStateOf(prefs.contains("before"))
+        private set
+
+    /** What a preset of how it all is now would say. */
+    fun describe(name: String, kind: PresetKind, personal: Boolean) = Presets.write(name, kind, prefs, own, pictures, personal) { key -> apps?.find { it.key == key }?.label }
+
+    private fun keepPresets(to: List<Preset>) {
+        presets = to
+        prefs.edit().putString("presets", JSONArray(to.map { it.text }).toString()).apply()
+    }
+
+    /** Saves how it is now. One with the same name is replaced. */
+    fun savePreset(name: String, kind: PresetKind) = Preset(name, kind, describe(name, kind, true)).let { new -> keepPresets(presets.filter { it.name != name } + new) }
+    fun addPreset(preset: Preset) = keepPresets(presets.filter { it.name != preset.name } + preset)
+    fun dropPreset(preset: Preset) = keepPresets(presets - preset)
+
+    /** Takes over a preset. Until you keep it, one tap brings back what was there. */
+    fun tryPreset(preset: Preset) {
+        viewModelScope.launch {
+            // Trying several in a row still goes back to where you began.
+            if (trying == null) prefs.edit().putString("before", Presets.snapshot(prefs)).apply()
+            canGoBack = true
+            val done = withContext(Dispatchers.IO) { runCatching { Presets.apply(preset, prefs, own, pictures) }.isSuccess }
+            readAgain()
+            if (!done) { undoPreset(); message = "That preset couldn't be read."; return@launch }
+            trying = preset.name
+            visit(Panel.Home)
+        }
+    }
+
+    fun keepPreset() { trying = null }
+
+    fun undoPreset() {
+        val before = prefs.getString("before", null) ?: return
+        trying = null
+        canGoBack = false
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { Presets.restore(before, prefs) } }
+            prefs.edit().remove("before").apply()
+            readAgain()
+        }
+    }
+
+    /** Takes everything from the saved settings again, after a preset changed those. */
+    private fun readAgain() {
+        tiles = HomeTiles.fromJson(prefs.getString("tiles", null))
+        workspaces = readWorkspaces(prefs.getString("workspaces", null))
+        grids.clear()
+        for (id in workspaces.map { it.id } + HOME_GRID) grids[id] = Field.fromJson(prefs.getString("field.$id", null))
+        undoable.clear()
+        views.clear()
+        styles.clear()
+        for ((key, text) in prefs.all) if (key.startsWith("icon.")) styles[key.removePrefix("icon.")] = IconStyle.read(text as? String)
+        genres.clear()
+        for ((key, name) in prefs.all) if (key.startsWith("genre.")) Genre.entries.find { it.name == name }?.let { genres[key.removePrefix("genre.")] = it }
+        sort = AppSort.entries.find { it.name == prefs.getString("sort", null) } ?: AppSort.Name
+        hidden = prefs.getStringSet("apps.hidden", null).orEmpty().toSet()
+        locked = prefs.getStringSet("apps.locked", null).orEmpty().toSet()
+        swatches.readAgain()
+        own = Look.fromPrefs(prefs)
+        Feel.now = look.feel
+        icons.clear()
+        viewModelScope.launch { loadWallpaper() }
+        reload()
+    }
+
+    // Day and night
+
+    /** When the other look is on. */
+    var dusk by mutableStateOf(Dusk.entries.find { it.name == prefs.getString("dusk", null) } ?: Dusk.Never)
+        private set
+    /** The hours that the night look is on for [Dusk.Hours]. */
+    var nightFrom by mutableStateOf(prefs.getInt("dusk.from", 21))
+        private set
+    var nightTo by mutableStateOf(prefs.getInt("dusk.to", 7))
+        private set
+    /** The look for the other half of the day. */
+    private var spare: Look? = prefs.getString("dusk.spare", null)?.let { text -> runCatching { Presets.settings(text) }.getOrNull()?.let(Look::read) }
+        get() = field.takeIf { dusk != Dusk.Never }
+    /** Whether the night look is the one in use. */
+    var night by mutableStateOf(prefs.getBoolean("dusk.night", false))
+        private set
+
+    fun setDusk(to: Dusk, from: Int = nightFrom, until: Int = nightTo) {
+        if (to != Dusk.Never && dusk == Dusk.Never) {
+            // The night starts out like the day, only darker.
+            night = false
+            dusk = to
+            saveSpare(own.copy(dim = maxOf(own.dim, .6f), vibrancy = own.vibrancy * .75f, areas = own.areas + (Area.Menu to Fill(From.Own, Blend(Color.Black))) + (Area.Pages to Fill(From.Own, Blend(Color.Black)))))
+        }
+        // Turning it off leaves the look for the day.
+        if (to == Dusk.Never && night) turnNight(false)
+        dusk = to
+        nightFrom = from
+        nightTo = until
+        prefs.edit().putString("dusk", to.name).putInt("dusk.from", from).putInt("dusk.to", until).apply()
+    }
+
+    private fun saveSpare(look: Look) {
+        spare = look
+        prefs.edit().putString("dusk.spare", Presets.text(look.toMap())).apply()
+    }
+
+    /** Changes to the look for the night or the day. Habits such as gestures are the same for both. */
+    fun turnNight(on: Boolean) {
+        val to = spare ?: return
+        if (on == night) return
+        night = on
+        prefs.edit().putBoolean("dusk.night", on).apply()
+        val now = own
+        saveSpare(now)
+        change(Presets.look(to.toMap(), now).copy(picture = to.picture, backdrop = to.backdrop, font = to.font))
+    }
+
+    /** Whether it should be night, where [dark] is the phone's own dark mode. */
+    fun isNight(hour: Int, dark: Boolean) = when (dusk) {
+        Dusk.Never -> false
+        Dusk.Phone -> dark
+        Dusk.Hours -> if (nightFrom <= nightTo) hour in nightFrom until nightTo else hour >= nightFrom || hour < nightTo
+    }
+
+    // Hidden and locked apps
+
+    /** Apps left out of All apps, and those that ask for the phone's lock first. */
+    var hidden by mutableStateOf(prefs.getStringSet("apps.hidden", null).orEmpty().toSet())
+        private set
+    var locked by mutableStateOf(prefs.getStringSet("apps.locked", null).orEmpty().toSet())
+        private set
+
+    fun hide(apps: Set<String>) { hidden = apps; prefs.edit().putStringSet("apps.hidden", apps).apply() }
+    fun lock(apps: Set<String>) { locked = apps; prefs.edit().putStringSet("apps.locked", apps).apply() }
+
+    /** Whether All apps opens with the keyboard. */
+    var searching = false
+
+    // Folders
+
+    /** Something was dragged from one hexagon to another. [into] puts it in a folder with what is there instead of trading places. */
+    fun move(from: Spot, to: Spot, into: Boolean) {
+        val (moving, there) = tileAt(from) to tileAt(to)
+        if (moving == null || there == null || moving is Tile.Folder || !(into || there is Tile.Folder)) {
+            choosing = Choosing(from)
+            val before = tiles to grids.toMap()
+            choose(to)
+            if (before == tiles to grids.toMap()) message = "There's no room for it there."
+            return
+        }
+        val folder = if (there is Tile.Folder) there.copy(tiles = there.tiles + moving) else Tile.Folder("Folder", listOf(there, moving), theme.first)
+        when {
+            from is Spot.Home && to is Spot.Home -> saveHome(tiles.put(from.slot, null).put(to.slot, folder))
+            from is Spot.Grid && to is Spot.Grid && from.id == to.id -> change(to.id, grid(to.id).remove(from.cell).put(to.cell, folder))
+        }
+    }
+
+    /** Changes what is at a place without leaving the page. */
+    fun set(spot: Spot, tile: Tile) = when (spot) {
+        is Spot.Home -> saveHome(tiles.put(spot.slot, tile))
+        is Spot.Grid -> change(spot.id, grid(spot.id).put(spot.cell, tile))
+    }
+
+    /** Takes one thing out of a folder and puts it on the nearest free hexagon. A folder with nothing left goes. */
+    fun takeOut(spot: Spot, tile: Tile) {
+        val folder = tileAt(spot) as? Tile.Folder ?: return
+        val rest = folder.copy(tiles = folder.tiles - tile).takeIf { it.tiles.isNotEmpty() }
+        when (spot) {
+            is Spot.Home -> {
+                val base = tiles.put(spot.slot, rest)
+                val covered = grid(HOME_GRID).widgets.flatMap { (at, widget) -> widget.cells(at) }.toSet()
+                val free = (0 until if (look.twoRings) ALL_SLOTS else HOME_SLOTS).firstOrNull { base.slots[it] == null && homeCell(it) !in covered }
+                if (free == null) { message = "There's no empty hexagon for it."; return }
+                saveHome(base.put(free, tile))
+            }
+            is Spot.Grid -> {
+                val base = grid(spot.id).let { if (rest == null) it.remove(spot.cell) else it.put(spot.cell, rest) }
+                val free = base.gapFor(listOf(Cell(0, 0)), spot.cell)?.first()
+                if (free == null) { message = "There's no empty hexagon for it."; return }
+                change(spot.id, base.put(free, tile))
+            }
+        }
+    }
+
+    // First steps
+
+    /** Leaves the first steps for good. */
+    fun welcomed() {
+        prefs.edit().putBoolean("welcomed", true).apply()
+        visit(Panel.Home)
+    }
+
+    /** Puts these apps on the empty hexagons of the home tab. */
+    fun fillHome(keys: List<String>) {
+        var home = tiles
+        for (key in keys.filter { key -> tiles.slots.none { it == Tile.App(key) } }) home.slots.take(HOME_SLOTS).indexOfFirst { it == null }.let { if (it >= 0) home = home.put(it, Tile.App(key)) }
+        saveHome(home)
+    }
+
     private fun saveHome(home: HomeTiles) {
         tiles = home
         prefs.edit().putString("tiles", home.toJson()).apply()
@@ -513,15 +734,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** How many hexagons lead to a workspace. */
-    fun buttonsTo(workspace: Workspace) = Place.linkTo(workspace.id).let { link -> tiles.slots.count { (it as? Tile.Link)?.url == link } + grids.values.sumOf { grid -> grid.tiles.count { (it.second as? Tile.Link)?.url == link } } }
+    fun buttonsTo(workspace: Workspace) = Place.linkTo(workspace.id).let { link -> (tiles.slots.filterNotNull() + grids.values.flatMap { grid -> grid.tiles.map { it.second } }).flatMap { it.each }.count { (it as? Tile.Link)?.url == link } }
 
     fun deleteWorkspace(workspace: Workspace) {
         trail = trail - Panel.Grid(workspace.id)
         if (panel == Panel.Grid(workspace.id)) show(Panel.Home)
         val link = Place.linkTo(workspace.id)
         if (buttonsTo(workspace) > 0) {
-            saveHome(HomeTiles(tiles.slots.map { tile -> tile.takeIf { (it as? Tile.Link)?.url != link } }))
-            for ((id, grid) in grids.toMap()) grid.tiles.filter { (it.second as? Tile.Link)?.url == link }.let { gone -> if (gone.isNotEmpty()) saveGrid(id, gone.fold(grid) { all, (cell, _) -> all.remove(cell) }) }
+            fun rest(tile: Tile) = tile.map { one -> one.takeIf { (it as? Tile.Link)?.url != link } }
+            saveHome(HomeTiles(tiles.slots.map { it?.let(::rest) }))
+            for ((id, grid) in grids.toMap()) if (grid.tiles.any { rest(it.second) != it.second }) saveGrid(id, grid.copy(items = grid.items.mapNotNull { (cell, item) -> if (item is FieldItem.Holds) rest(item.tile)?.let { cell to FieldItem.Holds(it) } else cell to item }.toMap()))
         }
         grids.remove(workspace.id)
         undoable.remove(workspace.id)
@@ -576,6 +798,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         is Panel.Repository -> show(from.from)
         is Panel.EditIcon -> show(from.from)
         Panel.Troubles -> show(Panel.Part(SettingsPart.Help))
+        Panel.Saved -> show(Panel.Settings)
+        Panel.Welcome -> welcomed()
         Panel.Theme, Panel.Font -> show(Panel.Part(SettingsPart.Look))
         is Panel.Part -> show(Panel.Settings)
         Panel.Shared -> { shared = null; show(Panel.Home) }
@@ -603,7 +827,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun fieldOf(id: String) = if (id == HOME_GRID) homeField() else grid(id)
 
-    fun put(spot: Spot, tile: Tile) {
+    fun put(spot: Spot, new: Tile) {
+        val folder = (panel as? Panel.Add)?.takeIf { it.inFolder }?.let { tileAt(spot) as? Tile.Folder }
+        val tile = folder?.copy(tiles = folder.tiles + new) ?: new
         when (spot) {
             is Spot.Home -> saveHome(tiles.put(spot.slot, tile))
             is Spot.Grid -> change(spot.id, grid(spot.id).put(spot.cell, tile))
@@ -669,7 +895,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Contacts anywhere in the launcher, each with its name and the places that show it. */
     val people: List<Person> get() {
-        val links = (tiles.slots.filterNotNull() + grids.values.flatMap { grid -> grid.tiles.map { it.second } }).filterIsInstance<Tile.Link>().filter { it.chat != null }
+        val links = (tiles.slots.filterNotNull() + grids.values.flatMap { grid -> grid.tiles.map { it.second } }).flatMap { it.each }.filterIsInstance<Tile.Link>().filter { it.chat != null }
         val cards = grids.values.flatMap { grid -> grid.widgets.map { it.second } }.filter { it.kind == WidgetKind.Contact && !it.data["name"].isNullOrBlank() }
         return (links.map { it.name to it.to.orEmpty() } + cards.map { it.data["name"]!! to (it.data["to"] ?: it.data["number"].orEmpty()) }).groupBy { it.first.trim().lowercase() }
             .map { (_, same) -> Person(same[0].first, same.firstOrNull { it.second.isNotBlank() }?.second.orEmpty()) }.sortedBy { it.name.lowercase() }
@@ -717,10 +943,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Changes tiles wherever they are. */
     private fun renew(change: (Tile) -> Tile) {
-        if (tiles.slots.any { it != null && it != change(it) }) saveHome(HomeTiles(tiles.slots.map { it?.let(change) }))
-        for ((id, grid) in grids.toMap()) if (grid.tiles.any { it.second != change(it.second) })
-            saveGrid(id, grid.copy(items = grid.items.mapValues { (_, item) -> if (item is FieldItem.Holds) FieldItem.Holds(change(item.tile)) else item }))
-        if (workspaces.any { it.tile != null && it.tile != change(it.tile) }) saveWorkspaces(workspaces.map { it.copy(tile = it.tile?.let(change)) })
+        fun all(tile: Tile) = tile.map(change)!!
+        if (tiles.slots.any { it != null && it != all(it) }) saveHome(HomeTiles(tiles.slots.map { it?.let(::all) }))
+        for ((id, grid) in grids.toMap()) if (grid.tiles.any { it.second != all(it.second) })
+            saveGrid(id, grid.copy(items = grid.items.mapValues { (_, item) -> if (item is FieldItem.Holds) FieldItem.Holds(all(item.tile)) else item }))
+        if (workspaces.any { it.tile != null && it.tile != all(it.tile) }) saveWorkspaces(workspaces.map { it.copy(tile = it.tile?.let(::all)) })
     }
 
     /** The apps on this phone, by package. */
@@ -820,6 +1047,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun openApp(key: String): Boolean = installed.open(key)
     fun openInfo(key: String): Boolean = installed.openInfo(key)
+
+    // Last, since it needs everything above.
+    init {
+        installed.registerCallback(changes)
+        dropUnusedPictures()
+        widgets.keepOnly(grids.values.flatMap { grid -> grid.widgets.mapNotNull { it.second.phoneId } }.toSet())
+        viewModelScope.launch { loadWallpaper() }
+        reload()
+        if (panel == Panel.Home && !prefs.contains("tiles") && !prefs.contains("welcomed")) panel = Panel.Welcome
+    }
 
     override fun onCleared() = installed.unregisterCallback(changes)
 }

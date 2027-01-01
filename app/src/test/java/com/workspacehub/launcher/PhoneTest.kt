@@ -86,6 +86,8 @@ abstract class PhoneTest {
         "Messages" to 0xFF3E8EF0, "Music" to 0xFF8B4FE0, "Notes" to 0xFFE8A92E, "Phone" to 0xFF27A35A, "Weather" to 0xFF35A9C9,
     )
     val compose = createAndroidComposeRule<MainActivity>()
+    /** Whether the first steps should show. */
+    open val fresh = false
 
     // The apps must exist before the activity starts and reads them.
     val installApps = object : ExternalResource() {
@@ -93,6 +95,7 @@ abstract class PhoneTest {
             val app = ApplicationProvider.getApplicationContext<Application>()
             // Left alone, this keeps the first test's application, and with it that test's saved tiles.
             ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance").apply { isAccessible = true }.set(null, null)
+            app.getSharedPreferences("home", Context.MODE_PRIVATE).edit().run { if (fresh) this else putBoolean("welcomed", true) }.commit()
             val launcherApps = shadowOf(app.getSystemService(LauncherApps::class.java))
             sample.forEach { (name, color) ->
                 val icon = AdaptiveIconDrawable(ColorDrawable(color.toInt()), LetterLayer(name.take(1)))
@@ -168,6 +171,16 @@ abstract class PhoneTest {
     }
 
     fun near(message: String, wanted: Int, seen: Int, by: Float = 6f) { for (part in listOf(Color::red, Color::green, Color::blue)) assertEquals(message, part(wanted).toFloat(), part(seen).toFloat(), by) }
+
+    /** Opens the list named [label] and picks from it. */
+    fun choose(label: String, option: String) {
+        val list = compose.onNode(hasText(label) and androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.DropdownList))
+        runCatching { list.performScrollTo() }
+        list.performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(option).let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+    }
 
     fun flip(text: String) {
         compose.onNodeWithText(text).performScrollTo().performClick()

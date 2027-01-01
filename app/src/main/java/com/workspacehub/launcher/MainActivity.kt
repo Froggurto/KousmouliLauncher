@@ -24,6 +24,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(bars, bars)
         super.onCreate(savedInstanceState)
         receive(intent)
+        if (intent?.getBooleanExtra(SAFE_MODE, false) == true) { intent.removeExtra(SAFE_MODE); model.beSafe(true) }
         setContent {
             val look = model.look
             LaunchedEffect(look.backdrop) { apply(look) }
@@ -59,21 +61,23 @@ class MainActivity : ComponentActivity() {
             val light = model.light
             val font = remember(look.font) { Fonts.family(this, look.font) }
             val skin = remember(look, tone, light, font, model.theme, model.wallpaper) { model.skin(font) }
-            val dark = skin.pages?.takeIf { !model.panel.isOpen }?.let { it.words != Color.White } ?: light
-            LaunchedEffect(dark) {
-                WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = dark; isAppearanceLightNavigationBars = dark }
+            val darkWords = skin.pages?.takeIf { !model.panel.isOpen }?.let { it.words != Color.White } ?: light
+            LaunchedEffect(darkWords) {
+                WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = darkWords; isAppearanceLightNavigationBars = darkWords }
             }
             val scheme = remember(look, tone, light) { model.scheme }
             LaunchedEffect(model.symbolPaint) { model.redrawSymbols() }
             LaunchedEffect(model.appPaint) { model.repaintApps() }
             val minute by currentMinute()
+            val dark = isSystemInDarkTheme()
+            LaunchedEffect(minute.hour, dark, model.dusk, model.nightFrom, model.nightTo) { model.turnNight(model.isNight(minute.hour, dark)) }
             LaunchedEffect(minute) { model.redrawSymbols(Symbol.Clock.glyph) }
             // Shows the watchdog that animations still run.
             LaunchedEffect(Unit) {
                 repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { withFrameNanos { }; Watchdog.pulse.page = SystemClock.uptimeMillis(); delay(1_000) } }
             }
             LauncherTheme(scheme, look.shine, skin, model.swatches) {
-                CompositionLocalProvider(LocalPhoneWidgets provides model.widgets, LocalWhole provides model::wholeOf, LocalFaces provides model.icons) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
+                CompositionLocalProvider(LocalPhoneWidgets provides model.widgets.takeIf { !model.safe }, LocalWhole provides model::wholeOf, LocalFaces provides model.icons) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
             }
         }
     }
@@ -155,6 +159,7 @@ class MainActivity : ComponentActivity() {
         val opened = model.open(tile) {
             when (tile) {
                 is Tile.App -> model.openApp(tile.key)
+                is Tile.Folder -> false
                 // Android hands the link to an app that claims it, such as Claude, otherwise to the browser.
                 is Tile.Link -> if (tile.project != null) { model.panel = Panel.Repository(model.projects.repo(tile.project!!), model.panel); true }
                 else if (tile.chat != null) openChat(this, tile.chat!!, tile.url)

@@ -81,10 +81,10 @@ fun SideMenu(panel: Panel, model: LauncherViewModel, go: (Panel) -> Unit, onDele
             }
             /** A card with a heading that folds it away. */
             @Composable fun Card(name: String, end: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
-                val open = name !in look.folded
+                val open = name !in model.own.folded
                 val turn by animateFloatAsState(if (open) 90f else 0f, label = "fold")
                 Column(Modifier.fillMaxWidth().clip(CardShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .06f)).padding(6.dp)) {
-                    Row(Modifier.fillMaxWidth().clip(CircleShape).clickable(onClickLabel = if (open) "Fold" else "Unfold", role = Role.Button) { model.change(look.copy(folded = if (open) look.folded + name else look.folded - name)) }.padding(start = 12.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clip(CircleShape).clickable(onClickLabel = if (open) "Fold" else "Unfold", role = Role.Button) { model.change(model.own.copy(folded = if (open) look.folded + name else look.folded - name)) }.padding(start = 12.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("›", Modifier.width(18.dp).rotate(turn), quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
                         Text(name, Modifier.weight(1f).padding(start = 8.dp), quiet, style = MaterialTheme.typography.labelLarge)
                         end()

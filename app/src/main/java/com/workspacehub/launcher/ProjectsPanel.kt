@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -52,7 +53,7 @@ private fun letterIcon(letter: String, color: Color, face: Typeface): HexIcon {
 
 /** Your repositories as a honeycomb of their logos, favorites in a group of their own. */
 @Composable
-fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -> Unit, onMenu: (Repo) -> Unit, onLink: (String) -> Unit) {
+fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -> Unit, onMenu: (Repo, Rect) -> Unit, onLink: (String) -> Unit) {
     LaunchedEffect(model.signedIn) { if (model.signedIn && model.repos.isEmpty()) model.refresh() }
     if (!model.signedIn) return SignIn(model, onLink)
     var query by remember { mutableStateOf("") }
@@ -81,7 +82,7 @@ fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -
             if (!model.busy) Text(if (query.isBlank()) "No repositories. Check which ones your token can see." else "No match.", Modifier.padding(24.dp), quiet)
         } else {
             val groups = if (favorites.isEmpty()) listOf(null to others) else listOf<Pair<String?, List<AppEntry>>>("Favorites" to favorites, "Other projects" to others).filter { it.second.isNotEmpty() }
-            Honeycomb(groups, false, { onRepo(model.repo(it.key)) }, { onMenu(model.repo(it.key)) }, Modifier.weight(1f).fillMaxWidth())
+            Honeycomb(groups, false, { onRepo(model.repo(it.key)) }, { app, at -> onMenu(model.repo(app.key), at) }, Modifier.weight(1f).fillMaxWidth())
             if (favorites.isEmpty()) Text("Hold a project to make it a favorite.", Modifier.fillMaxWidth().padding(12.dp), quiet, textAlign = TextAlign.Center)
         }
     }

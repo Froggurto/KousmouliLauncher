@@ -20,12 +20,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-val HexShape = GenericShape { size, _ ->
+/** A hexagon with the corners chosen in Settings. It is another object whenever those change, so that what is cut out with it changes too. */
+val HexShape: Shape get() = Feel.now.corner.let { corner -> lastShape.takeIf { it.first == corner } ?: (corner to hexShape()).also { lastShape = it } }.second
+
+private var lastShape: Pair<Float, Shape> = -1f to hexShape()
+
+private fun hexShape() = GenericShape { size, _ ->
     HexPlate.outline.forEachIndexed { i, p ->
         val x = size.width / 2 * (1 + p.x)
         val y = size.height / 2 * (1 + p.y)

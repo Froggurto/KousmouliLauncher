@@ -2,6 +2,7 @@ package com.workspacehub.launcher
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 /** The clay color that Claude artifacts start with. */
 const val CLAY = 0xFFC96F4E.toInt()
@@ -18,10 +19,10 @@ sealed interface Tile {
     val iconKey: String?
 
     /** The name of this tile's own workspace grid, if it is given one. */
-    val workspaceId: String get() = "ws:" + when (this) { is App -> key; is Link -> url }
+    val workspaceId: String get() = "ws:" + when (this) { is App -> key; is Link -> url; is Folder -> id }
 
-    /** An installed app; [key] is "package/activity". */
-    data class App(val key: String) : Tile {
+    /** An installed app; [key] is "package/activity". [label] is its name if it came in a preset from a phone that has it. */
+    data class App(val key: String, val label: String? = null) : Tile {
         override val iconKey get() = key
     }
 
@@ -41,14 +42,27 @@ sealed interface Tile {
         val isArtifact get() = claudeLink(url) != null
     }
 
+    /** Several of these behind one hexagon. */
+    data class Folder(val name: String, val tiles: List<Tile>, val color: Int = SLATE, val id: String = "folder:${UUID.randomUUID()}") : Tile {
+        override val iconKey get() = null
+    }
+
+    /** Itself, or what is in it if it is a folder. */
+    val each: List<Tile> get() = if (this is Folder) tiles else listOf(this)
+
+    /** With [to] done to it, or to everything in it if it is a folder. What becomes null is left out. */
+    fun map(to: (Tile) -> Tile?): Tile? = if (this is Folder) tiles.mapNotNull(to).let { kept -> if (kept.isEmpty() && tiles.isNotEmpty()) null else copy(tiles = kept) } else to(this)
+
     fun toJson(): JSONObject = when (this) {
-        is App -> JSONObject().put("app", key)
+        is App -> JSONObject().put("app", key).putOpt("label", label)
+        is Folder -> JSONObject().put("folder", name).put("tiles", JSONArray(tiles.map { it.toJson() })).put("color", color).put("id", id)
         is Link -> JSONObject().put("name", name).put("url", url).put("color", color).putOpt("icon", icon).putOpt("via", via).putOpt("to", to)
     }
 
     companion object {
         fun fromJson(json: JSONObject): Tile =
-            if (json.has("app")) App(json.getString("app"))
+            if (json.has("app")) App(json.getString("app"), json.optString("label").ifEmpty { null })
+            else if (json.has("folder")) json.getJSONArray("tiles").let { list -> Folder(json.getString("folder"), List(list.length()) { fromJson(list.getJSONObject(it)) }.filter { it !is Folder }, json.optInt("color", SLATE), json.getString("id")) }
             else Link(json.getString("name"), json.getString("url"), json.optInt("color", CLAY), json.optString("icon").ifEmpty { null }, json.optString("via").ifEmpty { null }, json.optString("to").ifEmpty { null })
     }
 }

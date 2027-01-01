@@ -69,33 +69,24 @@ class NewTest : PhoneTest() {
     }
 
 
-    @Test fun `logos turn into lines, for the picture`() {
-        val began = System.nanoTime()
-        val rows = listOf<(Logo) -> HexIcon>(
-            { it.at(IconStyle(), 240) }, { it.lines(SymbolDraw.Line, 2f, .5f)!!.at(IconStyle(), 240) }, { it.lines(SymbolDraw.TwoTone, 2f, .5f)!!.at(IconStyle(), 240) }, { it.lines(SymbolDraw.Filled, 2f, .5f)!!.at(IconStyle(), 240) },
-            { logo -> Blend(Color.BLACK).let { logo.lines(SymbolDraw.Line, 2f, .5f, it)!!.at(IconStyle().with(it), 240) } },
-            { logo -> Blend(Color.rgb(90, 60, 220), Color.rgb(230, 70, 150)).let { logo.lines(SymbolDraw.Line, 2f, .5f, it)!!.at(IconStyle().with(it).painted(Blend(Color.WHITE)), 240) } },
-            { it.at(IconStyle(Color.BLACK, brand = true, shaded = true), 240) },
-            { it.at(IconStyle(Color.BLACK, shaded = true).painted(Blend(Color.rgb(90, 200, 255), Color.rgb(255, 90, 200))), 240) },
-        ).map { make -> logos.map { make(it.second) } }
-        println("LINES took ${(System.nanoTime() - began) / 1_000_000} ms for 36 and others")
+    @Test fun `logos get thicker and thinner, for the picture`() {
+        val rows = listOf(-1f, -.5f, 0f, .5f, 1f).map { by -> logos.map { it.second.at(IconStyle(weight = by), 240) } } +
+            listOf(-1f, 0f, 1f).map { by -> logos.map { it.second.at(IconStyle(Color.rgb(90, 60, 220), weight = by).painted(Blend(Color.WHITE)), 240) } }
         compose.activity.setContentForTest {
             Column(Modifier.background(androidx.compose.ui.graphics.Color(0xFF16181C)).fillMaxSize().padding(8.dp)) {
                 for (row in rows) Row { for (icon in row) Image(icon.bitmap.asImageBitmap(), null, Modifier.padding(4.dp).size(56.dp).clipHex()) }
             }
         }
         compose.waitForIdle()
-        shot("line-logos")
-        // Each has something drawn on it and keeps its ground.
-        for ((name, picture) in logos) {
-            val lines = picture.lines(SymbolDraw.Line, 2f, .5f)!!
-            assertTrue(name, colorGroups(lines.at(IconStyle(), 200).bitmap).size > 1)
-        }
-        assertEquals(androidx.compose.ui.graphics.Color.White, logos[1].second.lines(SymbolDraw.Line, 2f, .5f)!!.ground.middle)
-        assertNull(LineArt.trace(Bitmap.createBitmap(50, 50, Bitmap.Config.ARGB_8888), null, SymbolDraw.Line, 2f, .5f))
+        shot("weights")
+        fun dark(by: Float) = logos[1].second.at(IconStyle(weight = by), 200).bitmap.let { b -> (0 until 200 * 200).count { Color.red(b.getPixel(it % 200, it / 200)) < 100 } }
+        val (thin, usual, thick) = listOf(-1f, 0f, 1f).map(::dark)
+        assertTrue("$thin $usual $thick", thin < usual * .7f && thick > usual * 1.3f && thin > usual * .1f)
+        // The middle of its ground stays as it was.
+        near("ground", Color.WHITE, logos[1].second.at(IconStyle(weight = -1f), 200).bitmap.getPixel(40, 100))
     }
 
-    @Test fun `all app logos can become lines or one color, or just one`() {
+    @Test fun `all app logos can become one color or thicker, or just one`() {
         fill()
         val phone = model().tiles.slots[0]!!.iconKey!!
         val before = model().icons[phone]!!.bitmap
@@ -114,21 +105,23 @@ class NewTest : PhoneTest() {
         compose.waitUntil(10_000) { model().icons[phone]!!.bitmap.sameAs(before) }
         hold("Phone")
         press("Icon and background")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Line icon").fetchSemanticsNodes().isNotEmpty() }
-        flip("Line icon")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Detail, 50%").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Thickness of the logo").fetchSemanticsNodes().isNotEmpty() }
+        hexagon("Thickness of the logo presets").performScrollTo().performClick()
+        press("Bold")
         repeat(8) { Thread.sleep(150); compose.mainClock.advanceTimeBy(100); compose.waitForIdle() }
-        shot("icon-lines")
-        flip("Its strongest color")
+        shot("icon-weight")
+        choose("Its color", "Its strongest color")
         flip("Save")
-        assertEquals(IconStyle(symbol = IconStyle.LINES, brand = true, shaded = true), model().styleOf(phone))
+        assertEquals(IconStyle(weight = .5f, brand = true, shaded = true), model().styleOf(phone))
         compose.waitUntil(5_000) { !model().icons[phone]!!.bitmap.sameAs(before) }
     }
 
     @Test fun `styles are read back as they were saved`() {
-        val style = IconStyle(5, 1.2f, 6, 90, true, false, "lines", 7, 8, true, 9, 45, true, true, .3f)
+        val style = IconStyle(5, 1.2f, 6, 90, true, false, "Camera", 7, 8, true, 9, 45, true, true, -.3f)
         assertEquals(style, IconStyle.read(style.toString()))
         assertEquals(IconStyle(5, 1.2f, 6, 90, symbol = "Camera"), IconStyle.read("5 1.2 6 90 false auto Camera auto auto false"))
+        // 0.10 had logos turned into lines, which now show as they are.
+        assertEquals(IconStyle(brand = true), IconStyle.read("auto 1.0 none 180 false auto lines auto auto false none 135 false true 0.3"))
         val cut = Cut(.1f, -.2f, 1.5f, 30f, true)
         assertEquals(cut, Cut.read(cut.toString()))
         assertEquals(homeCell(0), Cell(1, -1))
@@ -281,8 +274,8 @@ class NewTest : PhoneTest() {
         touch { longClick(hexagon("Streak").fetchSemanticsNode().boundsInRoot.center) }
         press("Edit widget")
         shot("phone-widget-form")
-        flip("Fill the whole shape")
-        flip("Your theme")
+        choose("On its hexagons", "Fill the whole shape")
+        choose("Colors", "Your theme")
         flip("Save")
         shot("phone-widget-filled")
         assertEquals(WidgetFit.Filled, grid().widgets.single().second.fit)

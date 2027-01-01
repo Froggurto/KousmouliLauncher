@@ -111,7 +111,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
         }
         note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (kind == WidgetKind.Phone) Text("Color around it", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-        if (kind != WidgetKind.Photo || widget.data["picture"] == null && photo == null) ColorRow(widget.color, listOf((if (kind == WidgetKind.Phone) "Matches the widget" else "Its own colors") to SLATE) + Paints) { widget = widget.copy(color = it) }
+        if (kind != WidgetKind.Photo || widget.data["picture"] == null && photo == null) ColorRow(widget.color, (if (kind == WidgetKind.Phone) "Matches the widget" else "Its own colors") to SLATE) { widget = widget.copy(color = it) }
         val ready = when (kind) {
             WidgetKind.Weather -> !widget.data["city"].isNullOrBlank()
             WidgetKind.Countdown -> widget.data["date"] != null
@@ -132,14 +132,8 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
 private fun TextLine(label: String, value: String?, onChange: (String) -> Unit) =
     OutlinedTextField(value.orEmpty(), { onChange(it.take(60)) }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true)
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Choices(label: String, options: List<String>, selected: String, onPick: (String) -> Unit) = Column {
-    Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (option in options) Chip(option == selected, { onPick(option) }, { Text(option) })
-    }
-}
+private fun Choices(label: String, options: List<String>, selected: String, onPick: (String) -> Unit) = Pick(label, options, selected, { it }, onPick = onPick)
 
 @Composable
 private fun ZoneField(zone: String?, onPick: (String?) -> Unit) {
@@ -232,33 +226,24 @@ fun TaskList(saved: String?, onChange: (String) -> Unit) = Column {
 }
 
 /** How another app's widget lies on its hexagons. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PhoneFields(widget: FieldItem.Widget, set: (String, String?) -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val widgets = LocalPhoneWidgets.current
     val activity = LocalContext.current as? android.app.Activity
     val theme = LocalSkin.current.theme
-    @Composable fun Heading(text: String) = Text(text, color = quiet, style = MaterialTheme.typography.labelLarge)
     Text("${widget.data["app"] ?: "The app"} draws this widget, so what it says can only be changed there.", color = quiet)
-    Heading("On its hexagons")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (fit in WidgetFit.entries) Chip(widget.fit == fit, { set("fit", fit.name) }, { Text(fit.title) }) }
+    Pick("On its hexagons", WidgetFit.entries, widget.fit, { it.title }) { set("fit", it.name) }
     if (widget.fit == WidgetFit.Filled) Text("The corners that stick out of the hexagons are cut off.", color = quiet, style = MaterialTheme.typography.bodyMedium)
     val scale = widget.data["scale"]?.toFloatOrNull() ?: 1f
-    Heading("Size of its content, ${(scale * 100).roundToInt()}%")
-    Slide(scale, { set("scale", "${(it * 20).roundToInt() / 20f}") }, "Size of its content", .5f..1.5f)
+    Measure("Size of its content", scale, .5f..1.5f, Steps.content) { set("scale", "${(it * 20).roundToInt() / 20f}") }
     if (widget.fit == WidgetFit.Whole) {
         val round = widget.data["round"]?.toFloatOrNull() ?: 16f
-        Heading("Round corners")
-        Slide(round, { set("round", "${it.roundToInt()}") }, "Round corners", 0f..40f)
+        Measure("Round corners", round, 0f..40f, Steps.round, shown = { "${it.roundToInt()}" }) { set("round", "${it.roundToInt()}") }
     }
-    Heading("Colors")
     val tint = widget.data["tint"]
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Chip(tint == null, { set("tint", null) }, { Text("Its own") })
-        Chip(tint == "theme", { set("tint", "theme") }, { Text("Your theme") })
-        Chip(tint?.toIntOrNull() != null, { set("tint", "${theme.first}") }, { Text("One color") })
-    }
+    val kinds = listOf("Its own", "Your theme", "One color")
+    Pick("Colors", kinds, kinds[if (tint == null) 0 else if (tint == "theme") 1 else 2], { it }) { set("tint", when (it) { kinds[0] -> null; kinds[1] -> "theme"; else -> "${theme.first}" }) }
     tint?.toIntOrNull()?.let { color -> ColorChoice(color, Color(theme.first), Paints, "Widget: ") { set("tint", "${it ?: theme.first}") } }
     val id = widget.phoneId
     if (id != null && activity != null && widgets?.canConfigure(id) == true) SideButton({ widgets.configure(activity, id, again = true) }) { Text("The widget's own settings") }

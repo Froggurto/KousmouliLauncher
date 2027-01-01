@@ -175,11 +175,41 @@ fun ColorScheme.over(ground: Blend): ColorScheme {
 
 /** Colors and gradients you used lately, and the ones you saved under a name. */
 class Swatches(private val prefs: SharedPreferences) {
-    var recent by mutableStateOf(prefs.getString("swatches.recent", null).orEmpty().split(',').mapNotNull(Blend::read))
+    var recent by mutableStateOf(readRecent())
         private set
     var saved by mutableStateOf(readSaved())
         private set
 
+    /** Palettes you made yourself. */
+    var palettes by mutableStateOf(readPalettes())
+        private set
+    /** The name of the palette that was open last, so that it is at hand wherever you choose a color next. */
+    var open by mutableStateOf(prefs.getString("swatches.open", null))
+        private set
+
+    fun show(palette: String?) {
+        open = palette
+        prefs.edit().putString("swatches.open", palette).apply()
+    }
+
+    /** Saves a palette in the place of [old], or as a new one. */
+    fun put(palette: Palette?, old: String? = null) {
+        val at = palettes.indexOfFirst { it.name == old }
+        palettes = if (palette == null) palettes.filter { it.name != old } else if (at >= 0) palettes.toMutableList().also { it[at] = palette } else palettes + palette
+        prefs.edit().putString("swatches.palettes", JSONArray(palettes.map { it.toJson() }).toString()).apply()
+        if (palette != null || open == old) show(palette?.name)
+    }
+
+    /** Takes all of it from the saved settings again. */
+    fun readAgain() {
+        recent = readRecent()
+        saved = readSaved()
+        palettes = readPalettes()
+        open = prefs.getString("swatches.open", null)
+    }
+
+    private fun readRecent() = prefs.getString("swatches.recent", null).orEmpty().split(',').mapNotNull(Blend::read)
+    private fun readPalettes() = runCatching { JSONArray(prefs.getString("swatches.palettes", null)!!).let { list -> List(list.length()) { Palette.fromJson(list.getJSONObject(it)) } } }.getOrDefault(emptyList())
     private fun readSaved(): List<Pair<String, Blend>> = runCatching {
         val list = JSONArray(prefs.getString("swatches.saved", null)!!)
         List(list.length()) { i -> list.getJSONObject(i).let { it.getString("name") to Blend.read(it.getString("blend"))!! } }

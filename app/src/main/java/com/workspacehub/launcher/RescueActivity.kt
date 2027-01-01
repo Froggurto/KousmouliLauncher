@@ -11,6 +11,9 @@ import androidx.compose.material3.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
+/** Asks [MainActivity] to start with the plainest look. */
+const val SAFE_MODE = "safe"
+
 /** Offers a way out when the launcher is frozen. Runs in its own process, so it isn't frozen with it. */
 class RescueActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,9 +25,10 @@ class RescueActivity : ComponentActivity() {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Column(Modifier.fillMaxWidth().padding(24.dp), Arrangement.spacedBy(8.dp)) {
                         Text("WorkspaceHub is frozen", style = MaterialTheme.typography.titleLarge)
-                        Text("$stuck. Restarting it may help, and nothing you arranged is lost. You can also go back to your normal home screen.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("$stuck. Restarting it may help, and nothing you arranged is lost. Safe mode starts with a plain look, so you can undo a setting that causes this. You can also go back to your normal home screen.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(4.dp))
-                        Button(::restart, Modifier.fillMaxWidth()) { Text("Restart WorkspaceHub") }
+                        Button({ restart(false) }, Modifier.fillMaxWidth()) { Text("Restart WorkspaceHub") }
+                        OutlinedButton({ restart(true) }, Modifier.fillMaxWidth()) { Text("Restart in safe mode") }
                         OutlinedButton(::normalHome, Modifier.fillMaxWidth()) { Text("Use my normal home screen") }
                         TextButton(::finish, Modifier.fillMaxWidth()) { Text("Keep waiting") }
                     }
@@ -36,9 +40,9 @@ class RescueActivity : ComponentActivity() {
     /** Ends the frozen process. Android starts a fresh one when the launcher is next needed. */
     private fun end() = intent.getIntExtra(PID, 0).let { if (it > 0 && it != Process.myPid()) Process.killProcess(it) }
 
-    private fun restart() {
+    private fun restart(safe: Boolean) {
         end()
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra(SAFE_MODE, safe))
         finish()
     }
 

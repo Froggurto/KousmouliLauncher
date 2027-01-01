@@ -137,11 +137,8 @@ fun ContactFields(choice: ContactChoice, installed: Set<String>, onApp: (ChatApp
             }
         }.onFailure { choice.problem = "That contact couldn't be read." }
     }
-    Text("Reach them with", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
     val (here, missing) = ChatApp.entries.partition { it.packages.isEmpty() || it.packages.any(installed::contains) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (option in here + missing) Chip(option == app, { choice.app = option; choice.problem = null; onApp(option) }, { Text(option.title) })
-    }
+    Pick("Reach them with", here + missing, app, { it.title }) { choice.app = it; choice.problem = null; onApp(it) }
     Text(app.hint + if (app in missing) " It doesn't seem to be on this phone." else "", color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (app.finds in setOf(Finds.Number, Finds.Either, Finds.Mail)) SideButton({
         val from = if (app.finds == Finds.Mail) Email.CONTENT_URI else Phone.CONTENT_URI

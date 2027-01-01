@@ -288,7 +288,7 @@ class ScreenTest : PhoneTest() {
         press("Widget")
         shot("widget-list")
         press("Search bar")
-        press("DuckDuckGo")
+        choose("Search with", "DuckDuckGo")
         shot("widget-form")
         press("Choose its area")
         assertEquals(5, model().placing!!.cells.size)
@@ -482,7 +482,7 @@ class ScreenTest : PhoneTest() {
         wait("Contact")
         press("Contact")
         shot("contact-form")
-        press("WhatsApp")
+        choose("Reach them with", "WhatsApp")
         compose.onNodeWithText("Name").performTextInput("Sam")
         compose.onNodeWithText("Phone number").performTextInput("sam")
         compose.onNodeWithText("Add").performScrollTo().assertIsNotEnabled()
@@ -544,9 +544,9 @@ class ScreenTest : PhoneTest() {
         // Real phones hold far more apps than the ten made up above.
         val apps = manyApps(120)
         var sort by androidx.compose.runtime.mutableStateOf(AppSort.Name)
-        compose.runOnUiThread { compose.activity.setContentForTest { AllApps(apps, sort, false, { it.genre }, { sort = it }, {}, {}, {}, {}) } }
+        compose.runOnUiThread { compose.activity.setContentForTest { AllApps(apps, sort, false, { it.genre }, { sort = it }, {}, { _, _ -> }, {}, {}) } }
         for (order in AppSort.entries) {
-            press(order.title)
+            choose("Order", order.title)
             val space = compose.onNodeWithTag("honeycomb").fetchSemanticsNode().boundsInRoot
             val boxes = apps.map { hexagon(it.label).fetchSemanticsNode().boundsInRoot }
             for (box in boxes) assertTrue("$order $box in $space", box.left >= space.left && box.right <= space.right && box.top >= space.top && box.bottom <= space.bottom)
@@ -568,7 +568,7 @@ class ScreenTest : PhoneTest() {
         touch { advanceEventTime(300); up() }
         assertEquals("sample.notes", started().component!!.packageName)
         model().show(Panel.AllApps)
-        press("Genre")
+        choose("Order", "Genre")
         hexagon("Notes").performTouchInput { longClick() }
         compose.waitForIdle()
         compose.onNodeWithText("Change genre", substring = true).performClick()

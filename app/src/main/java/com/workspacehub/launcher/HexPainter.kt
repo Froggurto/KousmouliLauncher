@@ -77,11 +77,20 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
     /** Whatever [tile] is, as a block. */
     fun tile(scope: DrawScope, plate: HexPlate, at: Offset, lift: Float, tile: Tile, icons: Map<String, HexIcon>, measurer: TextMeasurer) {
         val icon = tile.iconKey?.let(icons::get)
-        val color = icon?.color ?: if (tile is Tile.Link) Color(tile.color) else Color(0xFF30353B)
+        val color = icon?.color ?: when (tile) { is Tile.Link -> Color(tile.color); is Tile.Folder -> Color(tile.color); is Tile.App -> Color(0xFF30353B) }
         block(scope, plate, at, lift, color, icon)
-        if (icon == null && tile is Tile.Link) with(scope) {
+        if (tile is Tile.Folder) {
+            // One in the middle and six around it, as on the home tab, and fewer are moved to the middle together.
+            val held = tile.tiles.take(7)
+            val places = held.indices.map { i -> if (i == 0) Offset.Zero else ((60 * i - 30) * (Math.PI / 180)).let { Offset(kotlin.math.sin(it).toFloat(), -kotlin.math.cos(it).toFloat()) } * (plate.radius * .5f) }
+            val center = places.fold(Offset.Zero) { sum, it -> sum + it } / maxOf(1, held.size).toFloat()
+            return held.forEachIndexed { i, held -> small(scope, plate, at + places[i] - center, topOf(plate, lift), plate.radius * .255f, held.iconKey?.let(icons::get), if (held is Tile.Link) Color(held.color) else Color(0xFF30353B), (held as? Tile.Link)?.name.orEmpty(), measurer) }
+        }
+        // An app that came with a preset but isn't on this phone shows its first letter, in gray.
+        val name = if (tile is Tile.Link) tile.name else (tile as? Tile.App)?.label
+        if (icon == null && name != null) with(scope) {
             val ink = if (color.luminance() > .6f) Color.Black else Color.White
-            val drawn = measurer.measure(tile.name.take(1).uppercase(), TextStyle(ink, (plate.radius * .8f / density / fontScale).sp, FontWeight.Medium, fontFamily = font))
+            val drawn = measurer.measure(name.take(1).uppercase(), TextStyle(ink, (plate.radius * .8f / density / fontScale).sp, FontWeight.Medium, fontFamily = font))
             val middle = size.center + plate.project(at.x, at.y, topOf(plate, lift))
             drawText(drawn, topLeft = middle - Offset(drawn.size.width / 2f, drawn.size.height / 2f))
         }
@@ -90,12 +99,16 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
     }
 
     /** The small mark on a contact that says which app it opens. */
-    private fun badge(scope: DrawScope, plate: HexPlate, at: Offset, top: Float, icon: HexIcon?, chat: ChatApp, measurer: TextMeasurer) = with(scope) {
-        val r = plate.radius * .33f
+    private fun badge(scope: DrawScope, plate: HexPlate, at: Offset, top: Float, icon: HexIcon?, chat: ChatApp, measurer: TextMeasurer) {
+        path.trace(ring(plate, at, top, HexPlate.outline, plate.radius * .33f * 1.14f), scope.size.center)
+        scope.drawPath(path, Color(0xFF14171A))
+        small(scope, plate, at, top, plate.radius * .33f, icon, Color(chat.color), chat.title, measurer)
+    }
+
+    /** A small flat hexagon lying on a block, with an icon or else the first letter of [name]. */
+    private fun small(scope: DrawScope, plate: HexPlate, at: Offset, top: Float, r: Float, icon: HexIcon?, color: Color, name: String, measurer: TextMeasurer) = with(scope) {
         val c = size.center
-        path.trace(ring(plate, at, top, HexPlate.outline, r * 1.14f), c)
-        drawPath(path, Color(0xFF14171A))
-        path.trace(ring(plate, at, top, HexPlate.outline, r), c)
+        path.trace(ring(plate, at, top, HexPlate.simpleOutline, r), c)
         if (icon != null) drawIntoCanvas { canvas ->
             val shader = badges.getOrPut(icon) { BitmapShader(icon.bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
             val side = icon.bitmap.width.toFloat()
@@ -105,13 +118,13 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
             face.shader = shader
             canvas.nativeCanvas.drawPath(path.asAndroidPath(), face)
         } else {
-            drawPath(path, Color(chat.color))
-            val drawn = measurer.measure(chat.title.take(1), TextStyle(Color.White, (r / density / fontScale).sp, FontWeight.Bold, fontFamily = font))
+            drawPath(path, color)
+            val drawn = measurer.measure(name.take(1).uppercase(), TextStyle(if (color.luminance() > .6f) Color.Black else Color.White, (r / density / fontScale).sp, FontWeight.Bold, fontFamily = font))
             drawText(drawn, topLeft = c + plate.project(at.x, at.y, top) - Offset(drawn.size.width / 2f, drawn.size.height / 2f))
         }
     }
 
-    private fun topOf(plate: HexPlate, lift: Float) = plate.radius * BLOCK_HEIGHT * (1 + lift * .55f).coerceAtLeast(0f)
+    private fun topOf(plate: HexPlate, lift: Float) = plate.radius * (BLOCK_HEIGHT + lift * .55f * if (lift > 0) BLOCK_HEIGHT.coerceAtLeast(.16f) else BLOCK_HEIGHT).coerceAtLeast(0f)
 
     /**
      * A solid block with [picture], or plain [color], on its top face. [shape] is its outline,
@@ -195,7 +208,8 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
 }
 
 /** The outline of several joined hexagons as one rounded shape, clockwise, in units of the cell radius. */
-fun joinedOutline(cells: List<Cell>, from: Cell): List<Offset> = outlines.getOrPut(cells.map { Cell(it.q - from.q, it.r - from.r) }) {
+fun joinedOutline(cells: List<Cell>, from: Cell): List<Offset> = outlines.getOrPut(Triple(cells.map { Cell(it.q - from.q, it.r - from.r) }, Feel.now.gap, Feel.now.corner)) {
+    if (outlines.size > 300) outlines.clear()
     val set = cells.toSet()
     val sides = cells.flatMap { cell ->
         (0 until 6).filter { cell.neighbor(it) !in set }.map { i ->
@@ -220,4 +234,4 @@ fun joinedOutline(cells: List<Cell>, from: Cell): List<Offset> = outlines.getOrP
     roundCorners(inner)
 }
 
-private val outlines = HashMap<List<Cell>, List<Offset>>()
+private val outlines = HashMap<Triple<List<Cell>, Float, Float>, List<Offset>>()

@@ -3,7 +3,6 @@ package com.workspacehub.launcher
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorMatrixColorFilter
-import android.os.Build
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PorterDuff
@@ -48,11 +47,11 @@ data class IconStyle(
     val shaded: Boolean = false,
     /** Colors the logo in the strongest color of its own icon instead. */
     val brand: Boolean = false,
-    /** How much of the logo is drawn when it is turned into lines, from 0 to 1, or null to do as Settings says. */
-    val detail: Float? = null,
+    /** How much thicker the strokes of the logo are, from -1 to 1. */
+    val weight: Float = 0f,
 ) {
     override fun toString() = listOf(
-        fill ?: "auto", zoom, second ?: "none", angle, keep, carry ?: "auto", symbol ?: "auto", shape ?: "auto", inner ?: "auto", joined, shapeSecond ?: "none", shapeAngle, shaded, brand, detail ?: "auto",
+        fill ?: "auto", zoom, second ?: "none", angle, keep, carry ?: "auto", symbol ?: "auto", shape ?: "auto", inner ?: "auto", joined, shapeSecond ?: "none", shapeAngle, shaded, brand, "w$weight",
     ).joinToString(" ")
 
     /** The color or gradient for the logo itself. */
@@ -64,17 +63,17 @@ data class IconStyle(
 
     companion object {
         const val ORIGINAL = "original"
-        /** Shows the app's own logo turned into lines. */
-        const val LINES = "lines"
         val ZOOM = .5f..2.5f
         /** Also reads what versions before 0.8 saved, which had only the first two parts. */
         fun read(text: String?): IconStyle = runCatching {
             val parts = text!!.split(' ')
             IconStyle(
                 parts[0].toIntOrNull(), parts[1].toFloat().coerceIn(ZOOM), parts.getOrNull(2)?.toIntOrNull(), (parts.getOrNull(3)?.toIntOrNull() ?: 180).mod(360),
-                parts.getOrNull(4) == "true", parts.getOrNull(5)?.toBooleanStrictOrNull(), parts.getOrNull(6)?.takeIf { it != "auto" },
+                parts.getOrNull(4) == "true", parts.getOrNull(5)?.toBooleanStrictOrNull(), parts.getOrNull(6)?.takeIf { it != "auto" && it != "lines" },
                 parts.getOrNull(7)?.toIntOrNull(), parts.getOrNull(8)?.toIntOrNull(), parts.getOrNull(9) == "true",
-                parts.getOrNull(10)?.toIntOrNull(), (parts.getOrNull(11)?.toIntOrNull() ?: 135).mod(360), parts.getOrNull(12) == "true", parts.getOrNull(13) == "true", parts.getOrNull(14)?.toFloatOrNull()?.coerceIn(0f, 1f),
+                parts.getOrNull(10)?.toIntOrNull(), (parts.getOrNull(11)?.toIntOrNull() ?: 135).mod(360), parts.getOrNull(12) == "true", parts.getOrNull(13) == "true", 
+                // 0.10 could turn logos into lines and kept how detailed those were here.
+                parts.getOrNull(14)?.takeIf { it.startsWith("w") }?.drop(1)?.toFloatOrNull()?.coerceIn(-1f, 1f) ?: 0f,
             )
         }.getOrDefault(IconStyle())
     }
@@ -92,12 +91,6 @@ class Picked(val bitmap: Bitmap, val style: IconStyle = IconStyle(), val whole: 
 class Logo private constructor(
     private val front: Bitmap, private val middle: Offset, private val reach: Float, val ground: Blend, private val back: Bitmap? = null,
     private val round: IconPlate? = null, val carries: Boolean = false, private val ink: Color? = null, private val full: Boolean = false,
-    /** The app's own version in one color, which newer apps bring for themed icons. */
-    private val plain: (() -> Bitmap)? = null,
-    /** Whether it is made of lines. */
-    private val drawn: Boolean = false,
-    /** Its strongest color, if that came from the logo it was made from. */
-    private val known: Color? = null,
 ) {
     /** Whether it has colors of its own that can go on to the sides. */
     val canCarry get() = round != null
@@ -115,7 +108,7 @@ class Logo private constructor(
     val innerColor: Color by lazy { if (round?.cover != null) ground.middle else round?.bare?.let(::mainColor) ?: Color.White }
 
     /** The strongest of its colors, which people know it by. */
-    val brand: Color by lazy { known ?: colorGroups(at(IconStyle(), 144).bitmap).filter { it.second > .012f }.maxByOrNull { (color, share) -> sqrt(share) * (.06f + vivid(color)) }?.first ?: ground.middle }
+    val brand: Color by lazy { colorGroups(at(IconStyle(), 144).bitmap).filter { it.second > .012f }.maxByOrNull { (color, share) -> sqrt(share) * (.06f + vivid(color)) }?.first ?: ground.middle }
 
     /** Whether its plate is made of pieces in different colors, such as a wheel, rather than a gradient. Then the plate is the logo. */
     private val pieced: Boolean by lazy {
@@ -132,41 +125,30 @@ class Logo private constructor(
         groups > 1
     }
 
-    /** How much of the square around it is painted. */
-    private val share: Float by lazy { front.pixels().let { all ->
-        val w = front.width
-        val rows = all.indices.filter { all[it] ushr 24 > 100 }
-        if (rows.isEmpty()) 0f else rows.size / ((rows.maxOf { it % w } - rows.minOf { it % w } + 1f) * (rows.last() / w - rows.first() / w + 1f))
-    } }
+    /** Whether it has strokes that can be made thicker or thinner: a loose logo, or one that can be told apart from its plate. */
+    val canWeigh by lazy { ink == null && !pieced && (if (round == null) !full else round.cover != null || round.strokes != null) }
 
-    /** This logo broken down into lines, or null if that leaves nothing. [on] is a background chosen for it. */
-    fun lines(draw: SymbolDraw, line: Float, detail: Float, on: Blend? = null): Logo? {
-        if (ink != null) return this
-        // On another color the outline of a shield or a face matters, which its own color would otherwise run on from. A plain plate's doesn't.
-        if (pieced || on != null && !full && (round == null || round.cover != null || share < .8f)) {
-            val under = on?.middle ?: Color(0xFF16181C)
-            LineArt.trace(front, under, draw, line, detail, under, all = true)?.takeIf { !it.messy || plain == null }?.let { return Logo(it.bitmap, Offset(LineArt.SIDE / 2f, LineArt.SIDE / 2f), LineArt.FIT / 1.08f, Blend(under), drawn = true, known = brand) }
+    private var weighed: Pair<Float, Logo>? = null
+
+    /** The same logo with strokes [by] thicker, or thinner below zero. */
+    private fun weighing(by: Float): Logo = if (by == 0f || !canWeigh) this else weighed?.takeIf { it.first == by }?.second ?: run {
+        if (round == null) {
+            // Room around it, or a thicker one would be cut off.
+            val room = (reach * .12f).toInt()
+            val wide = Bitmap.createBitmap(front.width + 2 * room, front.height + 2 * room, Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(front, room.toFloat(), room.toFloat(), null) }
+            Logo(Stroke.change(wide, by), middle + Offset(room.toFloat(), room.toFloat()), reach, ground, back, null, false)
+        } else {
+            val holes = round.cover != null
+            // Lines so thick that hardly any plate is left would no longer be read as lines on a plate, so they stop before that.
+            fun made(by: Float): Pair<Bitmap, IconPlate>? {
+                val logo = Stroke.change(if (holes) round.gaps!! else round.strokes!!, by)
+                if (by > 0 && !round.holds(logo)) return null
+                val fresh = if (holes) round.pierced(logo) else round.blank().also { Canvas(it).drawBitmap(logo, 0f, 0f, null) }
+                return IconPlate.find(fresh)?.takeIf { (it.cover != null) == holes && (holes || it.bare != null) }?.let { fresh to it } }
+            val (fresh, plate) = listOf(1f, .7f, .45f, .2f).firstNotNullOfOrNull { made(by * it) } ?: return@run this
+            Logo(fresh, middle, reach, ground, back, plate, carries)
         }
-        val plate = round?.takeIf { it.cover == null && it.width > reach * .9f }
-        val bare = plate?.bare
-        val floor = when {
-            bare == null -> if (full) null else ground
-            // A plate that changes color from top to bottom goes on doing so.
-            else -> plate.rim.let { rim -> Blend(averageOf(rim.take(rim.size / 3).map(::Color)).toArgb(), averageOf(rim.takeLast(rim.size / 3).map(::Color)).toArgb(), 180) }.let { if (apart(Color(it.first), Color(it.second!!)) < .16f) Blend(it.middle) else it }
-        }
-        // A picture that fills the hexagon counts only as far as it can be seen.
-        val source = bare ?: if (!full) front else (reach * 1.8f).toInt().let { side ->
-            Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(front, side / 2f - middle.x, side / 2f - middle.y, null) }
-        }
-        var art = LineArt.trace(source, floor?.middle, draw, line, detail, on?.middle)
-        if ((art == null || art.messy) && plain != null) {
-            val tone = readable(brand, on?.middle ?: ground.middle, 2.6f)
-            val one = plain.invoke().let { shape -> Bitmap.createBitmap(shape.width, shape.height, Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(shape, 0f, 0f, Paint().apply { colorFilter = PorterDuffColorFilter(tone.toArgb(), PorterDuff.Mode.SRC_IN) }) } }
-            art = LineArt.trace(one, ground.middle, draw, line, detail, on?.middle)?.let { it } ?: art
-        }
-        if (art == null) return null
-        return Logo(art.bitmap, Offset(LineArt.SIDE / 2f, LineArt.SIDE / 2f), LineArt.FIT / 1.08f, floor?.takeIf { bare != null } ?: Blend(art.ground), drawn = true, known = brand)
-    }
+    }.also { weighed = by to it }
 
     /** The round shape with the logo cut out of it. */
     private val stencil: Bitmap by lazy {
@@ -175,6 +157,7 @@ class Logo private constructor(
 
     /** Draws it as a square around the hexagon. With [flow] there is also a version without its background, for one that goes on across hexagons. */
     fun at(style: IconStyle, size: Int, flow: Boolean = false): HexIcon {
+        if (style.weight != 0f && canWeigh) weighing(style.weight).let { if (it !== this) return it.at(style.copy(weight = 0f), size, flow) }
         val result = draw(style, size, true)
         val rims = rimColors(result)
         val spread = (style.blend ?: ground).takeIf { flow && (style.fill != null || ink != null) }
@@ -205,10 +188,8 @@ class Logo private constructor(
         }
         val own = style.fill == null
         val around = style.blend ?: ground
-        // Lines in several colors say more than one of them would.
-        val several = style.brand && style.shaded && drawn && colorGroups(front).count { it.second > .08f && vivid(it.first) > .2f } > 1
-        val hue = if (several) null else if (style.brand) Blend(readable(brand, around.middle, 2.4f)) else style.paint
-        val shaded = style.shaded && ink == null && !drawn
+        val hue = if (style.brand) Blend(readable(brand, around.middle, 2.4f)) else style.paint
+        val shaded = style.shaded && ink == null
         if (grounded) {
             if (around.second == null) canvas.drawColor(around.first)
             else canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), Paint(Paint.DITHER_FLAG).apply { shader = slope(size, around.angle, around.first, around.second) })
@@ -231,7 +212,7 @@ class Logo private constructor(
             if (!style.joined && (hue != null || style.inner != null)) draw(round.bare!!, tint = style.inner?.let { Blend(it) })
         } else if (round?.bare != null) {
             if (own) draw(picture)
-            if (!own || hue != null) draw(round.bare!!, tint = hue, shaded = shaded)
+            if (!own || hue != null) draw(if (hue != null) round.strokes!! else round.bare!!, tint = hue, shaded = shaded)
         } else draw(picture, tint = hue.takeIf { canTint(shaded) }, shaded = shaded)
         return result
     }
@@ -259,8 +240,7 @@ class Logo private constructor(
             // Some phones put a finished icon on a plain background. Its colors go on if they change along its sides or nearly
             // match that background, but a plain circle on another color is meant to be one.
             val carries = round != null && round.cover == null && (round.varied > .07f || averageOf(round.rim.map(::Color)).let { maxOf(abs(it.red - ground.red), abs(it.green - ground.green), abs(it.blue - ground.blue)) } < .12f)
-            val plain = if (Build.VERSION.SDK_INT >= 33) drawable.monochrome else null
-            return Logo(front, Offset(side / 2f, side / 2f), size / 2f, Blend(ground), back, round, carries, full = front.pixels().let { all -> all.count { it ushr 24 > 200 } > all.size * .8f }, plain = plain?.let { { drawn(side, it) } })
+            return Logo(front, Offset(side / 2f, side / 2f), size / 2f, Blend(ground), back, round, carries, full = front.pixels().let { all -> all.count { it ushr 24 > 200 } > all.size * .8f })
         }
 
         /** A drawing in one color, [ink], on [ground]. */

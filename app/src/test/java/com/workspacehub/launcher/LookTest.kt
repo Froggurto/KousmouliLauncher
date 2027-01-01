@@ -293,8 +293,7 @@ class LookTest : PhoneTest() {
         compose.runOnUiThread { model().show(Panel.Part(SettingsPart.Icons)) }
         compose.waitForIdle()
         flip("WorkspaceHub's own icons")
-        compose.onAllNodesWithText("Your theme").onLast().performScrollTo()
-        flip("A color each")
+        choose("Colors", "A color each")
         shot("settings-icons")
         compose.waitUntil(5_000) { model().icons[phone]!!.bitmap.getPixel(20, 180) == Symbol.Phone.color.toInt() }
         assertTrue(model().icons[music]!!.bitmap.sameAs(brand))
@@ -310,9 +309,9 @@ class LookTest : PhoneTest() {
         fill()
         hold("Phone")
         press("Icon and background")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Gradient").fetchSemanticsNodes().isNotEmpty() }
-        flip("Gradient")
-        flip("Diagonal ↘")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Fill").fetchSemanticsNodes().isNotEmpty() }
+        choose("Fill", "Gradient")
+        choose("Goes", "Diagonal ↘")
         shot("icon-gradient")
         flip("Swap the two colors")
         flip("Use this background on other apps")
@@ -379,11 +378,11 @@ class LookTest : PhoneTest() {
         val phone = model().tiles.slots[0]!!.iconKey!!
         compose.runOnUiThread { model().show(Panel.Theme) }
         compose.waitForIdle()
-        flip("Black menu, colored buttons")
+        choose("Mix", "Black menu, colored buttons")
         assertEquals(Fill(From.Own, Blend(Color.BLACK)), model().look.fill(Area.Menu))
         shot("theme-page")
         flip("App icons")
-        flip("Follow theme")
+        choose("Color of app icons", "Follow theme")
         flip("Choose which apps")
         compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("Phone"))
         press("Phone")
@@ -403,7 +402,7 @@ class LookTest : PhoneTest() {
         hexagon("Color code").performScrollTo().performTextReplacement("#3366cc")
         compose.waitForIdle()
         assertEquals(Color.rgb(0x33, 0x66, 0xCC), model().look.theme!!.first)
-        flip("Gradient")
+        choose("Fill", "Gradient")
         flip("Save this gradient")
         compose.onNodeWithText("Name for it").performScrollTo().performTextInput("Evening")
         flip("Save color")
@@ -416,6 +415,7 @@ class LookTest : PhoneTest() {
         assertEquals(made, model().swatches.recent.first())
         compose.runOnUiThread { model().show(Panel.Theme) }
         compose.waitForIdle()
+        choose("Palette", "Saved")
         hexagon("Saved Evening").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(made, model().look.theme)

@@ -8,7 +8,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** A block's height, as a share of the hexagon's radius. */
-const val BLOCK_HEIGHT = .34f
+val BLOCK_HEIGHT get() = Feel.now.height
 
 /**
  * A plate of hexagons in simple 3D. Positions are relative to the middle of the screen, in pixels,
@@ -74,7 +74,8 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
     companion object {
         private const val RAD = (PI / 180).toFloat()
         private const val MAX_LEAN = 17 * RAD
-        const val GAP = 1.09f
+        /** How far apart hexagons are, where 1 is touching. */
+        val GAP get() = Feel.now.gap
         private const val RISE = .5f
         private const val TIP_ACROSS = .55f
         // More is needed downward, to get past the lower sides that show at rest.
@@ -82,16 +83,23 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
         private const val TIP_UP = .3f
         private const val SHIFT = .16f
 
+        private class Outlines(val corner: Float) {
+            private val points = List(6) { Offset(sin(60 * it * RAD), -cos(60 * it * RAD)) }
+            val fine = roundCorners(points, corner = corner)
+            val simple = roundCorners(points, 3, corner)
+        }
+        private var made = Outlines(Feel.now.corner)
+        @Synchronized private fun now() = made.let { if (it.corner == Feel.now.corner) it else Outlines(Feel.now.corner).also { fresh -> made = fresh } }
+
         /** A unit pointy-top hexagon with rounded corners, as points in order around the edge. */
-        val outline: List<Offset> = roundCorners(List(6) { Offset(sin(60 * it * RAD), -cos(60 * it * RAD)) })
+        val outline: List<Offset> get() = now().fine
         /** The same with fewer points, for small hexagons. */
-        val simpleOutline: List<Offset> = roundCorners(List(6) { Offset(sin(60 * it * RAD), -cos(60 * it * RAD)) }, 3)
+        val simpleOutline: List<Offset> get() = now().simple
     }
 }
 
 /** Replaces each corner of a closed shape with a small curve. */
-fun roundCorners(points: List<Offset>, steps: Int = 6): List<Offset> = buildList {
-    val corner = .17f
+fun roundCorners(points: List<Offset>, steps: Int = 6, corner: Float = Feel.now.corner): List<Offset> = buildList {
     for (i in points.indices) {
         val p = points[i]
         val a = p + (points[(i + points.size - 1) % points.size] - p) * corner

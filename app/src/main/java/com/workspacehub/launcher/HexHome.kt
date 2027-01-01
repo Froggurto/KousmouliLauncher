@@ -20,6 +20,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -57,8 +60,9 @@ fun HexHome(
     onAdd: (Int) -> Unit,
     onChoose: (Int) -> Unit,
     onCancel: () -> Unit,
-    onMenu: (Int) -> Unit,
-    onSwipe: (way: Int) -> Unit,
+    /** A hexagon was held. The second is where it is in the window. */
+    onMenu: (Int, Rect) -> Unit,
+    onGesture: (Gesture) -> Unit,
     modifier: Modifier = Modifier,
     /** The widgets on this tab, by the hexagons of [homeCell]. */
     widgets: Field = Field(side = 3),
@@ -66,7 +70,11 @@ fun HexHome(
     onSelect: (Set<Cell>) -> Unit = {},
     onPlace: () -> Unit = {},
     onWidget: (Cell, across: Float) -> Unit = { _, _ -> },
-    onWidgetMenu: (Cell) -> Unit = {},
+    onWidgetMenu: (Cell, Rect) -> Unit = { _, _ -> },
+    /** The held thing is being dragged, so its menu should go. */
+    onDrag: () -> Unit = {},
+    /** Something was dragged from one place to another, [into] what is there if it was held over it. */
+    onMove: (from: Cell, to: Cell, into: Boolean) -> Unit = { _, _, _ -> },
     onMiddle: () -> Unit = {},
 ) = BoxWithConstraints(modifier) {
     val density = LocalDensity.current
@@ -78,7 +86,7 @@ fun HexHome(
     val middle = Offset(width / 2, height / 2)
     // The plate is about 5.7 radii wide; the rest is room to lean.
     val two = slots > HOME_SLOTS
-    val radius = minOf(width / if (two) 9.9f else 6.3f, height / if (two) 10.5f else 7.4f, with(density) { 84.dp.toPx() })
+    val radius = minOf(width / if (two) 9.9f else 6.3f, height / if (two) 10.5f else 7.4f, with(density) { 84.dp.toPx() }) * Feel.now.size * 1.09f / HexPlate.GAP
     fun plate(lean: Offset = Offset.Zero) = HexPlate(radius, lean, radius * if (two) 15 else 9)
     val lean = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     var target by remember { mutableStateOf<Int?>(null) }
@@ -91,7 +99,18 @@ fun HexHome(
     LaunchedEffect(hint) { if (hint) { kotlinx.coroutines.delay(2_500); hint = false } }
     val pick by rememberUpdatedState(onChoose)
     val menu by rememberUpdatedState(onMenu)
-    val swipe by rememberUpdatedState(onSwipe)
+    val gesture by rememberUpdatedState(onGesture)
+    val startDrag by rememberUpdatedState(onDrag)
+    val move by rememberUpdatedState(onMove)
+    fun swipe(way: Int) = gesture(if (way > 0) Gesture.Left else Gesture.Right)
+    /** What is being dragged, and when an empty place was last tapped. */
+    var carried by remember { mutableStateOf<Carried?>(null) }
+    val into = rememberInto(carried?.takeIf { it.widget == null && it.tile !is Tile.Folder }?.over?.takeIf { it != carried?.from && slotOf(it)?.let { slot -> tiles.slots[slot] } != null })
+    val inside by rememberUpdatedState(into)
+    val tapped = remember { longArrayOf(0) }
+    /** Whether what comes next was just dropped there, so it needn't rise again. */
+    val dropped = remember { booleanArrayOf(false) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
 
     fun choose(slot: Int) {
         val tile = current.slots[slot]
@@ -101,10 +120,13 @@ fun HexHome(
     fun leanTo(finger: Offset) {
         val raw = (finger - middle) / (radius * if (two) 4f else 2.2f)
         val far = raw.getDistance()
-        scope.launch { lean.animateTo(if (far > 1) raw / far else raw, spring(.55f, 260f)) }
+        scope.launch { lean.animateTo((if (far > 1) raw / far else raw) * Feel.now.lean, spring(.55f, 260f)) }
     }
 
     fun slotAt(finger: Offset) = plate(lean.value).slotAt(finger - middle, radius * BLOCK_HEIGHT, slots)
+
+    /** The room a hexagon takes in the window. */
+    fun boxOf(cells: List<Cell>) = boxAround(cells.map { origin + middle + plate().project(it.center.x * radius * HexPlate.GAP, it.center.y * radius * HexPlate.GAP, radius * BLOCK_HEIGHT) }, radius)
 
     /** A cell's radius, which is a little more than a block's. */
     val cell = radius * HexPlate.GAP
@@ -127,7 +149,7 @@ fun HexHome(
         animateFloatAsState(if (target == slot) 1f else 0f, spring(.45f, Spring.StiffnessMediumLow), label = "lift")
     }
     // Each block rises out of the plate when it arrives.
-    val rises = List(slots) { slot -> key(slot, tiles.slots[slot]) { remember { Animatable(0f) }.also { LaunchedEffect(Unit) { kotlinx.coroutines.delay(60L + slot * 35); it.animateTo(1f, spring(.55f, 170f)) } } } }
+    val rises = List(slots) { slot -> key(slot, tiles.slots[slot]) { remember { Animatable(if (dropped[0]) 1f else 0f) }.also { LaunchedEffect(Unit) { kotlinx.coroutines.delay(60L + slot * 35); it.animateTo(1f, spring(.55f, 170f)) } } } }
     val painter = rememberPainter()
     // The outlines shift from one of the wallpaper's colors to the other down the screen.
     val outlines = LocalSkin.current.outlines ?: MaterialTheme.colorScheme.run { Blend(primary.toArgb(), tertiary.toArgb(), 180) }
@@ -140,7 +162,7 @@ fun HexHome(
         else widgetArt(if (skin.widgets == null || widget.color != SLATE) widget else widget.copy(color = skin.widgets.at(.5f + at.center.x / 7, .5f + at.center.y / 7, Size(1f, 1f)).toArgb()), minute, cell * 1.1f)
     } }
     val grown by animateFloatAsState(if (shown.isEmpty()) 0f else 1f, spring(.55f, 170f), label = "widgets")
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
         val plate = plate(lean.value)
         if (Cell(0, 0) !in covered) painter.outline(this, plate, Offset.Zero, ink(Offset.Zero).copy(alpha = if (backdrop) .5f else .16f), behind)
         for ((at, widget) in shown.sortedBy { plate.depth(it.first.center) }) {
@@ -152,12 +174,18 @@ fun HexHome(
             if (homeCell(slot) in covered) continue
             val at = plate.center(slot)
             val lift = lifts[slot].value - (1 - rises[slot].value) * 1.8f
-            val tile = tiles.slots[slot]
+            val tile = tiles.slots[slot].takeIf { carried?.let { it.from == homeCell(slot) && it.widget == null } != true }
             if (tile != null) painter.tile(this, plate, at, lift, tile, icons, measurer) else {
                 val ink = ink(at)
                 val faint = ink.copy(alpha = if (choosing != null) (if (backdrop) .95f else .6f) else if (backdrop) .75f else .28f)
                 painter.outline(this, plate, at, lerp(faint, ink, lift.coerceIn(0f, 1f) * .4f), behind)
             }
+        }
+        carried?.let { held ->
+            val at = plate.unproject(held.at - middle)
+            if (held.tile != null) painter.tile(this, plate, at, 1.3f, held.tile, icons, measurer)
+            // A widget goes to the nearest gap, so it shows where that is for.
+            if (held.widget != null) for (c in held.widget.shape) painter.outline(this, plate, at + c.center * cell, ink(at), Color(0xFF6FB2FF).copy(alpha = .35f))
         }
         for (c in placing?.cells.orEmpty()) {
             val shape = Path().apply { HexPlate.outline.forEachIndexed { i, p -> (middle + plate.project((c.center.x + p.x * .93f) * cell, (c.center.y + p.y * .93f) * cell, radius * BLOCK_HEIGHT)).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }; close() }
@@ -165,12 +193,13 @@ fun HexHome(
             drawPath(shape, ink(c.center * cell), style = Stroke(1.5.dp.toPx()))
         }
     }
-    WidgetLayer(shown, minute, { GridView(middle, dp, cell / dp, Offset.Zero, plate(lean.value)) }, { lean.value }, { onWidget(it, .5f) }, onWidgetMenu)
+    WidgetLayer(shown, minute, { GridView(middle, dp, cell / dp, Offset.Zero, plate(lean.value)) }, { lean.value }, { onWidget(it, .5f) }, { onWidgetMenu(it, boxOf(widgets.items[it].let { one -> (one as FieldItem.Widget).cells(Cell(0, 0)) }.map { c -> c + it })) })
 
     Box(
         Modifier.fillMaxSize().pointerInput(radius, middle, slots) {
             awaitEachGesture {
                 val down = awaitFirstDown()
+                dropped[0] = false
                 fun cellAt(finger: Offset) = Cell.at(toGrid(finger), side)
                 val first = cellAt(down.position)
                 val shaping = area
@@ -206,13 +235,24 @@ fun HexHome(
                                 if (moved.getDistance() > viewConfiguration.touchSlop) awaitPointerEvent()
                                 else withTimeout(maxOf(1L, viewConfiguration.longPressTimeoutMillis - (currentEvent.changes[0].uptimeMillis - down.uptimeMillis))) { awaitPointerEvent() }
                             } catch (_: PointerEventTimeoutCancellationException) {
-                                if (waiting == null) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); widgetMenu(owner) }
+                                if (waiting == null) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    widgetMenu(owner, boxOf(widget.cells(owner)))
+                                    val grip = plate(lean.value).unproject(down.position - middle) / cell - owner.center
+                                    carry(down, { startDrag(); haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }) { finger ->
+                                        leanTo(finger)
+                                        val corner = finger - grip * cell
+                                        carried = Carried(owner, null, widget, corner, Cell.nearest(toGrid(corner)))
+                                    }?.let { carried?.let { held -> if (held.over != owner) { dropped[0] = true; move(owner, held.over!!, false) } } }
+                                    carried = null
+                                }
                                 break
                             }
                             val change = event.changes.find { it.id == down.id } ?: break
                             moved = change.position - down.position
                             val far = moved.getDistance() > viewConfiguration.touchSlop
                             if (list && !passing && far && Relay.mostlyDown(moved)) { passing = true; relay?.begin(down.position) }
+                            if (!change.pressed && change.isConsumed) break
                             if (!change.pressed) {
                                 val box = contentBox(widget.shape)
                                 if (passing) relay?.end(change.position)
@@ -224,7 +264,7 @@ fun HexHome(
                             if (passing) relay?.move(change.position) else leanTo(change.position)
                             change.consume()
                         }
-                    } finally { scope.launch { lean.animateTo(Offset.Zero, spring(.28f, 190f)) } }
+                    } finally { carried = null; scope.launch { lean.animateTo(Offset.Zero, spring(Feel.now.calm, 190f)) } }
                     return@awaitEachGesture
                 }
                 var last = down.position
@@ -234,6 +274,7 @@ fun HexHome(
                 // From the middle, a quick move onto an app means that app.
                 val fromMiddle = (down.position - middle).getDistance() < radius
                 target = slotAt(last)
+                val fromApp = target?.let { current.slots[it] } != null
                 leanTo(last)
                 try {
                     while (true) {
@@ -247,7 +288,15 @@ fun HexHome(
                             val slot = target
                             if (slot != null && waiting == null) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                if (current.slots[slot] != null) menu(slot) else add(slot)
+                                val tile = current.slots[slot]
+                                if (tile == null) { add(slot); break }
+                                val from = homeCell(slot)
+                                menu(slot, boxOf(listOf(from)))
+                                carry(down, { startDrag(); haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }) { finger ->
+                                    leanTo(finger)
+                                    target = slotAt(finger)?.takeIf { it != slot }
+                                    carried = Carried(from, tile, null, finger, slotAt(finger)?.let(::homeCell))
+                                }?.let { carried?.over?.let { to -> if (to != from && to !in there) { dropped[0] = true; haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); move(from, to, inside) } } }
                                 break
                             }
                             if (first == Cell(0, 0) && waiting == null) {
@@ -269,6 +318,8 @@ fun HexHome(
                                 if (over != null && current.slots[over] != null) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         }
+                        // The phone took the finger over, for its own back gesture for example.
+                        if (!change.pressed && change.isConsumed) break
                         if (!change.pressed) {
                             val slot = target
                             speed.addPosition(change.uptimeMillis, change.position)
@@ -278,6 +329,16 @@ fun HexHome(
                                 swipe(if (moved.x < 0) 1 else -1)
                                 break
                             }
+                            val rises = speed.calculateVelocity().y
+                            if (waiting == null && !held && upright(moved) && (!onApp && !fromApp || !fromMiddle && flicked(Offset(moved.y, 0f), rises))) {
+                                gesture(if (moved.y < 0) Gesture.Up else Gesture.Down)
+                                break
+                            }
+                            if (waiting == null && !held && !dragged && !onApp) {
+                                val again = change.uptimeMillis - tapped[0] < viewConfiguration.doubleTapTimeoutMillis
+                                tapped[0] = if (again) 0 else change.uptimeMillis
+                                if (again) { hint = false; gesture(Gesture.Twice); break }
+                            }
                             // A drag that ends on an empty hexagon is a change of mind, not a request to fill it.
                             if (slot != null && (!dragged || current.slots[slot] != null || waiting != null)) choose(slot)
                             break
@@ -286,8 +347,9 @@ fun HexHome(
                     }
                 } finally {
                     target = null
+                    carried = null
                     // Loosely sprung, so it rocks a few times before it settles.
-                    scope.launch { lean.animateTo(Offset.Zero, spring(.28f, 190f)) }
+                    scope.launch { lean.animateTo(Offset.Zero, spring(Feel.now.calm, 190f)) }
                 }
             }
         }
@@ -295,9 +357,10 @@ fun HexHome(
 
 
     // The finger covers the icon while dragging, so the name shows clear of it.
-    val named = target?.let { tiles.slots[it] }
+    val named = target?.let { tiles.slots[it] }.takeIf { carried == null }
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = TOP_CONTROLS + 12.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Hint(choosing != null) { ChoosingHint(onCancel) }
+        DropHint(carried, into, carried?.over?.let { slotOf(it) }?.let { tiles.slots[it] }, apps)
         Hint(hint && choosing == null) {
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) { Text("Hold a hexagon to add something", Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) }
         }
@@ -317,7 +380,7 @@ fun HexHome(
                 contentDescription = tile?.let { tileName(it, apps) } ?: "Empty hexagon ${slot + 1}"
                 role = Role.Button
                 onClick { if (tile == null && waiting == null) onAdd(slot) else choose(slot); true }
-                onLongClick(if (tile != null) "Options" else "Add") { if (tile != null) onMenu(slot) else onAdd(slot); true }
+                onLongClick(if (tile != null) "Options" else "Add") { if (tile != null) onMenu(slot, boxOf(listOf(homeCell(slot)))) else onAdd(slot); true }
             }
         )
     }

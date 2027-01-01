@@ -3,7 +3,10 @@ package com.workspacehub.launcher
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,16 +16,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** The colors of each part of the launcher, or null for those left as they are, and the chosen font. */
 @Immutable
@@ -126,4 +139,68 @@ fun GlyphIcon(glyph: Glyph, size: Dp, tint: Color = LocalContentColor.current, m
     val skin = LocalSkin.current
     val picture = remember(glyph, skin.draw, skin.line) { drawGlyph(glyph, 132, skin.draw, skin.line, fit = .96f).asImageBitmap() }
     Image(picture, null, modifier.size(size).alpha(tint.alpha), colorFilter = ColorFilter.tint(tint.copy(alpha = 1f)))
+}
+
+/** One of several choices, which open in a list below it. [lead] is a small picture of a choice, and [more] something else the list offers at its end. */
+@Composable
+fun <T> Pick(
+    label: String, options: List<T>, selected: T?, title: (T) -> String, modifier: Modifier = Modifier, none: String = "Your own mix", lead: (@Composable (T) -> Unit)? = null, more: Pair<String, () -> Unit>? = null, onPick: (T) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val accent = LocalSkin.current.switches?.let { readable(it.middle, colors.surfaceContainerHigh, 3f) } ?: colors.primary
+    val turn by animateFloatAsState(if (open) 180f else 0f, label = "turn")
+    Box(modifier) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.onSurface.copy(alpha = .07f)).clickable(role = Role.DropdownList) { open = true }.heightIn(min = 52.dp).padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                Text(if (selected == null) none else title(selected), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+            }
+            if (selected != null) lead?.invoke(selected)
+            Canvas(Modifier.size(12.dp).rotate(turn)) {
+                val arrow = Path().apply { moveTo(0f, size.height * .3f); lineTo(size.width / 2, size.height * .78f); lineTo(size.width, size.height * .3f) }
+                drawPath(arrow, accent, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.surfaceContainerHigh) {
+            for (option in options) {
+                val on = option == selected
+                DropdownMenuItem(
+                    { Text(title(option), color = if (on) accent else colors.onSurface, fontWeight = if (on) FontWeight.Bold else null) }, { open = false; onPick(option) },
+                    Modifier.semantics { this.selected = on }, trailingIcon = lead?.let { { it(option) } },
+                )
+            }
+            if (more != null) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                DropdownMenuItem({ Text(more.first, color = accent) }, { open = false; more.second() })
+            }
+        }
+    }
+}
+
+/** A slider with its value, and names for the values most people want. [name] is for screen readers. */
+@Composable
+fun Measure(title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: List<Pair<String, Float>>, name: String = title, shown: (Float) -> String = { "${(it * 100).roundToInt()}%" }, onChange: (Float) -> Unit) = Column(Modifier.fillMaxWidth()) {
+    var open by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val now = steps.find { abs(it.second - value) < .001f }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+        Box {
+            Row(
+                Modifier.clip(CircleShape).background(colors.onSurface.copy(alpha = .07f)).clickable(role = Role.DropdownList) { open = true }.semantics { contentDescription = "$name presets" }.padding(horizontal = 14.dp, vertical = 7.dp),
+                Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+            ) {
+                Text(now?.first ?: shown(value), style = MaterialTheme.typography.labelLarge)
+                Text("▾", color = colors.onSurfaceVariant)
+            }
+            DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.surfaceContainerHigh) {
+                for (step in steps) DropdownMenuItem({ Text(step.first, fontWeight = if (step == now) FontWeight.Bold else null) }, { open = false; onChange(step.second.coerceIn(range)) }, trailingIcon = { Text(shown(step.second), color = colors.onSurfaceVariant) })
+            }
+        }
+    }
+    Slide(value, onChange, name, range)
 }

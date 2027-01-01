@@ -47,42 +47,57 @@ data class Look(
     /** How WorkspaceHub's own icons are drawn, and how thick their lines are. */
     val draw: SymbolDraw = SymbolDraw.Line,
     val line: Float = 2f,
-    /** Whether app logos are turned into lines, for which apps, or null for all, and how much of each is drawn. */
-    val lines: Boolean = false, val linesOnly: Set<String>? = null, val detail: Float = .5f,
+    /** How much thicker or thinner the strokes of app logos are, from -1 to 1. */
+    val weight: Float = 0f,
     /** The color of app logos, the one you picked, whether they keep their shading, and for which apps, or null for all. */
     val logos: LogoPaint = LogoPaint.Own, val logoBlend: Blend? = null, val shaded: Boolean = true, val logosOnly: Set<String>? = null,
     /** Whether the side menu shows hexagons instead of a list, and which of its parts are folded. */
     val menuGrid: Boolean = false, val folded: Set<String> = emptySet(),
+    val feel: Feel = Feel(),
+    /** What each gesture on the home tab does, as in [Deed.id], for those that don't do the usual. */
+    val gestures: Map<Gesture, String> = emptyMap(),
 ) {
     fun fill(area: Area) = areas[area] ?: Fill()
 
-    fun save(prefs: SharedPreferences) = prefs.edit().putString("look.backdrop", backdrop.name).putString("look.picture", picture)
-        .putFloat("look.dim", dim).putBoolean("look.twoRings", twoRings).putBoolean("look.tint", tint)
-        .putBoolean("look.shine", shine)
-        .putBoolean("look.symbols", symbols).putString("look.symbolLook", symbolLook.name).putBoolean("look.stay", stay).putBoolean("look.behind", behind)
-        .putBoolean("look.autoWorkspace", autoWorkspace).putBoolean("look.watch", watch)
-        .putString("look.theme", theme?.toString()).putFloat("look.vibrancy", vibrancy).putBoolean("look.flow", flow).putStringSet("look.appsOnly", appsOnly)
-        .putString("look.font", font).putFloat("look.textSize", textSize).putString("look.draw", draw.name).putFloat("look.line", line)
-        .putBoolean("look.lines", lines).putStringSet("look.linesOnly", linesOnly).putFloat("look.detail", detail)
-        .putString("look.logos", logos.name).putString("look.logoBlend", logoBlend?.toString()).putBoolean("look.shaded", shaded).putStringSet("look.logosOnly", logosOnly)
-        .putBoolean("look.menuGrid", menuGrid).putStringSet("look.folded", folded)
-        .apply { for (area in Area.entries) putString("look.area.$area", areas[area]?.toString()) }.apply()
+    /** Everything in it, under the names it is saved as. */
+    fun toMap(): Map<String, Any?> = mapOf(
+        "backdrop" to backdrop.name, "picture" to picture, "dim" to dim, "twoRings" to twoRings, "tint" to tint, "theme" to theme?.toString(), "shine" to shine, "symbols" to symbols, "symbolLook" to symbolLook.name,
+        "stay" to stay, "behind" to behind, "autoWorkspace" to autoWorkspace, "watch" to watch, "vibrancy" to vibrancy, "flow" to flow, "appsOnly" to appsOnly, "font" to font, "textSize" to textSize, "draw" to draw.name, "line" to line,
+        "weight" to weight, "logos" to logos.name, "logoBlend" to logoBlend?.toString(), "shaded" to shaded, "logosOnly" to logosOnly, "menuGrid" to menuGrid, "folded" to folded,
+    ) + Area.entries.associate { "area.$it" to areas[it]?.toString() } + Gesture.entries.associate { "gesture.$it" to gestures[it] } + feel.toMap()
+
+    fun save(prefs: SharedPreferences) = prefs.edit().apply {
+        for ((name, value) in toMap()) "look.$name".let { key ->
+            when (value) {
+                null -> remove(key)
+                is Boolean -> putBoolean(key, value)
+                is Float -> putFloat(key, value)
+                is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
+                else -> putString(key, value.toString())
+            }
+        }
+    }.apply()
 
     companion object {
-        fun fromPrefs(prefs: SharedPreferences) = Look().let { base ->
+        fun fromPrefs(prefs: SharedPreferences) = read(prefs.all.filterKeys { it.startsWith("look.") }.mapKeys { it.key.removePrefix("look.") })
+
+        /** Takes what it understands from [map] and the usual for the rest, so that neither an old nor a broken one does harm. */
+        fun read(map: Map<String, *>) = Look().let { base ->
+            fun yes(key: String, usual: Boolean) = map[key] as? Boolean ?: usual
+            fun number(key: String, usual: Float, range: ClosedFloatingPointRange<Float>) = (map[key] as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(range) ?: usual
+            fun text(key: String) = map[key] as? String
+            fun all(key: String) = (map[key] as? Set<*>)?.filterIsInstance<String>()?.toSet()
             Look(
-                Backdrop.entries.find { it.name == prefs.getString("look.backdrop", null) } ?: base.backdrop, prefs.getString("look.picture", null),
-                prefs.getFloat("look.dim", base.dim), prefs.getBoolean("look.twoRings", base.twoRings), prefs.getBoolean("look.tint", base.tint),
+                Backdrop.entries.find { it.name == text("backdrop") } ?: base.backdrop, text("picture"), number("dim", base.dim, 0f..1f), yes("twoRings", base.twoRings), yes("tint", base.tint),
                 // Before 0.9 the theme was a single color.
-                prefs.all["look.theme"].let { if (it is Int) Blend(it) else Blend.read(it as? String) }, prefs.getBoolean("look.shine", base.shine),
-                prefs.getBoolean("look.symbols", base.symbols), SymbolLook.entries.find { it.name == prefs.getString("look.symbolLook", null) } ?: base.symbolLook,
-                prefs.getBoolean("look.stay", base.stay), prefs.getBoolean("look.behind", base.behind), prefs.getBoolean("look.autoWorkspace", base.autoWorkspace), prefs.getBoolean("look.watch", base.watch),
-                prefs.getFloat("look.vibrancy", base.vibrancy), Area.entries.mapNotNull { area -> prefs.getString("look.area.$area", null)?.let { area to Fill.read(it) } }.toMap(),
-                prefs.getBoolean("look.flow", base.flow), prefs.getStringSet("look.appsOnly", null)?.toSet(), prefs.getString("look.font", null), prefs.getFloat("look.textSize", base.textSize),
-                SymbolDraw.entries.find { it.name == prefs.getString("look.draw", null) } ?: base.draw, prefs.getFloat("look.line", base.line),
-                prefs.getBoolean("look.lines", base.lines), prefs.getStringSet("look.linesOnly", null)?.toSet(), prefs.getFloat("look.detail", base.detail),
-                LogoPaint.entries.find { it.name == prefs.getString("look.logos", null) } ?: base.logos, Blend.read(prefs.getString("look.logoBlend", null)), prefs.getBoolean("look.shaded", base.shaded), prefs.getStringSet("look.logosOnly", null)?.toSet(),
-                prefs.getBoolean("look.menuGrid", base.menuGrid), prefs.getStringSet("look.folded", null)?.toSet().orEmpty(),
+                map["theme"].let { if (it is Int) Blend(it) else Blend.read(it as? String) }, yes("shine", base.shine),
+                yes("symbols", base.symbols), SymbolLook.entries.find { it.name == text("symbolLook") } ?: base.symbolLook,
+                yes("stay", base.stay), yes("behind", base.behind), yes("autoWorkspace", base.autoWorkspace), yes("watch", base.watch),
+                number("vibrancy", base.vibrancy, 0f..2f), Area.entries.mapNotNull { area -> text("area.$area")?.let { area to Fill.read(it) } }.toMap(),
+                yes("flow", base.flow), all("appsOnly"), text("font"), number("textSize", base.textSize, .8f..1.4f),
+                SymbolDraw.entries.find { it.name == text("draw") } ?: base.draw, number("line", base.line, 1f..3f), number("weight", base.weight, -1f..1f),
+                LogoPaint.entries.find { it.name == text("logos") } ?: base.logos, Blend.read(text("logoBlend")), yes("shaded", base.shaded), all("logosOnly"),
+                yes("menuGrid", base.menuGrid), all("folded").orEmpty(), Feel.read(map), Gesture.entries.mapNotNull { gesture -> text("gesture.$gesture")?.let { gesture to it } }.toMap(),
             )
         }
     }
@@ -90,10 +105,13 @@ data class Look(
 
 /** Ready-made looks for the icons of apps. */
 enum class IconMix(val title: String, val apply: (Look) -> Look) {
-    Original("Original", { it.copy(lines = false, logos = LogoPaint.Own, shaded = true, areas = it.areas - Area.Apps) }),
-    Lines("Line icons", { it.copy(lines = true, linesOnly = null, logos = LogoPaint.Own, shaded = true, areas = it.areas - Area.Apps) }),
-    ThemeLines("Line icons in your theme", { it.copy(lines = true, linesOnly = null, logos = LogoPaint.Own, shaded = true, appsOnly = null, areas = it.areas + (Area.Apps to Fill(From.Theme))) }),
-    Neon("Glowing lines on black", { it.copy(lines = true, linesOnly = null, logos = LogoPaint.Brand, logosOnly = null, shaded = true, appsOnly = null, areas = it.areas + (Area.Apps to Fill(From.Own, Blend(Color.Black)))) }),
-    Brand("Own colors on black", { it.copy(lines = false, logos = LogoPaint.Brand, logosOnly = null, shaded = true, appsOnly = null, areas = it.areas + (Area.Apps to Fill(From.Own, Blend(Color.Black)))) }),
-    Mono("Your theme on black", { it.copy(lines = false, logos = LogoPaint.Theme, logosOnly = null, shaded = true, appsOnly = null, areas = it.areas + (Area.Apps to Fill(From.Own, Blend(Color.Black)))) }),
+    Original("Original", { it.copy(logos = LogoPaint.Own, shaded = true, areas = it.areas - Area.Apps) }),
+    Brand("Own colors on black", { it.logosOn(LogoPaint.Brand, Fill(From.Own, Blend(Color.Black))) }),
+    Mono("Your theme on black", { it.logosOn(LogoPaint.Theme, Fill(From.Own, Blend(Color.Black))) }),
+    White("White on black", { it.logosOn(LogoPaint.Chosen, Fill(From.Own, Blend(Color.Black)), Blend(Color.White)) }),
+    Ink("Black on white", { it.logosOn(LogoPaint.Chosen, Fill(From.Own, Blend(Color(0xFFF4F5F6))), Blend(Blend.Ink)) }),
+    Paper("Own colors on white", { it.logosOn(LogoPaint.Brand, Fill(From.Own, Blend(Color(0xFFF4F5F6)))) }),
+    OnTheme("White on your theme", { it.logosOn(LogoPaint.Chosen, Fill(From.Theme), Blend(Color.White)) }),
 }
+
+private fun Look.logosOn(logos: LogoPaint, ground: Fill, color: Blend? = logoBlend) = copy(logos = logos, logoBlend = color, logosOnly = null, shaded = true, appsOnly = null, areas = areas + (Area.Apps to ground))

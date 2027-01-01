@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,9 +51,10 @@ import kotlin.math.roundToInt
 /** The parts of Settings, each with a page of its own. */
 enum class SettingsPart(val title: String, val about: String, val glyph: String, val color: Long) {
     Look("Look", "Theme, background and font", "palette", 0xFF7A63E8),
-    Icons("Icons", "Line icons, logo colors and backgrounds", "hexagons", 0xFFE5774B),
-    Home("Home screen and menu", "Second ring, shine and the side menu", "home", 0xFF2F8FE0),
-    Apps("Opening apps", "Workspaces behind apps, and what stays open", "rocket", 0xFF2FA866),
+    Icons("Icons", "Logo colors, thickness and backgrounds", "hexagons", 0xFFE5774B),
+    Feel("Shape and movement", "Size, spacing, height, tilt and speed", "adjustments", 0xFFE0A83A),
+    Home("Home screen and menu", "Second ring, gestures and the side menu", "home", 0xFF2F8FE0),
+    Apps("Opening apps", "Workspaces behind apps, hidden and locked apps", "rocket", 0xFF2FA866),
     People("Contacts", "Their pictures", "users", 0xFFC94F8D),
     Help("Help", "Freezes, the crash log and version", "tools", 0xFF35A9C9),
 }
@@ -70,6 +69,7 @@ private class Setting(val part: SettingsPart, val group: String, val title: Stri
 /** What Settings can do besides changing the [Look]. */
 class SettingsActions(
     val home: (Boolean) -> Unit = {}, val background: (Picked) -> Unit = {}, val theme: () -> Unit = {}, val font: () -> Unit = {}, val icons: () -> Unit = {}, val troubles: () -> Unit = {}, val faces: () -> Unit = {},
+    val presets: () -> Unit = {}, val safe: () -> Unit = {}, val model: LauncherViewModel? = null, val unlocked: (String, () -> Unit) -> Unit = { _, run -> run() },
 )
 
 /** The front page of Settings, or one [part] of it. [samples] are icons now in use, to show what a change does. */
@@ -107,6 +107,7 @@ fun SettingsPanel(
         ) }
         // What it all looks like now.
         if (samples.isNotEmpty()) Card { Samples(samples, Modifier.padding(vertical = 14.dp)) }
+        Card { Link("Presets and backup", "Ready-made looks, your own, and files to share or keep.", "wand", 0xFFD9534A, onClick = actions.presets) }
         for (one in SettingsPart.entries) Link(one.title, one.about, one.glyph, one.color, Modifier.clip(CardShape).background(Brush.horizontalGradient(listOf(lerp(colors.surfaceContainer, Color(one.color), .26f), colors.surfaceContainer)))) { onPart(one) }
     }
 }
@@ -134,7 +135,6 @@ private fun Block(title: String, about: String? = null, content: @Composable Col
     content()
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, samples: List<HexIcon>, actions: SettingsActions, onLook: (Look) -> Unit): List<Setting> {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
@@ -146,6 +146,9 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
     /** Which apps are being chosen: what they are now and what to do with the answer. */
     var choosing by remember { mutableStateOf<Pair<Set<String>?, (Set<String>?) -> Unit>?>(null) }
     choosing?.let { (now, then) -> AppsDialog(apps, now ?: apps.map { it.key }.toSet(), "Save", { choosing = null }) { chosen -> choosing = null; then(chosen.takeIf { it.size < apps.size }) } }
+    /** The same for a choice that may be none at all. */
+    var picked by remember { mutableStateOf<Pair<Set<String>, (Set<String>) -> Unit>?>(null) }
+    picked?.let { (now, then) -> AppsDialog(apps, now, "Save", { picked = null }, least = 0) { picked = null; then(it) } }
     @Composable fun Only(only: Set<String>?, then: (Set<String>?) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
         Text(if (only == null) "All apps" else "${only.size} of ${apps.size} apps", Modifier.weight(1f), quiet, style = MaterialTheme.typography.bodyMedium)
         TextButton({ choosing = only to then }) { Text("Choose which") }
@@ -157,9 +160,7 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
     add(SettingsPart.Look, "Colors and font", "Font", "text size letters writing") { Link("Font", "The font and size of everything WorkspaceHub writes.", "writing", 0xFFD99A26, onClick = actions.font) }
     add(SettingsPart.Look, "Background", "Background", "wallpaper picture black crop darken dim photo") {
         Block("Background") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in Backdrop.entries) Chip(look.backdrop == option, { if (option == Backdrop.Picture && look.picture == null) cropper.pick() else onLook(look.copy(backdrop = option)) }, { Text(option.title) })
-            }
+            Pick("Behind the hexagons", Backdrop.entries, look.backdrop, { it.title }) { option -> if (option == Backdrop.Picture && look.picture == null) cropper.pick() else onLook(look.copy(backdrop = option)) }
             unreadable?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (look.backdrop == Backdrop.Picture) Row {
                 TextButton(cropper.pick, contentPadding = PaddingValues(0.dp)) { Text("Choose another picture") }
@@ -167,31 +168,23 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
             }
             if (look.backdrop == Backdrop.Black && look.theme == null) Chip(look.tint, { onLook(look.copy(tint = !look.tint)) }, { Text("Color the menus like the phone's wallpaper") })
             if (look.backdrop != Backdrop.Black) {
-                Text("Darken it, ${(look.dim * 100).roundToInt()}%", color = quiet, style = MaterialTheme.typography.labelLarge)
-                Slide(look.dim, { onLook(look.copy(dim = it)) }, "Darken the background", 0f..(.85f))
+                Measure("Darken it", look.dim, 0f..(.85f), Steps.dim, "Darken the background") { onLook(look.copy(dim = it)) }
             }
         }
     }
 
-    add(SettingsPart.Icons, "App icons", "Ready-made looks", "line icons brand neon mono original style") {
+    add(SettingsPart.Icons, "App icons", "Ready-made looks", "brand mono original style") {
         Block("Ready-made looks") {
             if (samples.isNotEmpty()) Samples(samples, Modifier.padding(vertical = 6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (mix in IconMix.entries) mix.apply(look).let { to -> Chip(to == look, { onLook(to) }, { Text(mix.title) }) } }
+            Pick("Look of app icons", IconMix.entries, IconMix.entries.find { it.apply(look) == look }, { it.title }) { onLook(it.apply(look)) }
         }
     }
-    add(SettingsPart.Icons, "App icons", "Turn app logos into line icons", "outline art trace detail drawing") {
-        Column {
-            Toggle("Turn app logos into line icons", "Each logo is broken down into lines in its own colors. Hold an app to change or undo it for that one.", look.lines, 20.dp) { onLook(look.copy(lines = it)) }
-            if (look.lines) Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
-                Only(look.linesOnly) { onLook(look.copy(linesOnly = it)) }
-                Text("Detail, ${(look.detail * 100).roundToInt()}%", color = quiet, style = MaterialTheme.typography.labelLarge)
-                Slide(look.detail, { onLook(look.copy(detail = (it * 20).roundToInt() / 20f)) }, "Detail", 0f..1f)
-            }
-        }
+    add(SettingsPart.Icons, "App icons", "Thickness of app logos", "width stroke letter bold thin weight") {
+        Block("Thickness of app logos", "For logos made of a letter or strokes. Hold an app to change only that one.") { Measure("Thickness", look.weight, -1f..1f, Steps.weight, "Thickness of app logos", ::signed) { onLook(look.copy(weight = (it * 10).roundToInt() / 10f)) } }
     }
     add(SettingsPart.Icons, "App icons", "Color of app logos", "brand theme tint shading mono gradient") {
         Block("Color of app logos", "Only the logo, not what is behind it.") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (option in LogoPaint.entries) Chip(look.logos == option, { onLook(look.copy(logos = option)) }, { Text(option.title) }) }
+            Pick("Logos", LogoPaint.entries, look.logos, { it.title }) { onLook(look.copy(logos = it)) }
             if (look.logos == LogoPaint.Chosen) BlendChoice(look.logoBlend, LocalSkin.current.theme, Paints, "Logos: ") { onLook(look.copy(logoBlend = it)) }
             if (look.logos != LogoPaint.Own) {
                 Toggle("Keep light and dark places", "For logos with details, which would turn into one flat shape.", look.shaded, 0.dp) { onLook(look.copy(shaded = it)) }
@@ -202,16 +195,46 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
     add(SettingsPart.Icons, "App icons", "Background of every app icon", "zoom gradient color") { Link("Background of every app icon", "A color, gradient and zoom for all apps you haven't changed yourself.", "palette", 0xFFE5774B, onClick = actions.icons) }
     add(SettingsPart.Icons, "Drawn by WorkspaceHub", "WorkspaceHub's own icons", "camera clock files calculator symbols") { Toggle("WorkspaceHub's own icons", "For basic apps such as the camera, clock and files. The clock shows the real time.", look.symbols, 20.dp) { onLook(look.copy(symbols = it)) } }
     add(SettingsPart.Icons, "Drawn by WorkspaceHub", "How icons are drawn", "lines two-tone filled thickness color") {
-        Block("How icons are drawn", "Also for logos turned into lines, buttons and the menu.") {
+        Block("How icons are drawn", "Also for buttons and the menu.") {
             Row(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { for (name in listOf("calculator", "files", "camera", "message-dots", "calendar")) Box(Modifier.size(48.dp).clipHex()) { GlyphBadge(name) } }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (option in SymbolDraw.entries) Chip(look.draw == option, { onLook(look.copy(draw = option)) }, { Text(option.title) }) }
+            Pick("Style", SymbolDraw.entries, look.draw, { it.title }) { onLook(look.copy(draw = it)) }
             // Choosing one of these takes back a color set for them on the theme page.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in SymbolLook.entries) Chip(Area.Symbols !in look.areas && look.symbolLook == option, { onLook(look.copy(symbolLook = option, areas = look.areas - Area.Symbols)) }, { Text(option.title) })
-            }
-            Text("Line thickness", color = quiet, style = MaterialTheme.typography.labelLarge)
-            Slide(look.line, { onLook(look.copy(line = (it * 10).roundToInt() / 10f)) }, "Line thickness", 1f..3f)
+            Pick("Colors", SymbolLook.entries, look.symbolLook.takeIf { Area.Symbols !in look.areas }, { it.title }, none = "Chosen in Theme and colors") { onLook(look.copy(symbolLook = it, areas = look.areas - Area.Symbols)) }
+            Measure("Line thickness", look.line, 1f..3f, Steps.line, shown = { "${(it * 10).roundToInt() / 10f}" }) { onLook(look.copy(line = (it * 10).roundToInt() / 10f)) }
         }
+    }
+
+    val model = actions.model
+    if (model != null) add(SettingsPart.Look, "Day and night", "Another look at night", "dark mode schedule evening") {
+        Block("Another look at night", if (model.dusk == Dusk.Never) null else "Everything in Look, Icons and Shape is kept apart for day and night. Now you are changing the one for the ${if (model.night) "night" else "day"}.") {
+            Pick("Change", Dusk.entries, model.dusk, { it.title }) { model.setDusk(it) }
+            if (model.dusk == Dusk.Hours) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                Pick("From", (0..23).toList(), model.nightFrom, { "$it:00" }, Modifier.weight(1f)) { model.setDusk(Dusk.Hours, from = it) }
+                Pick("Until", (0..23).toList(), model.nightTo, { "$it:00" }, Modifier.weight(1f)) { model.setDusk(Dusk.Hours, until = it) }
+            }
+        }
+    }
+    add(SettingsPart.Feel, "All at once", "Overall feel", "calm playful snappy compact chunky flat static preset") { Block("Overall feel") { FeelPick(look, onLook) } }
+    fun measure(group: String, title: String, words: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: List<Pair<String, Float>>, about: String? = null, change: Feel.(Float) -> Feel) = add(SettingsPart.Feel, group, title, words) {
+        Block(title, about) { Measure("Amount", value, range, steps, title) { onLook(look.copy(feel = look.feel.change((it * 50).roundToInt() / 50f))) } }
+    }
+    look.feel.run {
+        measure("Shape", "Size", "big small hexagons home", size, Feel.SIZE, Steps.size, "On the home tab. Workspaces zoom with two fingers.") { copy(size = it) }
+        measure("Shape", "Space between", "gap spacing close apart", gap, Feel.GAP, Steps.gap) { copy(gap = it) }
+        measure("Shape", "Roundness", "corners sharp soft circle", corner, Feel.CORNER, Steps.corner) { copy(corner = it) }
+        measure("Shape", "Height", "3d tall flat blocks thick", height, Feel.HEIGHT, Steps.height) { copy(height = it) }
+        measure("Movement", "Tilt", "lean static gentle 3d perspective", lean, Feel.LEAN, Steps.lean, "How far it leans toward your finger.") { copy(lean = it) }
+        measure("Movement", "Wobble", "jelly bounce spring rock", wobble, Feel.WOBBLE, Steps.wobble, "How long it rocks after you let go.") { copy(wobble = it) }
+        measure("Movement", "Speed of pages and menus", "animation fast slow instant", speed, Feel.SPEED, Steps.speed) { copy(speed = it) }
+    }
+
+    for (gesture in Gesture.entries) add(SettingsPart.Home, "Gestures on the home tab", gesture.title, "swipe gesture tap double notification search") {
+        var picking by remember { mutableStateOf(false) }
+        val now = look.deed(gesture)
+        val deeds = Deed.all + model?.workspaces.orEmpty().map { Deed("grid/${it.id}", it.name) }
+        fun set(to: String) = onLook(look.copy(gestures = if (to == gesture.usual) look.gestures - gesture else look.gestures + (gesture to to)))
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Pick(gesture.title, deeds, deeds.find { it.id == now }, { it.title }, none = apps.find { now == "app:${it.key}" }?.let { "Open ${it.label}" } ?: "Nothing", more = "Open an app…" to { picking = true }) { set(it.id) } }
+        if (picking) AppPick(apps, { picking = false }) { picking = false; set("app:${it.key}") }
     }
 
     add(SettingsPart.Home, "Hexagons", "Use as my home screen", "default launcher") { Toggle("Use as my home screen", "What the Home button opens.", isDefaultHome, 20.dp, onChange = actions.home) }
@@ -222,6 +245,14 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
     add(SettingsPart.Apps, "When you close an app", "Stay on All apps and Projects", "back home") { Toggle("Stay on All apps and Projects", "They are still there when you close an app. Pressing Home again goes to the home tab.", look.stay, 20.dp) { onLook(look.copy(stay = it)) } }
     add(SettingsPart.Apps, "When you close an app", "Show an app's workspace when you close it", "behind") { Toggle("Show an app's workspace when you close it", "For apps that have one, when you open them from the home tab or a workspace.", look.behind, 20.dp) { onLook(look.copy(behind = it)) } }
     add(SettingsPart.Apps, "Workspaces", "Give every app a workspace", "automatic") { Toggle("Give every app a workspace", "One is made the first time you open an app.", look.autoWorkspace, 20.dp) { onLook(look.copy(autoWorkspace = it)) } }
+
+    if (model != null) {
+        fun which(now: Set<String>, then: (Set<String>) -> Unit) { picked = now to then }
+        fun count(set: Set<String>) = apps.count { it.key in set }.let { if (it == 0) "None" else if (it == 1) "1 app" else "$it apps" }
+        add(SettingsPart.Apps, "Private apps", "Hidden apps", "hide secret invisible") { Link("Hidden apps", "${count(model.hidden)}. Left out of All apps. They still open from a hexagon you put them on.", "eye-off", 0xFF4A5563) { if (model.locked.any { it in model.hidden }) actions.unlocked("Change hidden apps") { which(model.hidden, model::hide) } else which(model.hidden, model::hide) } }
+        add(SettingsPart.Apps, "Private apps", "Locked apps", "lock fingerprint pin password private") { Link("Locked apps", "${count(model.locked)}. Ask for the phone's fingerprint or PIN when opened from WorkspaceHub. Opening them from elsewhere isn't stopped.", "lock", 0xFFD9534A) { if (model.locked.isEmpty()) which(model.locked, model::lock) else actions.unlocked("Change locked apps") { which(model.locked, model::lock) } } }
+        add(SettingsPart.Help, "If something goes wrong", "Safe mode", "plain reset broken look") { Toggle("Safe mode", "Shows the plainest look, without other apps' widgets, so you can undo a setting that causes trouble. Nothing of yours is lost.", model.safe, 20.dp) { actions.safe() } }
+    }
 
     add(SettingsPart.People, "Pictures", "Find pictures for all contacts", "photo face profile whatsapp viber") { Link("Find pictures for all contacts", "Takes them from your phone's contacts for everyone on your hexagons.", "user", 0xFFC94F8D, onClick = actions.faces) }
     add(SettingsPart.People, "Pictures", "A picture from a chat app", "whatsapp viber telegram profile share photo") {
@@ -234,6 +265,14 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
         Block("Version ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", "Icon library by Tabler (MIT License). Built-in fonts under the SIL Open Font License.") {}
     }
     return parts.values.flatten()
+}
+
+/** Chooses one of the ready-made feels. */
+@Composable
+fun FeelPick(look: Look, onLook: (Look) -> Unit) {
+    val now = Feeling.entries.find { it.feel == look.feel }
+    Pick("Feel", Feeling.entries, now, { it.title }) { onLook(look.copy(feel = it.feel)) }
+    if (now != null) Text(now.about, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }
 
 /** A drawing on a rounded square in a color of its own. */

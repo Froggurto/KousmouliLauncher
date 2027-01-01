@@ -40,6 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
+import android.app.KeyguardManager
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -77,9 +80,15 @@ fun LauncherScreen(
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var appMenu by remember { mutableStateOf<AppEntry?>(null) }
-    var genreFor by remember { mutableStateOf<AppEntry?>(null) }
-    var projectMenu by remember { mutableStateOf<Repo?>(null) }
+    /** What was held, and where it is in the window. */
+    var appMenu by remember { mutableStateOf<Pair<AppEntry, Rect>?>(null) }
+    var genreFor by remember { mutableStateOf<Pair<AppEntry, Rect>?>(null) }
+    var projectMenu by remember { mutableStateOf<Pair<Repo, Rect>?>(null) }
+    var menuAt by remember { mutableStateOf<Rect?>(null) }
+    /** An open folder, and one being named. */
+    var folder by remember { mutableStateOf<Spot?>(null) }
+    var naming by remember { mutableStateOf<Spot?>(null) }
+    fun menu(spot: Spot, at: Rect) { menuAt = at; model.menuFor = spot }
     var deleting by remember { mutableStateOf<Workspace?>(null) }
     val panel = model.panel
     fun go(to: Panel) {
@@ -106,8 +115,26 @@ fun LauncherScreen(
         allowed?.run?.invoke()
         allowed = null
     }
+    /** What waits for the phone's own lock. */
+    var behindLock by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val askLock = rememberLauncherForActivityResult(StartActivityForResult()) { answer ->
+        if (answer.resultCode == android.app.Activity.RESULT_OK) behindLock?.invoke()
+        behindLock = null
+    }
+    /** Runs something after the phone's fingerprint, face or PIN. Without a screen lock there is nothing to ask. */
+    fun unlocked(why: String, run: () -> Unit) {
+        @Suppress("DEPRECATION") // Its replacement needs another permission.
+        val question = context.getSystemService(KeyguardManager::class.java)?.createConfirmDeviceCredentialIntent("WorkspaceHub", why)
+        if (question == null) { say("Set a screen lock on this phone first. Until then, locked apps open without asking."); return run() }
+        behindLock = run
+        runCatching { askLock.launch(question) }.onFailure { behindLock = null; say("The phone's lock didn't open.") }
+    }
+    fun store(app: String) = start(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$app")), "No app store was found.")
     /** Opens what a hexagon holds. A call is confirmed first. */
     fun open(tile: Tile) {
+        if (tile is Tile.Folder) { folder = ((0 until ALL_SLOTS).map { Spot.Home(it) } + listOfNotNull((panel as? Panel.Grid)?.id).flatMap { id -> model.grid(id).tiles.map { Spot.Grid(id, it.first) } }).find { model.tileAt(it) == tile }; return }
+        if (tile is Tile.App && tile.key in model.locked) return unlocked("Open ${tileName(tile, model.apps)}") { onOpen(tile) }
+        if (tile is Tile.App && model.apps.let { apps -> apps != null && apps.none { it.key == tile.key } }) return store(tile.key.substringBefore('/'))
         if (tile is Tile.Link && tile.chat == ChatApp.Call) calling = Calling(tile.name, tile.url) { onOpen(tile) } else onOpen(tile)
     }
     LaunchedEffect(model.message) {
@@ -162,7 +189,7 @@ fun LauncherScreen(
                 context, if (across < 1 / 3f) KeyEvent.KEYCODE_MEDIA_PREVIOUS else if (across > 2 / 3f) KeyEvent.KEYCODE_MEDIA_NEXT else KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             )
             // Touches go straight to the app that draws it. This is for screen readers.
-            WidgetKind.Phone -> model.menuFor = spot
+            WidgetKind.Phone -> menu(spot, menuAt ?: Rect.Zero)
             WidgetKind.Note, WidgetKind.Countdown, WidgetKind.Weather, WidgetKind.Photo -> model.panel = Panel.EditWidget(spot, widget, false)
         }
     }
@@ -171,19 +198,34 @@ fun LauncherScreen(
     BackHandler(panel != Panel.Home || model.choosing != null || isDefaultHome) {
         if (model.choosing != null || model.painting || model.placing != null) model.show(panel) else model.leave()
     }
+    /** Does what a gesture is set to. */
+    fun perform(gesture: Gesture) {
+        val deed = model.look.deed(gesture)
+        when {
+            deed == "apps" || deed == "search" -> { model.searching = deed == "search"; if (gesture == Gesture.Left || gesture == Gesture.Right) model.swipe(Panel.AllApps, if (gesture == Gesture.Left) 1 else -1) else model.visit(Panel.AllApps) }
+            deed == "notifications" || deed == "controls" -> if (!pullDown(context, deed == "controls")) say("This phone doesn't let home screens open that.")
+            deed == "menu" -> scope.launch { drawer.glide(DrawerValue.Open) }
+            deed == "projects" -> model.goTo("projects")
+            deed == "settings" -> model.goTo("settings")
+            deed == "torch" -> if (!Torch.toggle(context)) say("The flashlight isn't available right now.")
+            deed.startsWith("grid/") -> model.goTo(deed)
+            deed.startsWith("app:") -> open(Tile.App(deed.removePrefix("app:")))
+        }
+    }
     val look = model.look
     val pages = LocalSkin.current.pages
     val backdrop = look.backdrop != Backdrop.Black
 
     @Composable fun SettingsPart(part: SettingsPart?) = SettingsPanel(
-        part, isDefaultHome, look, model.apps.orEmpty(), (model.tiles.slots.filterNotNull().mapNotNull { it.iconKey?.let(model.icons::get) } + model.apps.orEmpty().mapNotNull { it.icon }).distinct().take(8),
+        part, isDefaultHome, model.own, model.apps.orEmpty(), (model.tiles.slots.filterNotNull().mapNotNull { it.iconKey?.let(model.icons::get) } + model.apps.orEmpty().mapNotNull { it.icon }).distinct().take(8),
         SettingsActions(
             onSetHome, { model.useWallpaper(it.bitmap, it.whole, it.cut) }, { model.show(Panel.Theme) }, { model.show(Panel.Font) }, { model.show(Panel.EditIcon(EVERY_APP, "every app", Panel.Part(SettingsPart.Icons))) }, { model.show(Panel.Troubles) },
             { if (context.canReadContacts()) model.findFaces() else askContacts.launch(Manifest.permission.READ_CONTACTS) },
+            { model.show(Panel.Saved) }, { model.beSafe(!model.safe) }, model, ::unlocked,
         ), model::change, { model.show(Panel.Part(it)) }, model::leave,
     )
 
-    CompositionLocalProvider(LocalDetail provides look.detail) { ModalNavigationDrawer(
+    ModalNavigationDrawer(
         drawerState = drawer,
         // Only the menu button opens it, so it never steals a drag meant for the hexagons.
         gesturesEnabled = drawer.isOpen,
@@ -221,7 +263,7 @@ fun LauncherScreen(
                             field = model.grid(grid.id), view = model.view(grid.id), apps = model.apps, icons = model.icons, choosing = model.choosing,
                             placing = model.placing?.takeIf { it.grid == grid.id }, painting = model.painting, backdrop = backdrop, canUndo = model.canUndo(grid.id),
                             onOpen = ::open, onChoose = { model.choose(Spot.Grid(grid.id, it)) }, onCancel = { model.choosing = null; model.placing = null },
-                            onMenu = { model.menuFor = Spot.Grid(grid.id, it) }, onAdd = { model.panel = Panel.Add(Spot.Grid(grid.id, it)) },
+                            onMenu = { cell, at -> menu(Spot.Grid(grid.id, cell), at) }, onDrag = { model.menuFor = null }, onMove = { from, to, into -> model.move(Spot.Grid(grid.id, from), Spot.Grid(grid.id, to), into) }, onAdd = { model.panel = Panel.Add(Spot.Grid(grid.id, it)) },
                             onSelect = model::select, onPlace = model::place, onWidget = { cell, across -> use(Spot.Grid(grid.id, cell), across) },
                             onStroke = { model.stroke(grid.id, it) }, onStrokeEnd = { model.endStroke(grid.id, it) },
                             onUndo = { model.undo(grid.id) }, onDonePainting = { model.painting = false }, modifier = rest,
@@ -230,11 +272,12 @@ fun LauncherScreen(
                         tiles = model.tiles, apps = model.apps, icons = model.icons, choosing = model.choosing,
                         slots = if (look.twoRings) ALL_SLOTS else HOME_SLOTS, backdrop = backdrop,
                         onOpen = ::open, onAdd = { model.panel = Panel.Add(Spot.Home(it)) }, onChoose = { model.choose(Spot.Home(it)) },
-                        onCancel = { model.choosing = null; model.placing = null }, onMenu = { model.menuFor = Spot.Home(it) }, onSwipe = { model.swipe(Panel.AllApps, it) }, modifier = rest,
+                        onCancel = { model.choosing = null; model.placing = null }, onMenu = { slot, at -> menu(Spot.Home(slot), at) }, onGesture = ::perform, onDrag = { model.menuFor = null },
+                        onMove = { from, to, into -> slotOf(to)?.let { slot -> model.move(slotOf(from)?.takeIf { model.tiles.slots[it] != null }?.let { Spot.Home(it) } ?: Spot.Grid(HOME_GRID, from), Spot.Home(slot), into) } }, modifier = rest,
                         widgets = model.grid(HOME_GRID), placing = model.placing?.takeIf { it.grid == HOME_GRID }, onSelect = model::select, onPlace = model::place,
-                        onWidget = { cell, across -> use(Spot.Grid(HOME_GRID, cell), across) }, onWidgetMenu = { model.menuFor = Spot.Grid(HOME_GRID, it) }, onMiddle = { model.panel = Panel.Add(Spot.Grid(HOME_GRID, Cell(0, 0))) },
+                        onWidget = { cell, across -> use(Spot.Grid(HOME_GRID, cell), across) }, onWidgetMenu = { cell, at -> menu(Spot.Grid(HOME_GRID, cell), at) }, onMiddle = { model.panel = Panel.Add(Spot.Grid(HOME_GRID, Cell(0, 0))) },
                     ) else if (panel == Panel.Settings) Box(rest) { SettingsPart(null) }
-                    else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, { projectMenu = it }, ::openLink) }
+                    else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, { repo, at -> projectMenu = repo to at }, ::openLink) }
                 }
                 is Panel.NameWorkspace -> WorkspacePage(model.workspaces.find { it.id == panel.id }, model.grid(panel.id.orEmpty()), { name, side, icon -> model.nameWorkspace(panel.id, name, side, icon) }, model::leave)
                 is Panel.EditIcon -> IconPage(
@@ -243,11 +286,13 @@ fun LauncherScreen(
                     others = if (panel.key == EVERY_APP) emptyList() else model.apps.orEmpty().filter { it.key != panel.key }, onCopy = model::copyStyle,
                     onSave = { model.setStyle(panel.key, it); model.leave() }, onBack = model::leave,
                 )
-                Panel.Theme -> ThemePage(look, model.autoTheme, model.themeColors, model.apps.orEmpty(), model::change, model::leave)
-                Panel.Font -> FontPage(look, model::change, model::leave)
+                Panel.Theme -> ThemePage(model.own, model.autoTheme, model.themeColors, model.apps.orEmpty(), model::change, model::leave)
+                Panel.Font -> FontPage(model.own, model::change, model::leave)
+                Panel.Saved -> PresetPage(model, model::leave)
+                Panel.Welcome -> WelcomePage(model, isDefaultHome, onSetHome)
                 Panel.Troubles -> CrashLogPage(model.log, model::leave)
                 Panel.AllApps -> AllApps(
-                    model.apps, model.sort, backdrop, model::genreOf, model::sortBy, { onOpen(Tile.App(it.key)) }, { appMenu = it }, { model.swipe(Panel.Home, it) }, model::leave,
+                    model.apps?.filter { it.key !in model.hidden }, model.sort, backdrop, model::genreOf, model::sortBy, { open(Tile.App(it.key)) }, { app, at -> appMenu = app to at }, { model.swipe(Panel.Home, it) }, model::leave, model.searching,
                 )
                 is Panel.Repository -> ProjectPage(
                     panel.repo, model.projects, model.icons, ::openLink, { to, logo -> model.setProject(panel.repo, to, logo) }, model::leave,
@@ -285,48 +330,66 @@ fun LauncherScreen(
                     onPaint = if (grid != null) ({ model.choosing = null; model.placing = null; model.painting = !model.painting }) else null,
                 )
             }
+            Column(Modifier.align(Alignment.BottomCenter)) {
+                if (model.safe) Notice("Safe mode. Your own look is waiting.") { TextButton({ model.beSafe(false) }) { Text("Leave") } }
+                model.trying?.let { name -> if (panel.isOpen) Notice("Trying “$name”") { TextButton(model::undoPreset) { Text("Undo") }; MainButton(model::keepPreset) { Text("Keep") } } }
+            }
             }
         }
-    } }
+    }
 
     val spot = model.menuFor
     val tile = spot?.let(model::tileAt)
     val widget = spot?.let(model::widgetAt)
-    if (spot != null && (tile != null || widget != null)) TileMenu(widget?.name ?: tileName(tile!!, model.apps), { model.menuFor = null }) {
-        @Composable fun Action(text: String, run: () -> Unit) = MenuAction(text) { model.menuFor = null; run() }
-        if (tile is Tile.Link && tile.project == null) Action(if (tile.place != null) "Edit name or icon" else if (tile.chat != null) "Edit contact" else "Edit name, link or icon") { model.panel = Panel.EditLink(spot, tile) }
-        if (widget != null) Action("Edit widget") { model.panel = Panel.EditWidget(spot as Spot.Grid, widget, false) }
-        if (widget != null) Action("Change its area") { model.reshape(spot as Spot.Grid) }
-        if (tile != null && (tile as? Tile.Link)?.place == null) model.workspaceOf(tile).let {
-            if (it != null) Action("Go to its workspace") { model.show(Panel.Grid(it.id)) }
-            else Action("Give it a workspace") { model.addWorkspace(tileName(tile, model.apps).ifEmpty { "Workspace" }, tile) }
+    if (spot != null && (tile != null || widget != null)) PopMenu(widget?.name ?: tileName(tile!!, model.apps), menuAt, { model.menuFor = null }) {
+        @Composable fun Action(text: String, glyph: String, danger: Boolean = false, run: () -> Unit) = MenuAction(text, glyph, danger) { model.menuFor = null; run() }
+        if (tile is Tile.Folder) {
+            Action("Rename", "pencil") { naming = spot }
+            Action("Add to it", "plus") { model.panel = Panel.Add(spot, inFolder = true) }
         }
-        tile?.iconKey?.let { key -> Action("Icon and background") { model.show(Panel.EditIcon(key, tileName(tile, model.apps), panel, (tile as? Tile.Link)?.takeIf { it.chat != null }?.let { Person(it.name, it.to.orEmpty()) })) } }
-        Action("Move") { model.choosing = Choosing(spot) }
-        if (tile != null) Action("Replace") { model.panel = Panel.Add(spot) }
-        Action("Remove") { model.remove(spot) }
-        if (tile is Tile.App) Action("App info and uninstall") { onInfo(tile.key) }
+        if (tile is Tile.Link && tile.project == null) Action(if (tile.place != null) "Edit name or icon" else if (tile.chat != null) "Edit contact" else "Edit name, link or icon", "pencil") { model.panel = Panel.EditLink(spot, tile) }
+        if (widget != null) Action("Edit widget", "pencil") { model.panel = Panel.EditWidget(spot as Spot.Grid, widget, false) }
+        if (widget != null) Action("Change its area", "hexagons") { model.reshape(spot as Spot.Grid) }
+        if (tile is Tile.App && model.apps.let { apps -> apps != null && apps.none { it.key == tile.key } }) Action("Install it", "download") { store(tile.key.substringBefore('/')) }
+        if (tile != null && tile !is Tile.Folder && (tile as? Tile.Link)?.place == null) model.workspaceOf(tile).let {
+            if (it != null) Action("Go to its workspace", "layout-grid") { model.show(Panel.Grid(it.id)) }
+            else Action("Give it a workspace", "layout-grid") { model.addWorkspace(tileName(tile, model.apps).ifEmpty { "Workspace" }, tile) }
+        }
+        tile?.iconKey?.let { key -> Action("Icon and background", "palette") { model.show(Panel.EditIcon(key, tileName(tile, model.apps), panel, (tile as? Tile.Link)?.takeIf { it.chat != null }?.let { Person(it.name, it.to.orEmpty()) })) } }
+        if (tile != null && tile !is Tile.Folder) Action("Make a folder", "folder") { model.set(spot, Tile.Folder("Folder", listOf(tile), model.theme.first)); folder = spot }
+        Action("Move", "target") { model.choosing = Choosing(spot) }
+        if (tile != null) Action("Replace", "refresh") { model.panel = Panel.Add(spot) }
+        if (tile is Tile.App) Action("App info and uninstall", "info-circle") { onInfo(tile.key) }
+        Action("Remove", "trash", danger = true) { model.remove(spot) }
     }
 
-    appMenu?.let { app ->
-        TileMenu(app.label, { appMenu = null }) {
-            MenuAction("Icon and background") { appMenu = null; model.show(Panel.EditIcon(app.key, app.label, Panel.AllApps)) }
-            MenuAction("Change genre (${model.genreOf(app).title})") { appMenu = null; genreFor = app }
-            MenuAction("App info and uninstall") { appMenu = null; onInfo(app.key) }
+    appMenu?.let { (app, at) ->
+        PopMenu(app.label, at, { appMenu = null }) {
+            MenuAction("Icon and background", "palette") { appMenu = null; model.show(Panel.EditIcon(app.key, app.label, Panel.AllApps)) }
+            MenuAction("Change genre (${model.genreOf(app).title})", "tag") { appMenu = null; genreFor = app to at }
+            MenuAction("Hide it here", "eye-off") { appMenu = null; model.hide(model.hidden + app.key); say("Hidden. Show it again in Settings, Opening apps.") }
+            if (app.key in model.locked) MenuAction("Unlock it", "lock-open") { appMenu = null; unlocked("Stop locking ${app.label}") { model.lock(model.locked - app.key) } }
+            else MenuAction("Lock it", "lock") { appMenu = null; model.lock(model.locked + app.key); say("From here it now opens with the phone's lock.") }
+            MenuAction("App info and uninstall", "info-circle") { appMenu = null; onInfo(app.key) }
         }
     }
-    projectMenu?.let { repo ->
+    projectMenu?.let { (repo, at) ->
         val project = model.projects.projects[repo.name] ?: Project()
-        TileMenu(repo.short, { projectMenu = null }) {
-            MenuAction(if (project.favorite) "Remove from favorites" else "Add to favorites") { projectMenu = null; model.projects.set(repo.name, project.copy(favorite = !project.favorite)) }
-            MenuAction("Open on GitHub") { projectMenu = null; openLink(repo.page) }
+        PopMenu(repo.short, at, { projectMenu = null }) {
+            MenuAction(if (project.favorite) "Remove from favorites" else "Add to favorites", "star") { projectMenu = null; model.projects.set(repo.name, project.copy(favorite = !project.favorite)) }
+            MenuAction("Open on GitHub", "world") { projectMenu = null; openLink(repo.page) }
         }
     }
-    genreFor?.let { app ->
-        TileMenu("Genre for ${app.label}", { genreFor = null }) {
+    genreFor?.let { (app, at) ->
+        PopMenu("Genre for ${app.label}", at, { genreFor = null }) {
             for (genre in Genre.entries) MenuAction(genre.title) { genreFor = null; model.setGenre(app, genre) }
         }
     }
+    folder?.let { at ->
+        val opened = model.tileAt(at) as? Tile.Folder ?: return@let
+        FolderView(opened, model.apps, model.icons, { folder = null }, { folder = null; open(it) }, { model.takeOut(at, it) }, { folder = null; naming = at }, { folder = null; model.panel = Panel.Add(at, inFolder = true) })
+    }
+    naming?.let { at -> (model.tileAt(at) as? Tile.Folder)?.let { old -> FolderForm(old, { naming = null }) { model.set(at, it); naming = null } } }
 
     calling?.let { call ->
         AlertDialog(
@@ -362,7 +425,8 @@ fun tileName(tile: Tile, apps: List<AppEntry>?): String = when (tile) {
         ChatApp.Call, ChatApp.Text, ChatApp.Mail -> "${chat.title} ${tile.name}"
         else -> "${tile.name} on ${chat.title}"
     }
-    is Tile.App -> if (apps == null) "" else apps.find { it.key == tile.key }?.label ?: "Uninstalled app"
+    is Tile.Folder -> tile.name
+    is Tile.App -> if (apps == null) "" else apps.find { it.key == tile.key }?.label ?: tile.label?.let { "$it, not installed" } ?: "Uninstalled app"
 }
 
 /** Names a workspace and sets how many hexagons it has. */
@@ -442,20 +506,11 @@ private fun MenuButton(open: Boolean, onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** A line at the bottom with something to do about it. */
 @Composable
-private fun TileMenu(title: String, onDismiss: () -> Unit, actions: @Composable () -> Unit) = ModalBottomSheet(onDismiss) {
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        Text(
-            title, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleLarge,
-        )
+private fun Notice(text: String, actions: @Composable RowScope.() -> Unit) = Surface(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 6.dp) {
+    Row(Modifier.padding(start = 20.dp, end = 10.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         actions()
-        Spacer(Modifier.height(16.dp))
     }
-}
-
-@Composable
-private fun MenuAction(text: String, run: () -> Unit) = Surface(run, Modifier.fillMaxWidth(), color = Color.Transparent) {
-    Text(text, Modifier.padding(horizontal = 24.dp, vertical = 16.dp), style = MaterialTheme.typography.bodyLarge)
 }

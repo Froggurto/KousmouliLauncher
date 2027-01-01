@@ -109,6 +109,72 @@ class IconPlate private constructor(
         }
     }
 
+    /** What is clear in it, as a drawing. Null if nothing is. */
+    val gaps: Bitmap? by lazy {
+        if (holes == null) null else IntArray(w * h).let { out ->
+            for (y in top until bottom) for (x in first until last) if (depth(x, y) > 1) (y * w + x).let { out[it] = (255 - (pixels[it] ushr 24)) shl 24 or 0xFFFFFF }
+            Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+        }
+    }
+
+    /** The plate without clear places of its own but with [gaps] cut out of it. */
+    fun pierced(gaps: Bitmap): Bitmap {
+        val cut = IntArray(w * h).also { gaps.getPixels(it, 0, w, 0, 0, w, h) }
+        return picture(colors.copyOf().also { all -> for (at in all.indices) if (depth(at % w, at / w) <= 1) all[at] = pixels[at] }) { at, _ -> 1 - (cut[at] ushr 24) / 255f }
+    }
+
+    /** The logo without what has the plate's own color in it, such as the inside of an R. Null if nothing can be told apart. */
+    val strokes: Bitmap? by lazy {
+        val logo = (bare ?: return@lazy null).let { all -> IntArray(w * h).also { all.getPixels(it, 0, w, 0, 0, w, h) } }
+        val ground = ground()
+        val far = IntArray(w * h) { if (logo[it] ushr 24 == 0) 0 else apart(ground[it], pixels[it]) }
+        val out = IntArray(w * h)
+        var solid = 0
+        for (y in top + 2 until bottom - 2) for (x in first + 2 until last - 2) {
+            val at = y * w + x
+            if (far[at] == 0) continue
+            // How much of the strongest color close by is in it, which is how much of it is stroke. That color is also its own.
+            var best = at
+            var edge = false
+            for (i in -2..2) for (j in -2..2) (at + i * w + j).let { if (far[it] > far[best]) best = it; if (far[it] < 30) edge = true }
+            if (far[best] > 60) { solid++; out[at] = (pixels[best] and 0xFFFFFF) or (255 * far[at] / far[best] shl 24)
+            // Away from the plate nothing is mixed with it, whatever color it has.
+            if (!edge) out[at] = pixels[at] or (255 shl 24) else if (far[at] > far[best] * .88f) out[at] = pixels[best] or (255 shl 24) }
+        }
+        // So faint on its plate that hardly any of it was found.
+        if (solid < logo.count { it ushr 24 > 127 } * .05f) return@lazy bare
+        Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /** Whether [logo] stays clear of the plate's sides, without which it could no longer be told apart from it. */
+    fun holds(logo: Bitmap): Boolean {
+        val all = IntArray(w * h).also { logo.getPixels(it, 0, w, 0, 0, w, h) }
+        return all.indices.none { all[it] ushr 24 > 60 && depth(it % w, it / w) <= inset + 2 }
+    }
+
+    /** What the plate's own color would be everywhere on it: under the logo, it runs on from what is beside it. */
+    private fun ground(): IntArray {
+        val logo = bare?.let { all -> IntArray(w * h).also { all.getPixels(it, 0, w, 0, 0, w, h) } } ?: return pixels.copyOf()
+        // The soft edge around the logo still has its color in it, so a little more than the logo counts as covered.
+        val covered = BooleanArray(w * h)
+        for (y in top until bottom) for (x in left[y] until right[y]) if (logo[y * w + x] ushr 24 > 8)
+            for (i in maxOf(top, y - 2)..minOf(bottom - 1, y + 2)) for (j in maxOf(left[i], x - 2)..minOf(right[i] - 1, x + 2)) if (depth(j, i) > 0) covered[i * w + j] = true
+        val out = pixels.copyOf()
+        // The nearest bare places to the left, right, above and below each covered one, the closest counting most.
+        val (west, east, north, south) = List(4) { IntArray(w * h) }
+        for (at in covered.indices) if (covered[at]) { west[at] = if (covered[at - 1]) west[at - 1] else at - 1; north[at] = if (covered[at - w]) north[at - w] else at - w }
+        for (at in covered.indices.reversed()) if (covered[at]) { east[at] = if (covered[at + 1]) east[at + 1] else at + 1; south[at] = if (covered[at + w]) south[at + w] else at + w }
+        for (at in covered.indices) if (covered[at]) {
+            val across = blend(pixels[west[at]], pixels[east[at]], (at - west[at]) / (east[at] - west[at]).toFloat())
+            val down = blend(pixels[north[at]], pixels[south[at]], (at - north[at]) / (south[at] - north[at]).toFloat())
+            out[at] = blend(across, down, .5f)
+        }
+        return out
+    }
+
+    /** The plate with nothing on it: where the logo was, its own color goes on. */
+    fun blank(): Bitmap = Bitmap.createBitmap(ground(), w, h, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
+
     /** Only the logo on the plate, or null when nothing can be told apart from it. */
     val bare: Bitmap? by lazy {
         if (holes != null) return@lazy null
