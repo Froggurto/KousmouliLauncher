@@ -140,15 +140,16 @@ fun HexHome(
         if (onPage) { launch { travel.animateTo(Offset.Zero, spring(.72f, 320f)) }; faded.animateTo(0f, tween(Feel.ms(220))) }
     }
     fun swipe(way: Int) = gesture(if (way > 0) Gesture.Left else Gesture.Right)
-    // The hexagons come in when the page does, and again when you are back from an app.
+    // The hexagons come in when the page does.
     val cue = remember(slots, look.showHome) { Cue(look.showHome, slots.map { homeCell(it).center }) }
     val reel = remember { Animatable(0f) }
     var coming by remember { mutableStateOf<Job?>(null) }
     suspend fun comeIn() { reel.snapTo(0f); reel.animateTo(1f, tween(Feel.ms(cue.total.toInt()), easing = LinearEasing)) }
     LaunchedEffect(look.showHome) { coming = scope.launch { comeIn() } }
-    val away = remember { booleanArrayOf(false) }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { away[0] = true }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { if (away[0] && setting.showAgain) coming = scope.launch { comeIn() }; away[0] = false }
+    /** Back from an app they are there from the first frame, and at most grow into place. This is set while nobody looks, so that it never jumps. */
+    val near = remember { Animatable(1f) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { scope.launch { reel.snapTo(1f); near.snapTo(if (setting.showAgain) .9f else 1f) } }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { scope.launch { near.animateTo(1f, tween(Feel.ms(200))) } }
     /** What is being dragged, and when an empty place was last tapped. */
     var carried by remember { mutableStateOf<Carried?>(null) }
     val into = rememberInto(carried?.takeIf { it.widget == null && it.tile !is Tile.Folder }?.over?.takeIf { it != carried?.from && slotOf(it)?.let { slot -> tiles.slots[slot] } != null })
@@ -209,7 +210,7 @@ fun HexHome(
     } }
     val grown by animateFloatAsState(if (shown.isEmpty()) 0f else 1f, spring(.55f, 170f), label = "widgets")
     val ghost = remember { Paint() }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.graphicsLayer { translationX = travel.value.x; translationY = travel.value.y; alpha = 1 - faded.value.coerceIn(0f, 1f) }) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.graphicsLayer { translationX = travel.value.x; translationY = travel.value.y; scaleX = near.value; scaleY = near.value; alpha = 1 - faded.value.coerceIn(0f, 1f) }) {
     Canvas(Modifier.fillMaxSize()) {
         val plate = plate(lean.value)
         val far = maxOf(width, height) / 2 + radius

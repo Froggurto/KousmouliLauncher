@@ -101,6 +101,49 @@ class RingTest : PhoneTest() {
         }
     }
 
+    @Test fun `the home tab is there quickly, and a tap on the way opens an app`() {
+        assertTrue(Cue(Look().showHome, Look(rings = (0..5).toSet()).slots.map { homeCell(it).center }).total <= 400f)
+        // Saved times that nobody chose give way, and chosen ones stay.
+        assertEquals(Show.home, Look.read(Look(showHome = Show.slowHome).toMap()).showHome)
+        assertEquals(900f, Look.read(Look(showHome = Show.slowHome.copy(each = 900f)).toMap()).showHome.each)
+        assertFalse(Look.read(mapOf("showAgain" to true)).showAgain)
+        fill()
+        val phone = hexagon("Phone").fetchSemanticsNode().boundsInRoot.center
+        for (frames in listOf(2, 6, 12, 24)) {
+            compose.runOnUiThread { model().visit(Panel.Settings) }
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            compose.runOnUiThread { model().visit(Panel.Home) }
+            repeat(frames) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+            compose.onRoot().performTouchInput { down(phone) }
+            compose.mainClock.advanceTimeBy(48)
+            compose.onRoot().performTouchInput { up() }
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+            assertEquals("after $frames frames", "sample.phone", started()?.component?.packageName)
+        }
+    }
+
+    @Test fun `closing an app shows everything from the first frame`() {
+        fill()
+        for (again in listOf(false, true)) {
+            look { copy(showAgain = again) }
+            compose.mainClock.autoAdvance = false
+            compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            compose.mainClock.advanceTimeByFrame()
+            shot("home-back-$again")
+            compose.mainClock.advanceTimeBy(300)
+            shot("home-back-$again-after")
+            compose.mainClock.autoAdvance = true
+            val (first, last) = listOf("", "-after").map { android.graphics.BitmapFactory.decodeFile("build/outputs/roborazzi/home-back-$again$it.png") }
+            if (first != null && last != null) {
+                fun lit(b: android.graphics.Bitmap) = (0 until b.width step 9).sumOf { x -> (b.height / 4 until b.height * 3 / 4 step 9).count { y -> b.getPixel(x, y).let { (it shr 16 and 255) + (it shr 8 and 255) + (it and 255) > 200 } } }
+                assertTrue("${lit(first)} of ${lit(last)}", lit(first) > lit(last) * .7f)
+            }
+        }
+    }
+
     @Test fun `workspaces have the chosen shape, or one of their own`() {
         openApps()
         addToGrid(Cell(0, 0), "Phone")
