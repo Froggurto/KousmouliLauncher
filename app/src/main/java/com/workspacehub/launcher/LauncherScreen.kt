@@ -84,7 +84,7 @@ fun LauncherScreen(
     }
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     fun start(intent: Intent, failed: String) {
-        runCatching { context.startActivity(intent) }.onFailure { say(failed) }
+        runCatching { context.startActivity(intent) }.onSuccess { model.left() }.onFailure { say(failed) }
     }
     fun openLink(link: String) = start(
         Intent(Intent.ACTION_VIEW, Uri.parse(link)),
@@ -162,7 +162,7 @@ fun LauncherScreen(
                 if (picture != null) Image(remember(picture) { picture.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
             if (backdrop) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.dim)))
-            AnimatedContent(panel, Modifier.fillMaxSize(), { turning(initialState, targetState, model.turn) }, label = "page") { panel ->
+            AnimatedContent(panel, Modifier.fillMaxSize(), { turning(initialState, targetState, model.turn, model.instant) }, label = "page") { panel ->
             // Pages of text keep a plain background, so only the hexagon screens show the picture.
             val open = panel == Panel.Home || panel is Panel.Grid || panel == Panel.AllApps
             Box(if (open) Modifier.fillMaxSize() else Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { when (panel) {
@@ -185,11 +185,16 @@ fun LauncherScreen(
                         slots = if (look.twoRings) ALL_SLOTS else HOME_SLOTS, backdrop = backdrop,
                         onOpen = ::open, onAdd = { model.panel = Panel.Add(Spot.Home(it)) }, onChoose = { model.choose(Spot.Home(it)) },
                         onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, onSwipe = { model.swipe(Panel.AllApps, it) }, modifier = rest,
-                    ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, look, auto, model.themeColors, onSetHome, model::change, model::useWallpaper) }
+                    ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, look, auto, model.themeColors, onSetHome, model::change, model::useWallpaper, { model.show(Panel.EditIcon(EVERY_APP, "every app", Panel.Settings)) }, { model.show(Panel.Troubles) }) }
                     else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, { projectMenu = it }, ::openLink) }
                 }
                 is Panel.NameWorkspace -> WorkspacePage(model.workspaces.find { it.id == panel.id }?.name, model.grid(panel.id.orEmpty()), { name, side -> model.nameWorkspace(panel.id, name, side) }, model::leave)
-                is Panel.EditIcon -> IconPage(panel.name, { model.logo(panel.key) }, model.styleOf(panel.key), { model.setStyle(panel.key, it); model.leave() }, model::leave)
+                is Panel.EditIcon -> IconPage(
+                    panel.name, { model.logo(panel.key, it) }, model.styleOf(panel.key), model.baseOf(panel.key), hasSymbols = panel.key != EVERY_APP && !panel.key.startsWith("file:"),
+                    others = if (panel.key == EVERY_APP) emptyList() else model.apps.orEmpty().filter { it.key != panel.key }, onCopy = model::copyStyle,
+                    onSave = { model.setStyle(panel.key, it); model.leave() }, onBack = model::leave,
+                )
+                Panel.Troubles -> CrashLogPage(model.log, model::leave)
                 Panel.AllApps -> AllApps(
                     model.apps, model.sort, backdrop, model::genreOf, model::sortBy, { onOpen(Tile.App(it.key)) }, { appMenu = it }, { model.swipe(Panel.Home, it) }, model::leave,
                 )
@@ -243,7 +248,7 @@ fun LauncherScreen(
             if (it != null) Action("Go to its workspace") { model.show(Panel.Grid(it.id)) }
             else Action("Give it a workspace") { model.addWorkspace(tileName(tile, model.apps).ifEmpty { "Workspace" }, tile) }
         }
-        tile?.iconKey?.let { key -> Action("Icon color and zoom") { model.show(Panel.EditIcon(key, tileName(tile, model.apps), panel)) } }
+        tile?.iconKey?.let { key -> Action("Icon and background") { model.show(Panel.EditIcon(key, tileName(tile, model.apps), panel)) } }
         Action("Move") { model.choosing = Choosing(spot) }
         if (tile != null) Action("Replace") { model.panel = Panel.Add(spot) }
         Action("Remove") { model.remove(spot) }
@@ -252,7 +257,7 @@ fun LauncherScreen(
 
     appMenu?.let { app ->
         TileMenu(app.label, { appMenu = null }) {
-            MenuAction("Icon color and zoom") { appMenu = null; model.show(Panel.EditIcon(app.key, app.label, Panel.AllApps)) }
+            MenuAction("Icon and background") { appMenu = null; model.show(Panel.EditIcon(app.key, app.label, Panel.AllApps)) }
             MenuAction("Change genre (${model.genreOf(app).title})") { appMenu = null; genreFor = app }
             MenuAction("App info and uninstall") { appMenu = null; onInfo(app.key) }
         }

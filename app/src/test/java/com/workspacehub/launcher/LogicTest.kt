@@ -9,6 +9,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class LogicTest {
     private fun find(query: String, vararg names: String) = searchApps(names.map { AppEntry(it, it) }, query).map { it.label }
 
@@ -365,5 +366,51 @@ class LogicTest {
         val one = tone(0xFF20A050.toInt())
         assertEquals((one.hue + 40) % 360, one.second, 1f)
         assertEquals(0f, tone(0xFF808080.toInt()).vivid, .01f)
+    }
+
+    @Test fun `every part of an icon's look is saved, and older ones still load`() {
+        for (style in listOf(IconStyle(-1, 1.2f, 0xFF102030.toInt(), 315, true, false, Symbol.Clock.name), IconStyle(symbol = IconStyle.ORIGINAL, carry = true))) assertEquals(style, IconStyle.read(style.toString()))
+        assertEquals(IconStyle(-5, 1.5f), IconStyle.read("-5 1.5"))
+        assertEquals(IconStyle(), IconStyle.read("auto 1.0"))
+    }
+
+    @Test fun `basic apps are recognized, and brands are left alone`() {
+        fun of(name: String) = Symbol.of("$name/.Main")
+        for ((name, symbol) in mapOf(
+            "com.oneplus.calculator" to Symbol.Calculator, "com.oplus.camera" to Symbol.Camera, "com.google.android.GoogleCamera" to Symbol.Camera, "com.coloros.gallery3d" to Symbol.Gallery,
+            "com.google.android.deskclock" to Symbol.Clock, "com.sec.android.app.clockpackage" to Symbol.Clock, "com.android.settings" to Symbol.Settings, "com.oneplus.filemanager" to Symbol.Files,
+            "com.google.android.dialer" to Symbol.Phone, "com.google.android.apps.messaging" to Symbol.Messages, "com.google.android.contacts" to Symbol.Contacts, "com.google.android.calendar" to Symbol.Calendar,
+            "com.oneplus.note" to Symbol.Notes, "com.coloros.soundrecorder" to Symbol.Recorder, "net.oneplus.weather" to Symbol.Weather,
+        )) assertEquals(name, symbol, of(name))
+        for (name in listOf("com.instagram.android", "com.spotify.music", "com.discord", "com.github.android", "com.anthropic.claude", "com.brave.browser", "com.revolut.revolut", "com.accuweather.android")) assertNull(name, of(name))
+        assertNull(Symbol.of("file:camera.png"))
+    }
+
+    @Test fun `a freeze is noticed, but only in front and only after a while`() {
+        val pulse = Pulse()
+        assertNull(pulse.stuck(1_000_000))
+        pulse.begin(1_000)
+        assertNull(pulse.stuck(6_900))
+        assertEquals("The launcher stopped responding", pulse.stuck(7_100))
+        pulse.main = 20_000
+        assertEquals("The screen stopped updating", pulse.stuck(20_100))
+        pulse.frame = 20_000
+        assertEquals("Animations stopped", pulse.stuck(20_100))
+        pulse.page = 20_000
+        assertNull(pulse.stuck(20_100))
+        pulse.end()
+        assertNull(pulse.stuck(99_000))
+    }
+
+    @Test fun `the crash log keeps the latest troubles until cleared`() {
+        val folder = java.nio.file.Files.createTempDirectory("log").toFile()
+        val log = CrashLog(java.io.File(folder, "new"))
+        assertTrue(log.all().isEmpty())
+        for (i in 1..35) log.add("Trouble $i", "line one\nline two", i.toLong())
+        assertEquals(30, log.all().size)
+        assertEquals(Trouble(35, "Trouble 35", "line one\nline two"), log.all().first())
+        log.clear()
+        assertTrue(log.all().isEmpty())
+        folder.deleteRecursively()
     }
 }

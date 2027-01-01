@@ -1,5 +1,7 @@
 package com.workspacehub.launcher
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
@@ -42,7 +44,9 @@ suspend fun DrawerState.glide(to: DrawerValue) = animateTo(to, tween(TURN, easin
 private val Panel.isTab get() = this == Panel.Home || this is Panel.Grid || this == Panel.AllApps || this == Panel.Projects || this == Panel.Settings
 
 /** How one page gives way to another. [way] is 1 when a swipe brings the next page from the right, -1 from the left. */
-fun turning(from: Panel, to: Panel, way: Int?): ContentTransform = when {
+fun turning(from: Panel, to: Panel, way: Int?, instant: Boolean = false): ContentTransform = when {
+    // An app is about to cover it, and an animation would stop halfway behind it.
+    instant -> EnterTransition.None togetherWith ExitTransition.None
     // All apps lies beside the other tabs.
     from.isTab && to.isTab && (from == Panel.AllApps || to == Panel.AllApps) -> {
         val side = way ?: if (to == Panel.AllApps) 1 else -1

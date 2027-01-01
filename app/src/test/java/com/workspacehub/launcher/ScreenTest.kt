@@ -31,6 +31,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.*
 import org.junit.Rule
@@ -77,7 +78,8 @@ class StartingLauncherApps : ShadowLauncherApps() {
 @OptIn(ExperimentalRoborazziApi::class)
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], shadows = [StartingLauncherApps::class], qualifiers = "w411dp-h891dp-xxhdpi")
+// Without the watchdog, which would take the simulated phone for a frozen one.
+@Config(application = Application::class, sdk = [35], shadows = [StartingLauncherApps::class], qualifiers = "w411dp-h891dp-xxhdpi")
 class ScreenTest {
     private val sample = listOf(
         "Browser" to 0xFF2F7BE5, "Calendar" to 0xFFE5574B, "Camera" to 0xFF4A4F57, "Mail" to 0xFFD9483B, "Maps" to 0xFF2FA866,
@@ -880,7 +882,7 @@ class ScreenTest {
         fun corner() = model().icons[key]!!.bitmap.let { it.getPixel(it.width / 2, 4) }
         val before = corner()
         hold("Phone")
-        press("Icon color and zoom")
+        press("Icon and background")
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Save").fetchSemanticsNodes().isNotEmpty() }
         shot("icon")
         hexagon("Any color").performClick()
@@ -972,6 +974,219 @@ class ScreenTest {
         for (x in listOf(13, 186)) assertEquals("$x", fill, icon.getPixel(x, 100))
         assertEquals(Color.rgb(230, 60, 60), icon.getPixel(30, 100))
         assertEquals(Color.GREEN, hexIcon(star, 200, IconStyle(Color.GREEN)).bitmap.getPixel(4, 4))
+    }
+
+    /** An icon drawn by a phone maker: a finished picture on a plain background. */
+    private fun adaptive(back: Int, draw: (Canvas, Paint) -> Unit) = AdaptiveIconDrawable(ColorDrawable(back), object : Drawable() {
+        // From 0 to 108, of which a phone shows the middle 72.
+        override fun draw(canvas: Canvas) { canvas.save(); canvas.scale(bounds.width() / 108f, bounds.height() / 108f); draw(canvas, Paint(Paint.ANTI_ALIAS_FLAG)); canvas.restore() }
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(filter: ColorFilter?) = Unit
+        @Deprecated("") override fun getOpacity() = PixelFormat.TRANSLUCENT
+    })
+    private val sky = Color.rgb(60, 185, 250)
+    private val sea = Color.rgb(40, 90, 230)
+    private fun gallery() = adaptive(Color.WHITE) { canvas, paint ->
+        canvas.clipPath(android.graphics.Path().apply { addCircle(54f, 54f, 34f, android.graphics.Path.Direction.CW) })
+        paint.color = sky; canvas.drawRect(0f, 0f, 108f, 54f, paint)
+        paint.color = Color.rgb(250, 190, 70); canvas.drawCircle(66f, 54f, 8f, paint)
+        paint.color = sea; canvas.drawRect(0f, 54f, 108f, 108f, paint)
+    }
+    private fun camera() = adaptive(Color.rgb(236, 237, 240)) { canvas, paint ->
+        paint.shader = android.graphics.LinearGradient(26f, 26f, 82f, 82f, Color.rgb(238, 239, 242), Color.rgb(205, 207, 214), android.graphics.Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(25f, 25f, 83f, 83f, 14f, 14f, paint)
+        paint.shader = null; paint.color = Color.rgb(25, 27, 32); canvas.drawRoundRect(41f, 44f, 67f, 65f, 4f, 4f, paint)
+        paint.color = Color.rgb(120, 125, 135); canvas.drawCircle(54f, 54f, 7f, paint)
+    }
+    private fun disc() = adaptive(Color.BLACK) { canvas, paint ->
+        paint.color = Color.rgb(30, 215, 96); canvas.drawCircle(54f, 54f, 29f, paint)
+        paint.color = Color.BLACK; canvas.drawRect(40f, 48f, 68f, 52f, paint); canvas.drawRect(42f, 58f, 66f, 62f, paint)
+    }
+    private fun near(message: String, wanted: Int, seen: Int, by: Float = 6f) { for (part in listOf(Color::red, Color::green, Color::blue)) assertEquals(message, part(wanted).toFloat(), part(seen).toFloat(), by) }
+
+    @Test fun `an icon's own two colors and gradients go on to the edges`() {
+        val icon = hexIcon(gallery(), 400).bitmap
+        for (x in listOf(30, 100, 200, 370)) { near("sky $x", sky, icon.getPixel(x, 120)); near("sea $x", sea, icon.getPixel(x, 290)) }
+        near("top", sky, icon.getPixel(200, 3))
+        near("bottom", sea, icon.getPixel(200, 396))
+        // The line between them stays level right up to the side.
+        near("above the line", sky, icon.getPixel(30, 192))
+        near("below the line", sea, icon.getPixel(30, 208))
+        val lens = hexIcon(camera(), 400).bitmap
+        fun gray(x: Int, y: Int) = Color.green(lens.getPixel(x, y))
+        assertTrue("${gray(60, 110)} ${gray(340, 290)}", gray(60, 110) > gray(340, 290) + 15)
+        // A plain circle on another color is meant to be one, unless you say otherwise.
+        near("disc", Color.BLACK, hexIcon(disc(), 400).bitmap.getPixel(200, 4))
+        near("disc", Color.rgb(30, 215, 96), hexIcon(disc(), 400, IconStyle(carry = true)).bitmap.getPixel(200, 4))
+        near("gallery as it was", Color.WHITE, hexIcon(gallery(), 400, IconStyle(carry = false)).bitmap.getPixel(200, 4))
+    }
+
+    @Test fun `any icon's own background can be swapped for a color or gradient`() {
+        val red = Color.rgb(200, 30, 60)
+        val icon = hexIcon(gallery(), 400, IconStyle(red)).bitmap
+        for ((x, y) in listOf(200 to 4, 200 to 100, 120 to 260, 200 to 300)) near("$x $y", red, icon.getPixel(x, y))
+        near("the sun stays", Color.rgb(250, 190, 70), icon.getPixel(247, 185), 12f)
+        near("kept", sky, hexIcon(gallery(), 400, IconStyle(red, keep = true)).bitmap.getPixel(200, 100))
+        near("camera", red, hexIcon(camera(), 400, IconStyle(red)).bitmap.getPixel(200, 120))
+        val blue = Color.rgb(20, 40, 220)
+        fun ends(angle: Int) = hexIcon(camera(), 400, IconStyle(red, second = blue, angle = angle)).let { listOf(it.bitmap.getPixel(200, 6), it.bitmap.getPixel(200, 394), it.bitmap.getPixel(30, 200), it.bitmap.getPixel(370, 200)) }
+        ends(180).let { near("top", red, it[0], 25f); near("bottom", blue, it[1], 25f) }
+        ends(0).let { near("top", blue, it[0], 25f); near("bottom", red, it[1], 25f) }
+        ends(90).let { near("left", red, it[2], 25f); near("right", blue, it[3], 25f) }
+    }
+
+    @Test fun `icons before and after, for the picture`() {
+        val looks = listOf(IconStyle(carry = false), IconStyle(), IconStyle(Color.rgb(24, 26, 32)), IconStyle(Color.rgb(120, 60, 230), second = Color.rgb(250, 110, 90), angle = 135))
+        val sheet = android.graphics.Bitmap.createBitmap(1000, 780, android.graphics.Bitmap.Config.ARGB_8888)
+        val paper = Canvas(sheet).apply { drawColor(Color.rgb(90, 80, 76)) }
+        fun place(icon: HexIcon, column: Int, row: Int, size: Float) {
+            val middle = Offset(column * (size + 10) + size / 2 + 10, row * (size + 10) + size / 2 + 10)
+            val shape = android.graphics.Path().apply { HexPlate.outline.forEachIndexed { i, p -> (middle + p * (size / 2)).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }; close() }
+            paper.save(); paper.clipPath(shape); paper.drawBitmap(icon.bitmap, null, android.graphics.RectF(middle.x - size / 2, middle.y - size / 2, middle.x + size / 2, middle.y + size / 2), Paint(Paint.FILTER_BITMAP_FLAG)); paper.restore()
+        }
+        listOf(gallery(), camera(), disc()).forEachIndexed { row, icon -> looks.forEachIndexed { column, look -> place(hexIcon(icon, 400, look), column, row, 236f) } }
+        java.io.File("build/outputs/roborazzi/icon-looks.png").outputStream().use { sheet.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        paper.drawColor(Color.rgb(90, 80, 76))
+        Symbol.entries.forEachIndexed { i, symbol ->
+            val (ground, ink) = symbolColors(symbol, if (i % 2 == 0) SymbolLook.Colorful else SymbolLook.Dark, BlackScheme)
+            place(Logo.ofSymbol(drawSymbol(symbol, 400, java.time.LocalTime.of(10, 9)), ground, ink).at(IconStyle(), 400), i % 5, i / 5, 180f)
+        }
+        java.io.File("build/outputs/roborazzi/symbols.png").outputStream().use { sheet.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun pressHome() {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        compose.runOnUiThread { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(compose.activity, home) }
+        compose.waitForIdle()
+    }
+
+    @Test fun `all apps and projects stay when an app is closed, and home goes home after that`() {
+        fill()
+        val phone = Tile.App("sample.phone/sample.Main")
+        compose.runOnUiThread { model().addWorkspace("Phone", phone); model().show(Panel.AllApps) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Phone").fetchSemanticsNodes().isNotEmpty() }
+        tap("Phone")
+        assertEquals("sample.phone", started().component!!.packageName)
+        assertEquals(Panel.AllApps, model().panel)
+        // Closed so quickly that the launcher was never told it was hidden.
+        pressHome()
+        assertEquals(Panel.AllApps, model().panel)
+        pressHome()
+        assertEquals(Panel.Home, model().panel)
+
+        // From the home tab its workspace is there at once, however quickly it is closed.
+        tap("Phone")
+        assertTrue(model().panel is Panel.Grid)
+        pressHome()
+        assertTrue(model().panel is Panel.Grid)
+        pressHome()
+        assertEquals(Panel.Home, model().panel)
+
+        compose.runOnUiThread { model().change(model().look.copy(stay = false, behind = false)); model().show(Panel.AllApps) }
+        compose.waitForIdle()
+        tap("Phone")
+        assertEquals(Panel.Home, model().panel)
+        tap("Phone")
+        assertEquals(Panel.Home, model().panel)
+    }
+
+    @Test fun `the workspace is still there when the phone ended the launcher behind an app`() {
+        fill()
+        compose.runOnUiThread { model().addWorkspace("Phone", model().tiles.slots[0]!!); model().show(Panel.Home) }
+        compose.waitForIdle()
+        fun fresh(): LauncherViewModel { lateinit var it: LauncherViewModel; compose.runOnUiThread { it = LauncherViewModel(compose.activity.application) }; return it }
+        assertEquals(Panel.Home, fresh().panel)
+        tap("Phone")
+        val again = fresh()
+        assertEquals(model().panel, again.panel)
+        assertTrue(again.panel is Panel.Grid)
+        compose.runOnUiThread { again.home(hidden = false) }
+        assertTrue(again.panel is Panel.Grid)
+        assertEquals(Panel.Home, fresh().panel)
+    }
+
+    @Test fun `every app can be given a workspace`() {
+        fill()
+        compose.runOnUiThread { model().change(model().look.copy(autoWorkspace = true)) }
+        tap("Camera")
+        tap("Menu")
+        assertEquals(listOf("Camera"), model().workspaces.map { it.name })
+        assertEquals(Panel.Grid(model().workspaces.single().id), model().panel)
+    }
+
+    private fun flip(text: String) {
+        compose.onNodeWithText(text).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    @Test fun `WorkspaceHub's own icons can be used for all basic apps or one`() {
+        fill()
+        val (phone, music) = model().tiles.slots[0]!!.iconKey!! to model().tiles.slots[3]!!.iconKey!!
+        val before = model().icons[phone]!!
+        val brand = model().icons[music]!!.bitmap
+        compose.runOnUiThread { model().show(Panel.Settings) }
+        compose.waitForIdle()
+        flip("WorkspaceHub's own icons")
+        compose.onNodeWithText("Match the launcher").performScrollTo()
+        flip("A color each")
+        shot("settings-icons")
+        compose.waitUntil(5_000) { model().icons[phone]!!.bitmap.getPixel(20, 180) == Symbol.Phone.color.toInt() }
+        assertTrue(model().icons[music]!!.bitmap.sameAs(brand))
+        compose.waitUntil(5_000) { model().apps!!.first { it.key == phone }.icon!!.bitmap.let { it.getPixel(it.width / 20, it.height / 2) } == Symbol.Phone.color.toInt() }
+        compose.runOnUiThread { model().show(Panel.Home) }
+        compose.waitForIdle()
+        shot("home-symbols")
+        compose.runOnUiThread { model().setStyle(phone, IconStyle(symbol = IconStyle.ORIGINAL)); model().setStyle(music, IconStyle(symbol = Symbol.Music.name)) }
+        compose.waitUntil(5_000) { model().icons[phone]!!.bitmap.sameAs(before.bitmap) && model().icons[music]!!.bitmap.getPixel(20, 180) == Symbol.Music.color.toInt() }
+    }
+
+    @Test fun `a gradient is made on the icon page and copied to other apps`() {
+        fill()
+        hold("Phone")
+        press("Icon and background")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Gradient").fetchSemanticsNodes().isNotEmpty() }
+        flip("Gradient")
+        flip("Diagonal ↘")
+        shot("icon-gradient")
+        flip("Swap the two colors")
+        flip("Use this background on other apps")
+        shot("icon-copy")
+        press("Camera")
+        press("Save and copy")
+        val made = model().styleOf(model().tiles.slots[0]!!.iconKey!!)
+        assertEquals(135, made.angle)
+        assertNotNull(made.second)
+        assertEquals(made, model().styleOf(model().tiles.slots[1]!!.iconKey!!))
+        assertEquals(IconStyle(), model().styleOf(model().tiles.slots[2]!!.iconKey!!))
+        // A look for every app leaves alone the ones with their own.
+        compose.runOnUiThread { model().setStyle(EVERY_APP, IconStyle(Color.RED)) }
+        assertEquals(Color.RED, model().styleOf(model().tiles.slots[2]!!.iconKey!!).fill)
+        assertEquals(made, model().styleOf(model().tiles.slots[1]!!.iconKey!!))
+        compose.waitUntil(5_000) { model().icons[model().tiles.slots[2]!!.iconKey!!]!!.bitmap.getPixel(180, 4) == Color.RED }
+        shot("home-gradient")
+    }
+
+    @Test fun `the crash log can be read and cleared`() {
+        model().log.add("The launcher crashed: Example", "WorkspaceHub test\n    at somewhere")
+        compose.runOnUiThread { model().show(Panel.Settings) }
+        compose.waitForIdle()
+        flip("Crash log")
+        press("The launcher crashed: Example")
+        compose.onNodeWithText("at somewhere", substring = true).assertExists()
+        shot("crash-log")
+        press("Clear")
+        compose.onNodeWithText("Nothing has gone wrong", substring = true).assertExists()
+        compose.runOnUiThread { model().leave() }
+        assertEquals(Panel.Settings, model().panel)
+    }
+
+    @Test fun `the way out of a freeze leads to the home app page`() {
+        val rescue = org.robolectric.Robolectric.buildActivity(RescueActivity::class.java, Intent().putExtra(RescueActivity.STUCK, "Animations stopped")).setup()
+        compose.waitForIdle()
+        rescue.get().window.decorView.captureRoboImage("build/outputs/roborazzi/rescue.png")
+        compose.onNodeWithText("Use my normal home screen").performClick()
+        assertEquals(android.provider.Settings.ACTION_HOME_SETTINGS, started().action)
+        assertTrue(rescue.get().isFinishing)
     }
 }
 

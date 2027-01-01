@@ -133,8 +133,10 @@ class HexPainter(private val shine: Boolean = true) {
 
         // Sides: one thin strip per outline step, lit from the upper left. Very dark icons get
         // lighter sides, or the height would vanish against the black.
-        val edgeColor = picture?.edge ?: color
-        val side = if (edgeColor.red + edgeColor.green + edgeColor.blue < .6f) lerp(edgeColor, Color(0xFF9AA3AD), .3f) else edgeColor
+        fun sideOf(edge: Color) = if (edge.red + edge.green + edge.blue < .6f) lerp(edge, Color(0xFF9AA3AD), .3f) else edge
+        val plain = sideOf(picture?.edge ?: color)
+        // A single block's sides carry on the color that meets them, such as each end of a gradient.
+        val rims = picture?.rims?.takeIf { single && it.isNotEmpty() }
         for (i in rim.indices) {
             val next = (i + 1) % rim.size
             val edge = rim[next] - rim[i]
@@ -143,6 +145,7 @@ class HexPainter(private val shine: Boolean = true) {
             val spill = edge / edge.getDistance() * 1.5f // Overlap the next strip so no hairline shows between them.
             wall.trace(listOf(rim[i], rim[next] + spill, base[next] + spill, base[i]), c)
             val step = (shape[next] - shape[i]).let { it / it.getDistance() }
+            val side = if (rims == null) plain else sideOf(rims[i * rims.size / rim.size])
             drawPath(wall, lerp(Color.Black, side, .61f - step.y * .17f + step.x * .15f))
         }
 

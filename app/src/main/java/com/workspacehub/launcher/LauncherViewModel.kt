@@ -2,6 +2,7 @@ package com.workspacehub.launcher
 
 import android.app.Application
 import android.content.Context
+import android.provider.Settings
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -39,6 +40,8 @@ sealed interface Panel {
     data class Grid(val id: String) : Panel
     data object Projects : Panel
     data object Settings : Panel
+    /** What went wrong lately, from Settings. */
+    data object Troubles : Panel
     /** Naming and sizing a workspace: a new one if [id] is null. */
     data class NameWorkspace(val id: String?) : Panel
     data class Repository(val repo: Repo, val from: Panel = Projects) : Panel
@@ -58,6 +61,9 @@ sealed interface Panel {
 
 /** What the Apps tab's grid was called before 0.5 turned it into an ordinary workspace. */
 const val APPS_GRID = "apps"
+
+/** What the look of every app without one of its own is kept under, in place of a [Tile.iconKey]. */
+const val EVERY_APP = "*"
 
 /** A named grid of its own. One with a [tile] waits behind that app whenever it opens. */
 data class Workspace(val name: String, val tile: Tile?, val id: String = tile!!.workspaceId)
@@ -120,11 +126,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Whether the background is bright enough for dark writing. */
     val light get() = look.backdrop != Backdrop.Black && backTone?.isLight(look.dim) == true
 
+    /** The colors of the buttons and menus. */
+    val scheme get() = tone?.scheme(light, look.backdrop == Backdrop.Black) ?: BlackScheme
+    val log = CrashLog(application)
+
     fun change(to: Look) {
+        val redraw = to.symbols != look.symbols
+        val recolor = to.symbolLook != look.symbolLook
+        Watchdog.asks = to.watch
         val same = to.backdrop == look.backdrop && to.picture == look.picture
         look = to
         to.save(prefs)
         if (!same) viewModelScope.launch { loadWallpaper() }
+        if (redraw) reload() else if (recolor) redrawSymbols()
     }
 
     fun useWallpaper(picture: Bitmap) {
@@ -152,27 +166,66 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         for ((key, text) in prefs.all) if (key.startsWith("icon.")) all[key.removePrefix("icon.")] = IconStyle.read(text as? String)
     }
 
-    fun styleOf(key: String) = styles[key] ?: IconStyle()
+    private fun isApp(key: String) = '/' in key && !key.startsWith("file:")
+
+    /** How an icon looks until you change it. */
+    fun baseOf(key: String) = (if (isApp(key)) styles[EVERY_APP] else null) ?: IconStyle()
+
+    fun styleOf(key: String) = styles[key] ?: baseOf(key)
 
     private fun keepStyle(key: String, style: IconStyle) {
-        if (style == IconStyle()) styles.remove(key) else styles[key] = style
-        prefs.edit().run { if (style == IconStyle()) remove("icon.$key") else putString("icon.$key", style.toString()) }.apply()
+        if (style == baseOf(key)) styles.remove(key) else styles[key] = style
+        prefs.edit().run { if (style == baseOf(key)) remove("icon.$key") else putString("icon.$key", style.toString()) }.apply()
     }
 
-    /** An icon as it was before any color or zoom. Null if it is gone. */
-    suspend fun logo(key: String): Logo? = withContext(Dispatchers.IO) {
-        if (!key.startsWith("file:")) installed.logo(key) else BitmapFactory.decodeFile(File(pictures, key.removePrefix("file:")).path)?.let(Logo::ofPicture)
+    /** The drawing of WorkspaceHub's own that stands for this icon, if any. */
+    private fun symbolOf(key: String, style: IconStyle): Symbol? = when (style.symbol) {
+        null -> if (look.symbols) Symbol.of(key) else null
+        IconStyle.ORIGINAL -> null
+        else -> Symbol.named(style.symbol)
+    }
+
+    private fun dress(key: String, style: IconStyle, original: () -> Logo?): Logo? = symbolOf(key, style)?.let { symbol ->
+        val (ground, ink) = symbolColors(symbol, look.symbolLook, scheme)
+        Logo.ofSymbol(drawSymbol(symbol, iconSize), ground, ink)
+    } ?: original()
+
+    private var drawing: Job? = null
+
+    /** Draws WorkspaceHub's own icons again after their colors or the time changed: all of them, or [only] one kind. */
+    fun redrawSymbols(only: Symbol? = null) {
+        // A full redraw that is still going covers the clock too.
+        if (only != null && drawing?.isActive == true) return
+        drawing?.cancel()
+        drawing = viewModelScope.launch {
+            loading?.join()
+            val keys = (icons.keys + apps.orEmpty().map { it.key }).filter { key -> symbolOf(key, styleOf(key)).let { it != null && (only == null || it == only) } }.toSet()
+            if (keys.isEmpty()) return@launch
+            val fresh = withContext(Dispatchers.Default) { keys.associateWith { key -> styleOf(key).let { style -> dress(key, style) { null }?.at(style, iconSize)?.also { it.shade } } } }
+            for ((key, icon) in fresh) if (icon != null && key in icons) icons[key] = icon
+            apps = apps?.map { app -> fresh[app.key]?.let { app.copy(icon = it) } ?: app }
+        }
+    }
+
+    /** An icon as it was before any color or zoom. Null if it is gone. For [EVERY_APP] it is that of an app to show as an example. */
+    suspend fun logo(key: String, style: IconStyle = styleOf(key)): Logo? = withContext(Dispatchers.IO) {
+        if (key == EVERY_APP) ((tiles.slots.firstNotNullOfOrNull { (it as? Tile.App)?.key }) ?: apps?.firstOrNull()?.key)?.let(installed::logo)
+        else if (!key.startsWith("file:")) dress(key, style) { installed.logo(key) } else BitmapFactory.decodeFile(File(pictures, key.removePrefix("file:")).path)?.let(Logo::ofPicture)
     }
 
     /** Changes an icon everywhere it is shown. */
     fun setStyle(key: String, style: IconStyle) {
         keepStyle(key, style)
+        if (key == EVERY_APP) return reload()
         viewModelScope.launch {
-            val icon = logo(key)?.let { withContext(Dispatchers.Default) { it.at(style, iconSize).also { icon -> icon.shade } } } ?: return@launch
+            val icon = logo(key, style)?.let { withContext(Dispatchers.Default) { it.at(style, iconSize).also { icon -> icon.shade } } } ?: return@launch
             if (key in icons) icons[key] = icon
             apps = apps?.map { if (it.key == key) it.copy(icon = icon) else it }
         }
     }
+
+    /** Gives other apps the same background and zoom. Which drawing each shows stays its own. */
+    fun copyStyle(style: IconStyle, to: Set<String>) = to.forEach { setStyle(it, style.copy(symbol = styleOf(it).symbol)) }
 
     /** The way a swipe just turned the page: 1 when the next one comes from the right, -1 from the left. */
     var turn by mutableStateOf<Int?>(null)
@@ -190,7 +243,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val genres = mutableStateMapOf<String, Genre>().also { all ->
         for ((key, name) in prefs.all) if (key.startsWith("genre.")) Genre.entries.find { it.name == name }?.let { all[key.removePrefix("genre.")] = it }
     }
-    var panel by mutableStateOf<Panel>(Panel.Home)
+    var panel by mutableStateOf(readPlace())
+    /** Whether the page just changed behind an app that is opening, so nobody should see it move. */
+    var instant by mutableStateOf(false)
+        private set
+    /** Whether something was opened from here and you haven't come back from it yet. */
+    private var away = panel != Panel.Home
     var choosing by mutableStateOf<Choosing?>(null)
     var placing by mutableStateOf<Placing?>(null)
     var painting by mutableStateOf(false)
@@ -253,7 +311,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         loading = viewModelScope.launch {
             loadIcons(refresh = true)
             withContext(Dispatchers.IO) {
-                installed.load(::styleOf) { list ->
+                installed.load({ key, original -> styleOf(key).let { style -> dress(key, style, original)?.let { it to style } } }) { list ->
                     ensureActive()
                     launch(Dispatchers.Main) {
                         // Keep icons already on screen while the new ones load.
@@ -369,6 +427,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         placing = null
         painting = false
         turn = null
+        instant = false
         panel = to
     }
 
@@ -380,6 +439,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         is Panel.UseWidget -> show(tabOf(from.spot))
         is Panel.Repository -> show(from.from)
         is Panel.EditIcon -> show(from.from)
+        Panel.Troubles -> show(Panel.Settings)
         is Panel.NameWorkspace -> show(from.id?.let { Panel.Grid(it) } ?: Panel.Home)
         else -> show(Panel.Home)
     }
@@ -502,12 +562,60 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         saveGrid(id, last.resized(grid(id).side))
     }
 
-    /** Opens something with [start], first bringing its workspace up behind it if it has one. */
+    /**
+     * Opens something with [start], first bringing its workspace up behind it if it has one. All apps stays where it is,
+     * unless Settings says otherwise.
+     */
     fun open(tile: Tile, start: () -> Boolean): Boolean {
         val before = panel
-        val workspace = workspaceOf(tile)
-        if (workspace != null) show(Panel.Grid(workspace.id)) else if (before == Panel.AllApps) show(Panel.Home)
-        return start().also { if (!it) panel = before }
+        val stays = before == Panel.AllApps && look.stay
+        if (look.autoWorkspace && tile is Tile.App && workspaceOf(tile) == null) saveWorkspaces(workspaces + Workspace(tileName(tile, apps).ifEmpty { "Workspace" }, tile))
+        val workspace = workspaceOf(tile).takeIf { look.behind }
+        val to = if (stays) before else if (workspace != null) Panel.Grid(workspace.id) else if (before == Panel.AllApps) Panel.Home else before
+        if (to != before) { show(to); instant = true }
+        val started = start()
+        if (!started) panel = before else if ((tile as? Tile.Link)?.project == null) left()
+        return started
+    }
+
+    /** Whether the page on show should still be there after an app is closed. */
+    private val staying get() = panel is Panel.Grid || look.stay && (panel == Panel.AllApps || panel == Panel.Projects || panel is Panel.Repository)
+
+    /**
+     * Something else is covering the launcher. This is also saved, since some phones end the launcher while another app is
+     * open, and it would forget where you were.
+     */
+    fun left() {
+        away = true
+        val place = when (val at = panel) { is Panel.Grid -> "grid ${at.id}"; Panel.AllApps -> "apps"; Panel.Projects, is Panel.Repository -> "projects"; else -> null }
+        prefs.edit().putString("place", place?.takeIf { staying }?.let { "${boots()} $it" }).apply()
+    }
+
+    /** You are back, so from now on the Home button means the home tab. */
+    fun back() {
+        if (!away && !prefs.contains("place")) return
+        away = false
+        prefs.edit().remove("place").apply()
+    }
+
+    /** The Home button was pressed. The first press after an app only closes that app; [hidden] is whether the launcher was out of sight. */
+    fun home(hidden: Boolean) {
+        val stays = (away || hidden) && staying
+        back()
+        if (!stays) show(Panel.Home)
+    }
+
+    private fun boots() = Settings.Global.getInt(getApplication<Application>().contentResolver, Settings.Global.BOOT_COUNT, 0)
+
+    /** Where you were when the launcher was ended behind an app. After the phone restarts it starts at home. */
+    private fun readPlace(): Panel {
+        val (boot, place) = prefs.getString("place", null)?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: return Panel.Home
+        return when {
+            boot != boots().toString() -> Panel.Home
+            place == "apps" -> Panel.AllApps
+            place == "projects" -> Panel.Projects
+            else -> place.removePrefix("grid ").let { id -> if (workspaces.any { it.id == id }) Panel.Grid(id) else Panel.Home }
+        }
     }
 
     fun openApp(key: String): Boolean = installed.open(key)

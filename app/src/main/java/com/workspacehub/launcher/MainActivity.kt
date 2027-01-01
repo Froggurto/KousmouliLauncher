@@ -22,13 +22,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private val model: LauncherViewModel by viewModels()
     private var isDefaultHome by mutableStateOf(true)
     private var wasAway = false
     private var asked = 0L
+    private val settled = Runnable { model.back() }
     private val askForHome = registerForActivityResult(StartActivityForResult()) {
         // After a few refusals Android says no by itself without showing anything.
         if (it.resultCode != RESULT_OK && SystemClock.elapsedRealtime() - asked < 700) chooseHomeApp()
@@ -44,11 +49,18 @@ class MainActivity : ComponentActivity() {
             WatchPhoneWallpaper { model.phoneTone = it }
             val tone = model.tone
             val light = model.light
-            val black = look.backdrop == Backdrop.Black
             LaunchedEffect(light) {
                 WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light }
             }
-            LauncherTheme(remember(tone, light, black) { tone?.scheme(light, black) ?: BlackScheme }, look.shine) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
+            val scheme = remember(tone, light, look.backdrop) { model.scheme }
+            LaunchedEffect(scheme) { model.redrawSymbols() }
+            val minute by currentMinute()
+            LaunchedEffect(minute) { model.redrawSymbols(Symbol.Clock) }
+            // Shows the watchdog that animations still run.
+            LaunchedEffect(Unit) {
+                repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { withFrameNanos { }; Watchdog.pulse.page = SystemClock.uptimeMillis(); delay(1_000) } }
+            }
+            LauncherTheme(scheme, look.shine) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
         }
     }
 
@@ -61,9 +73,18 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         wasAway = false
+        Watchdog.pulse.begin(SystemClock.uptimeMillis())
+        // Coming back by pressing Home says so just before or after this. Any other way counts once it has had time to.
+        window.decorView.postDelayed(settled, 600)
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         isDefaultHome = packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)
             ?.activityInfo?.packageName == packageName
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Watchdog.pulse.end()
+        window.decorView.removeCallbacks(settled)
     }
 
     override fun onStop() {
@@ -72,16 +93,16 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The Home button was pressed. Coming back from an app lands on the workspace it was opened from or that waits behind it;
-     * pressing again, or from anywhere else, goes to the home tab.
+     * The Home button was pressed. Coming back from an app lands on the page it was opened from or the workspace behind it;
+     * pressing again goes to the home tab.
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val waiting = model.panel is Panel.Grid
-        if (!(wasAway && waiting)) model.show(Panel.Home)
+        model.home(wasAway)
     }
 
     private fun open(tile: Tile) {
+        window.decorView.removeCallbacks(settled)
         val opened = model.open(tile) {
             when (tile) {
                 is Tile.App -> model.openApp(tile.key)

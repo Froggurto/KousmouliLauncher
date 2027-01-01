@@ -17,9 +17,9 @@ import java.util.Locale
 @Immutable
 data class AppEntry(val key: String, val label: String, val icon: HexIcon? = null, val genre: Genre = Genre.Other)
 
-/** An icon redrawn as a square that fills a hexagon edge to edge, its main color, and the color along its sides. */
+/** An icon redrawn as a square that fills a hexagon edge to edge, its main color, and the color along its sides: on average, and at each point of the outline. */
 @Immutable
-class HexIcon(val bitmap: Bitmap, val color: Color, val edge: Color = color) {
+class HexIcon(val bitmap: Bitmap, val color: Color, val edge: Color = color, val rims: List<Color> = emptyList()) {
     /** The color group it is sorted under. */
     val shade by lazy { mainShade(bitmap) }
 }
@@ -72,8 +72,8 @@ class InstalledApps(private val context: Context) {
     private val user = Process.myUserHandle()
     private val density = context.resources.displayMetrics.density
 
-    /** Calls [emit] with names first so the list appears at once, then again with icons, each in its own [style]. */
-    fun load(style: (String) -> IconStyle, emit: (List<AppEntry>) -> Unit) {
+    /** Calls [emit] with names first so the list appears at once, then again with icons, each [dress]ed in its own style. */
+    fun load(dress: (key: String, original: () -> Logo?) -> Pair<Logo, IconStyle>?, emit: (List<AppEntry>) -> Unit) {
         val collator = Collator.getInstance()
         val found = service.getActivityList(null, user)
             .filter { it.componentName.packageName != context.packageName }
@@ -81,7 +81,9 @@ class InstalledApps(private val context: Context) {
             .sortedWith { a, b -> collator.compare(a.second.label, b.second.label) }
         emit(found.map { it.second })
         val size = (LIST_ICON_DP * density).toInt()
-        emit(found.map { (info, app) -> app.copy(icon = runCatching { hexIcon(info.getIcon(DisplayMetrics.DENSITY_XXHIGH), size, style(app.key)).also { it.shade } }.getOrNull()) })
+        emit(found.map { (info, app) -> app.copy(icon = runCatching {
+            dress(app.key) { Logo.of(info.getIcon(DisplayMetrics.DENSITY_XXHIGH), size) }?.let { (logo, style) -> logo.at(style, size).also { it.shade } }
+        }.getOrNull()) })
     }
 
     @Suppress("DEPRECATION") // Older games only set this flag.

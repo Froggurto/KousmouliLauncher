@@ -18,6 +18,7 @@
     </queries>
 
     <application
+        android:name=".HubApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -40,5 +41,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- Offers a way out of a freeze, from a process that isn't frozen. -->
+        <activity
+            android:name=".RescueActivity"
+            android:exported="false"
+            android:process=":rescue"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:theme="@style/Theme.WorkspaceHub.Rescue" />
     </application>
 </manifest>
