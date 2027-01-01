@@ -50,11 +50,10 @@ fun rememberInto(over: Cell?): Boolean {
 @Composable
 fun DropHint(carried: Carried?, into: Boolean, there: Tile?, apps: List<AppEntry>?) = Hint(carried != null) {
     val name = there?.let { tileName(it, apps) }
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+    Bubble {
         Text(
             when { carried == null || carried.over == null -> "Let go to put it back"; carried.over == carried.from -> "Drag it to another hexagon"; carried.widget != null || there == null -> "Let go to put it here"
                 into && there is Tile.Folder -> "Let go to put it in $name"; into -> "Let go to make a folder with $name"; else -> "Let go to trade places with $name" },
-            Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
         )
     }
 }

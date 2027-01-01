@@ -277,17 +277,13 @@ fun PhoneWidgetList(widgets: PhoneWidgets, onPick: (PhoneWidget) -> Unit, onBack
     val shown = all.orEmpty().filter { it.app.contains(query.trim(), true) || it.title.contains(query.trim(), true) }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TitleRow("Widgets from your apps", "Back", onBack)
-        TextField(
-            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), placeholder = { Text("Search widgets") }, singleLine = true, shape = CircleShape,
-            leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
-            colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-        )
+        SearchField(query, { query = it }, "Search widgets", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for ((app, list) in shown.groupBy { it.app }) {
                 item(key = "app $app") { Text(app, Modifier.padding(start = 8.dp, top = 14.dp), colors.primary, style = MaterialTheme.typography.titleSmall) }
                 items(list, key = { it.info.provider.flattenToString() + it.info.profile }) { widget ->
                     val picture by produceState<Bitmap?>(null, widget) { value = withContext(Dispatchers.IO) { widgets.preview(widget) } }
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainer).clickable(role = Role.Button) { onPick(widget) }.padding(14.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clip(LongHex(most = 20.dp)).background(colors.surfaceContainer).clickable(role = Role.Button) { onPick(widget) }.padding(14.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                         Box(Modifier.size(96.dp, 76.dp), Alignment.Center) { picture?.let { Image(remember(it) { it.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } }
                         Column(Modifier.weight(1f).heightIn(min = 56.dp), Arrangement.Center) {
                             Text(widget.title, style = MaterialTheme.typography.bodyLarge)
@@ -306,18 +302,18 @@ fun PhoneWidgetList(widgets: PhoneWidgets, onPick: (PhoneWidget) -> Unit, onBack
 fun WidgetOffer(app: String, name: String, widgets: PhoneWidgets, onPick: (PhoneWidget) -> Unit, onClose: () -> Unit) {
     val all by produceState(emptyList<PhoneWidget>(), app) { value = withContext(Dispatchers.IO) { runCatching { widgets.all().filter { it.info.provider.packageName == app } }.getOrDefault(emptyList()) } }
     val colors = MaterialTheme.colorScheme
-    RisingBar(all.takeIf { it.isNotEmpty() }, Modifier.fillMaxWidth()) { list -> androidx.compose.material3.Surface(color = colors.surfaceContainerLow, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+    RisingBar(all.takeIf { it.isNotEmpty() }, Modifier.fillMaxWidth()) { list -> androidx.compose.material3.Surface(color = colors.surfaceContainerLow, shape = LongHex(most = 26.dp)) {
         Column(Modifier.navigationBarsPadding().padding(vertical = 12.dp)) {
             Row(Modifier.padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Put $name's widgets around it", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                androidx.compose.material3.TextButton(onClose) { Text("Done") }
+                WordButton(onClose) { Text("Done") }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(10.dp)) {
                 for (widget in list) androidx.compose.runtime.key(widget.info.provider) {
                     val picture by produceState<Bitmap?>(null, widget) { value = withContext(Dispatchers.IO) { widgets.preview(widget) } }
-                    Column(Modifier.width(150.dp).clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainerHigh).clickable(role = Role.Button) { onPick(widget) }.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                    Column(Modifier.width(150.dp).clip(LongHex(most = 20.dp)).background(colors.surfaceContainerHigh).clickable(role = Role.Button) { onPick(widget) }.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
                         Box(Modifier.height(92.dp).fillMaxWidth(), Alignment.Center) { picture?.let { Image(remember(it) { it.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } }
-                        Text(widget.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                        FitText(widget.title, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }

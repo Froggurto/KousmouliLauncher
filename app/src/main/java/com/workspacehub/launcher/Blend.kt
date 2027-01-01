@@ -212,6 +212,19 @@ fun ColorScheme.over(ground: Blend, behind: Color = Color.Black): ColorScheme {
     )
 }
 
+/** What is different about a palette from how it came. */
+data class PaletteEdit(val added: List<Blend> = emptyList(), val removed: Set<Blend> = emptySet()) {
+    fun on(palette: Palette) = palette.copy(colors = palette.colors.filter { it.second !in removed } + added.mapIndexed { i, blend -> "${shadeOf(blend.first).name}, added to ${palette.name} ${i + 1}" to blend })
+    fun toJson(): JSONObject = JSONObject().put("added", JSONArray(added.map { it.toString() })).put("removed", JSONArray(removed.map { it.toString() }))
+
+    companion object {
+        fun fromJson(json: JSONObject): PaletteEdit {
+            fun list(key: String) = json.optJSONArray(key)?.let { all -> (0 until all.length()).mapNotNull { Blend.read(all.optString(it)) } }.orEmpty()
+            return PaletteEdit(list("added"), list("removed").toSet())
+        }
+    }
+}
+
 /** Colors and gradients you used lately, and the ones you saved under a name. */
 class Swatches(private val prefs: SharedPreferences) {
     var recent by mutableStateOf(readRecent())
@@ -250,8 +263,42 @@ class Swatches(private val prefs: SharedPreferences) {
         if (palette != null || open == old) show(palette?.name)
     }
 
+    /** What you changed about the palettes that come with Kousmouli, by name. */
+    var edits by mutableStateOf(readEdits())
+        private set
+    /** Those palettes the way you made them. */
+    val built get() = Palette.all.map { palette -> edits[palette.name]?.on(palette) ?: palette }
+
+    private fun keepEdits(to: Map<String, PaletteEdit>) {
+        edits = to.filterValues { it != PaletteEdit() }
+        prefs.edit().putString("swatches.edits", JSONObject().also { all -> for ((name, edit) in edits) all.put(name, edit.toJson()) }.toString()).apply()
+    }
+
+    /** Gives a palette that comes with Kousmouli exactly these colors. */
+    fun rework(name: String, colors: List<Blend>) {
+        val base = Palette.all.find { it.name == name }?.colors?.map { it.second } ?: return
+        keepEdits(edits + (name to PaletteEdit(colors.distinct() - base.toSet(), base.toSet() - colors.toSet())))
+    }
+
+    /** Puts a color into any palette, or takes it out. */
+    fun add(name: String, color: Blend) = recolor(name) { if (color in it) it else it + color }
+    fun take(name: String, color: Blend) = recolor(name) { it - color }
+    private fun recolor(name: String, change: (List<Blend>) -> List<Blend>) {
+        val own = palettes.find { it.name == name }
+        if (own != null) { val to = change(own.colors.map { it.second }); if (to.isNotEmpty()) put(Palette.of(name, to), name) }
+        else built.find { it.name == name }?.let { rework(name, change(it.colors.map { one -> one.second })) }
+    }
+
+    /** Brings back the colors it came with, and leaves those you added. */
+    fun restoreBase(name: String) = keepEdits(edits + (name to (edits[name] ?: PaletteEdit()).copy(removed = emptySet())))
+    /** Takes out the colors you added, and leaves what it came with. */
+    fun dropAdded(name: String) = keepEdits(edits + (name to (edits[name] ?: PaletteEdit()).copy(added = emptyList())))
+
+    private fun readEdits(): Map<String, PaletteEdit> = runCatching { JSONObject(prefs.getString("swatches.edits", null)!!).let { json -> json.keys().asSequence().associateWith { PaletteEdit.fromJson(json.getJSONObject(it)) } } }.getOrDefault(emptyMap())
+
     /** Takes all of it from the saved settings again. */
     fun readAgain() {
+        edits = readEdits()
         recent = readRecent()
         saved = readSaved()
         palettes = readPalettes()

@@ -80,27 +80,21 @@ fun AllApps(
         val plate = MaterialTheme.colorScheme.bar(backdrop)
         Column(Modifier.statusBarsPadding()) {
             // Nothing but the background behind these, so each has its own backing over a picture.
-            Row(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 8.dp).background(if (backdrop) plate else Color.Transparent, CircleShape).padding(end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClose) { Icon(painterResource(R.drawable.ic_back), "Back to home") }
+            Row(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 8.dp).background(if (backdrop) plate else Color.Transparent, PillShape).padding(end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                HexIconButton(onClose) { Icon(painterResource(R.drawable.ic_back), "Back to home") }
                 Text("All apps", style = MaterialTheme.typography.titleLarge)
             }
-            TextField(
-                query, { query = it }, Modifier.focusRequester(focus).fillMaxWidth().padding(horizontal = 16.dp),
-                placeholder = { Text("Search apps") },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") } },
-                singleLine = true, shape = CircleShape,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { if (query.isNotBlank()) results.firstOrNull()?.let(onOpen) }),
-                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+            SearchField(
+                query, { query = it }, "Search apps", Modifier.focusRequester(focus).fillMaxWidth().padding(horizontal = 16.dp), KeyboardOptions(imeAction = ImeAction.Go),
+                KeyboardActions(onGo = { if (query.isNotBlank()) results.firstOrNull()?.let(onOpen) }),
             )
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-                for (option in AppSort.entries) Chip(option == sort, { onSort(option) }, { Text(option.title, maxLines = 1) }, Modifier.weight(1f), idle = if (backdrop) plate else Color.Transparent)
-            }
+            Together { Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+                for (option in AppSort.entries) Chip(option == sort, { onSort(option) }, { Text(option.title) }, Modifier.weight(1f), idle = if (backdrop) plate else Color.Transparent)
+            } }
         }
         if (results.isEmpty()) return@Column Text(
             if (apps == null) "Reading your apps…" else if (query.isBlank()) "No apps found on this phone." else "No app matches “${query.trim()}”.",
-            Modifier.padding(24.dp).background(MaterialTheme.colorScheme.bar(backdrop), CircleShape).padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant,
+            Modifier.padding(24.dp).background(MaterialTheme.colorScheme.bar(backdrop), PillShape).padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant,
         )
         val disk = look.disk
         val room = Modifier.weight(1f).fillMaxWidth().padding(start = disk.sides.dp, end = disk.sides.dp, top = disk.top.dp, bottom = disk.bottom.dp)
@@ -123,7 +117,7 @@ fun AllApps(
             }
         }
         DiskView(
-            disks, { folders[it] ?: byKey[it]?.let { app -> Tile.App(app.key) } }, { folders[it]?.name ?: byKey[it]?.label.orEmpty() }, own, if (disk.hub) hubIcon(disk.hubIcon, look.duo) else null, hubName,
+            disks, { folders[it] ?: byKey[it]?.let { app -> Tile.App(app.key) } }, { folders[it]?.name ?: byKey[it]?.label.orEmpty() }, own, if (disk.hub) hubIcon(disk.hubIcon, look.duo, Where.Apps) else null, hubName,
             look.showApps, if (disk.view == AppsView.Folders && !asked) disk.copy(names = true) else disk, look.slideApps, look.swipe, backdrop,
             { key -> folders[key]?.let { opened = it } ?: byKey[key]?.let(onOpen) }, { key, at -> byKey[key]?.let { onMenu(it, at) } ?: folders[key]?.let { opened = it } },
             onHub, onHubHold, room, morph = asked, onSwipe = onSwipe, snap = look.snap,
@@ -134,13 +128,18 @@ fun AllApps(
 
 /** A drawing from the library as the middle hexagon, in the color chosen for that. */
 @Composable
-internal fun hubIcon(name: String, duo: Boolean): HexIcon? {
+internal fun hubIcon(usual: String, duo: Boolean, where: Where): HexIcon? {
     val skin = LocalSkin.current
     val scheme = MaterialTheme.colorScheme
-    return remember(name, duo, skin.hub, skin.symbols, skin.symbolLook, skin.theme, skin.draw, skin.line, scheme.primary, scheme.surface) {
+    val style = hexStyle(Kind.Hub, where)
+    val name = style.icon ?: usual
+    iconKeyIn(name)?.let { key -> return LocalFaces.current[key] }
+    return remember(name, duo, style, skin.hub, skin.symbols, skin.symbolLook, skin.theme, skin.draw, skin.line, scheme.primary, scheme.surface) {
         val glyph = Glyphs.find(name) ?: return@remember null
-        val (ground, ink) = symbolColors(glyph, skin.symbolLook, scheme, skin.theme, skin.hub ?: skin.symbols)
-        Logo.ofSymbol(drawGlyph(glyph, 192, skin.draw, skin.line), ground, ink).at(if (duo) IconStyle(duo = true).painted(Duo.OWN) else IconStyle(), 192)
+        val (ground, ink) = symbolColors(glyph, skin.symbolLook, scheme, skin.theme, style.fill ?: skin.hub ?: skin.symbols)
+        // Colors you chose for it count for more than the Kousmouli style.
+        val plain = !duo || style.fill != null || style.ink != null
+        Logo.ofSymbol(drawGlyph(glyph, 192, skin.draw, skin.line), ground, ink).at((if (plain) IconStyle().painted(style.ink) else IconStyle(duo = true).painted(Duo.OWN)).copy(zoom = style.size ?: 1f), 192)
     }
 }
 
@@ -347,15 +346,17 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
         }
     }
 
-/** A name on a pill, kept on screen. */
+/** A name on a long hexagon, kept on screen. It gets smaller before it is cut short. */
 fun DrawScope.label(colors: ColorScheme, measurer: TextMeasurer, font: FontFamily?, name: String, at: Offset, widest: Float, size: Float, edge: Color = Color.Transparent) {
-    val text = measurer.measure(
-        name, TextStyle(colors.onSurface, (size / density / fontScale).sp, FontWeight.Medium, fontFamily = font), TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = widest.toInt().coerceAtLeast(1)),
-    )
-    val box = Size(text.size.width + size, text.size.height + size * .4f)
+    fun style(by: Float) = TextStyle(colors.onSurface, (size * by / density / fontScale).sp, FontWeight.Medium, fontFamily = font)
+    val full = measurer.measure(name, style(1f), softWrap = false, maxLines = 1)
+    val text = if (full.size.width <= widest) full
+    else measurer.measure(name, style((widest / full.size.width).coerceAtLeast(.7f)), TextOverflow.Ellipsis, softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = widest.toInt().coerceAtLeast(1)))
+    val box = Size(text.size.width + size * 1.4f, text.size.height + size * .4f)
     val x = (at.x - box.width / 2).coerceIn(0f, maxOf(0f, this.size.width - box.width))
     val y = (at.y - box.height / 2).coerceIn(0f, maxOf(0f, this.size.height - box.height))
-    drawRoundRect(colors.surfaceContainer.copy(alpha = .92f), Offset(x, y), box, CornerRadius(box.height / 2))
-    if (edge.alpha > 0) drawRoundRect(edge, Offset(x, y), box, CornerRadius(box.height / 2), style = Stroke(1.5.dp.toPx()))
-    drawText(text, topLeft = Offset(x + size / 2, y + size * .2f))
+    val plate = longHex(box, box.height / 2, 1f, Feel.now.corner).apply { translate(Offset(x, y)) }
+    drawPath(plate, colors.surfaceContainer.copy(alpha = .92f))
+    if (edge.alpha > 0) drawPath(plate, edge, style = Stroke(1.5.dp.toPx()))
+    drawText(text, topLeft = Offset(x + size * .7f, y + size * .2f))
 }

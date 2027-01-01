@@ -84,16 +84,16 @@ fun IconPicker(choice: IconChoice, letter: String, offersSite: Boolean = false, 
         val glyph = choice.glyph
         if (glyph != null) Box(Modifier.size(84.dp).clipHex()) { GlyphBadge(glyph) } else HexBadge(icon, letter, choice.color, 84)
         Column(Modifier.padding(start = 12.dp)) {
-            if (offersSite) TextButton({ site?.let { load("No icon found on that site.") { fetchSiteIcon(it) } } }, enabled = site != null && !choice.busy) {
+            if (offersSite) WordButton({ site?.let { load("No icon found on that site.") { fetchSiteIcon(it) } } }, enabled = site != null && !choice.busy) {
                 Text(if (choice.busy) "Looking…" else "Use the site's icon")
             }
-            TextButton(cropper.pick, enabled = !choice.busy) { Text("Choose a picture") }
-            if (choice.picture != null || choice.oldName != null) TextButton({
+            WordButton(cropper.pick, enabled = !choice.busy) { Text("Choose a picture") }
+            if (choice.picture != null || choice.oldName != null) WordButton({
                 val from = choice.picture?.let { (choice.whole ?: it) to (choice.cut ?: Cut()) } ?: choice.oldName?.let(whole)
                 if (from != null) cropper.again(from.first, from.second) else note = "That picture couldn't be read."
             }) { Text("Crop it") }
-            TextButton({ picking = true }, enabled = !choice.busy) { Text("Choose an icon") }
-            if (icon != null || choice.glyph != null) TextButton({ choice.picture = null; choice.glyph = null; choice.keepsOld = false }) { Text("Use a letter instead") }
+            WordButton({ picking = true }, enabled = !choice.busy) { Text("Choose an icon") }
+            if (icon != null || choice.glyph != null) WordButton({ choice.picture = null; choice.glyph = null; choice.keepsOld = false }) { Text("Use a letter instead") }
         }
     }
     note?.let { Text(it, color = MaterialTheme.colorScheme.error) }

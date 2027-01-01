@@ -147,10 +147,10 @@ fun CropDialog(picture: Bitmap, frame: Frame, old: Cut = Cut(), onClose: () -> U
                     Chip(false, { cut = cut.copy(x = 0f, y = 0f, zoom = whole(soft, frame, cut.turn)) }, { Text("Fit all of it") })
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    TextButton({ cut = Cut() }, enabled = cut != Cut()) { Text("Start over") }
+                    WordButton({ cut = Cut() }, enabled = cut != Cut()) { Text("Start over") }
                     Spacer(Modifier.weight(1f))
                     // Best for a logo with clear corners, which then fits itself and keeps its other options.
-                    if (onWhole != null) TextButton(onWhole) { Text("Don't crop") }
+                    if (onWhole != null) WordButton(onWhole) { Text("Don't crop") }
                     MainButton({ onDone(cut) }) { Text("Done") }
                 }
             }

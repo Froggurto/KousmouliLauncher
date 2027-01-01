@@ -428,8 +428,8 @@ fun DiskView(
     for (seat in act.disk.seats) key(seat.key) { Spoken(name(seat.key), restOf(act.disk, seat), { onOpen(seat.key) }) { onMenu(seat.key, boxOf(seat.key)) } }
 
     val ground = colors.bar(backdrop)
-    if (act.disk.title.isNotEmpty()) Text(
-        act.disk.title, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).background(ground, CircleShape).padding(horizontal = 14.dp, vertical = 4.dp), colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
+    if (act.disk.title.isNotEmpty()) FitText(
+        act.disk.title, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).background(ground, PillShape).padding(horizontal = 14.dp, vertical = 4.dp), colors.onSurface, style = MaterialTheme.typography.labelLarge,
     )
     // One dot for each disk, which is also a way to get there.
     if (many) Column(Modifier.align(Alignment.CenterEnd).width(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {

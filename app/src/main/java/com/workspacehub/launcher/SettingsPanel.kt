@@ -62,7 +62,7 @@ enum class SettingsPart(val title: String, val about: String, val glyph: String,
     Help("Help", "Freezes, the crash log and version", "tools", 0xFF35A9C9),
 }
 
-val CardShape = RoundedCornerShape(22.dp)
+val CardShape = LongHex(most = 22.dp)
 
 /** One thing that can be set. [words] are other words to find it by. */
 private class Setting(val part: SettingsPart, val group: String, val title: String, val words: String, val content: @Composable () -> Unit) {
@@ -92,12 +92,7 @@ fun SettingsPanel(
     var query by kept("settings search", "")
     Column(Modifier.fillMaxSize().verticalScroll(keptScroll("settings")).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
         Text("Settings", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.headlineMedium)
-        TextField(
-            query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Search settings") }, singleLine = true, shape = CircleShape,
-            leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
-            trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") } },
-            colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-        )
+        SearchField(query, { query = it }, "Search settings", Modifier.fillMaxWidth())
         if (query.isNotBlank()) {
             val found = all.filter { it.matches(query) }
             if (found.isEmpty()) Text("No setting matches “${query.trim()}”.", Modifier.padding(8.dp), colors.onSurfaceVariant)
@@ -128,7 +123,7 @@ private fun Group(name: String, content: @Composable ColumnScope.() -> Unit) {
 private fun Card(content: @Composable ColumnScope.() -> Unit) = Tab(content = content)
 
 @Composable
-private fun Samples(icons: List<HexIcon>, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) { for (icon in icons.take(8)) HexBadge(icon, "", icon.color, 56) }
+private fun Samples(icons: List<HexIcon>, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) { for (icon in icons.take(8)) HexBlock(icon, 62.dp) }
 
 /** Settings that are a few lines of their own, rather than one switch. */
 @Composable
@@ -154,7 +149,7 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
     picked?.let { (now, then) -> AppsDialog(apps, now, "Save", { picked = null }, least = 0) { picked = null; then(it) } }
     @Composable fun Only(only: Set<String>?, then: (Set<String>?) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
         Text(if (only == null) "All apps" else "${only.size} of ${apps.size} apps", Modifier.weight(1f), quiet, style = MaterialTheme.typography.bodyMedium)
-        TextButton({ choosing = only to then }) { Text("Choose which") }
+        WordButton({ choosing = only to then }) { Text("Choose which") }
     }
     val parts = SettingsPart.entries.associateWith { part -> ArrayList<Setting>() }
     fun add(part: SettingsPart, group: String, title: String, words: String = "", content: @Composable () -> Unit) { parts[part]!! += Setting(part, group, title, words, content) }
@@ -162,13 +157,14 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
     add(SettingsPart.Look, "Colors and font", "Theme and colors", "gradient vibrancy menu buttons pages dark black saved mix") { Link("Theme and colors", "One color or gradient for everything, or a different one for each part.", "palette", 0xFF7A63E8, onClick = actions.theme) }
     add(SettingsPart.Look, "Colors and font", "Palettes", "colors share import install glass gradients recent saved") { Link("Palettes", "Which colors are on offer, and palettes from other people.", "color-swatch", 0xFF2FA866, onClick = actions.palettes) }
     add(SettingsPart.Look, "Colors and font", "Font", "text size letters writing") { Link("Font", "The font and size of everything Kousmouli writes.", "writing", 0xFFD99A26, onClick = actions.font) }
+    if (actions.model != null) add(SettingsPart.Look, "Colors and font", "Buttons and windows", "hexagon button shape edge style pop-up dialog menu switch slider text size fit wrap copy paste icon") { Link("Buttons and windows", "The color, shape, icon and size of every button, list and window, for all screens or only one.", "hexagons", 0xFFE5774B) { actions.model.show(Panel.Style(null, null, Panel.Part(SettingsPart.Look))) } }
     add(SettingsPart.Look, "Background", "Background", "wallpaper picture black crop darken dim photo") {
         Block("Background") {
             Pick("Behind the hexagons", Backdrop.entries, look.backdrop, { it.title }) { option -> if (option == Backdrop.Picture && look.picture == null) cropper.pick() else onLook(look.copy(backdrop = option)) }
             unreadable?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (look.backdrop == Backdrop.Picture) Row {
-                TextButton(cropper.pick, contentPadding = PaddingValues(0.dp)) { Text("Choose another picture") }
-                TextButton({ look.picture?.let(whole)?.let { cropper.again(it.first, it.second) } }, Modifier.padding(start = 16.dp)) { Text("Crop it") }
+                WordButton(cropper.pick) { Text("Choose another picture") }
+                WordButton({ look.picture?.let(whole)?.let { cropper.again(it.first, it.second) } }, Modifier.padding(start = 16.dp)) { Text("Crop it") }
             }
             if (look.backdrop == Backdrop.Black && look.theme == null) Chip(look.tint, { onLook(look.copy(tint = !look.tint)) }, { Text("Color the menus like the phone's wallpaper") })
             if (look.backdrop != Backdrop.Black) {
@@ -178,7 +174,11 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
     }
 
     add(SettingsPart.Icons, "Kousmouli style", "Kousmouli style for all icons", "theme black gradient matte one tap") {
-        Toggle("Kousmouli style for all icons", "Every logo in two shades on matte black, over anything you changed. Locked icons stay as they are. Turning it off brings all of yours back.", look.duo, 20.dp) { onLook(look.copy(duo = it)) }
+        // The same choices as for a single icon.
+        DuoChoice(
+            look.duo, "Kousmouli style for all icons", "Every logo in two shades on matte black, over anything you changed. Locked icons stay as they are. Turning it off brings all of yours back.", look.duoPaint, null, null, look.duoZoom, 20.dp,
+            { onLook(look.copy(duoPaint = it)) }, { onLook(look.copy(duoZoom = it)) },
+        ) { onLook(look.copy(duo = it)) }
     }
     if (look.duo && actions.model != null) add(SettingsPart.Icons, "Kousmouli style", "Shuffle colors", "random other") {
         Block("Shuffle colors", "For basic apps and logos that are only white, gray or black.") { SideButton(actions.model::shuffle) { Text("Shuffle") } }
@@ -242,6 +242,8 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
         measure("Movement", "Wobble", "jelly bounce spring rock", wobble, Feel.WOBBLE, Steps.wobble, "How long it rocks after you let go.") { copy(wobble = it) }
         measure("Movement", "Speed of pages and menus", "animation fast slow instant", speed, Feel.SPEED, Steps.speed) { copy(speed = it) }
     }
+
+    add(SettingsPart.Feel, "Shape", "Shading and light", "3d side dark depth shadow rim direction sun") { Block("Shading and light", "For every hexagon, buttons too.") { Shading(look, onLook) } }
 
     add(SettingsPart.Feel, "Under your finger", "Bring the app under your finger to the middle", "snap center follow hover") { Toggle("Bring the app under your finger to the middle", "When your finger rests on it for a moment while sliding. It works with Slide to open on or off: when that is off, the app stays in the middle until you tap it.", look.snap, 20.dp) { onLook(look.copy(snap = it)) } }
 
@@ -310,6 +312,14 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
     add(SettingsPart.Home, "Gestures on the home tab", "How easily a swipe counts", "sensitivity trigger smooth swipe light") {
         Block("How easily a swipe counts", "On the home tab and in All apps.") { Measure("Swipe", look.swipe, Look.SWIPE, Steps.swipe, "How easily a swipe counts") { onLook(look.copy(swipe = (it * 10).roundToInt() / 10f)) } }
     }
+    add(SettingsPart.Home, "Gestures on the home tab", "How the hexagons follow your finger", "move still scroll drag up down left right line point disk") {
+        Block("How the hexagons follow your finger", "They stay where they are while you swipe. A swipe still does what you chose for it.") {
+            Measure("Going up, they move once your finger is this far above them", look.dragLine, Look.DRAG_LINE, Steps.line2, "Where they start to move up", { "${it.roundToInt()} dp" }) { onLook(look.copy(dragLine = (it / 4).roundToInt() * 4f)) }
+            Toggle("Follow sideways too", "As they did before.", look.dragSide, 0.dp) { onLook(look.copy(dragSide = it)) }
+            Toggle("Follow downward too", "Otherwise they only fade.", look.dragDown, 0.dp) { onLook(look.copy(dragDown = it)) }
+        }
+    }
+    if (model != null) add(SettingsPart.Home, "Instead of Android's", "Shade and navigation", "back home recents buttons bar floating notification quick settings override accessibility permission test") { Link("Shade and navigation", "Kousmouli's own back, home and recents, and whether a shade of its own could work.", "adjustments", 0xFF35A9C9) { model.show(Panel.Nav) } }
     add(SettingsPart.Home, "Gestures on the home tab", "Slide to open on the home tab", "let go release press tap hold folder") { Toggle("Slide to open on the home tab", "Rest your finger a moment, slide to a hexagon and let go. Off means only a tap opens. Letting go on empty space never opens anything. Also for folders and centered workspaces.", look.slideHome, 20.dp) { onLook(look.copy(slideHome = it)) } }
 
     /** How a group of hexagons comes in. */
@@ -370,22 +380,39 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
         Toggle("Start close to the middle", "Then back away while the apps roll out.", disk.zoom, 20.dp) { disk { copy(zoom = it) } }
         if (disk.zoom) Box(Modifier.padding(horizontal = 20.dp)) { Measure("Backing away takes", disk.zoomTime, DiskLook.ZOOM, Steps.most, shown = { "${tenths(it / 1000)} s" }) { disk { copy(zoomTime = (it / 100).roundToInt() * 100f) } } }
     }
+    /** The icon and colors of a middle hexagon, and the way to the rest of its look. */
+    @Composable fun HubLook(where: Where) {
+        val key = HexStyles.key(where, Kind.Hub)
+        val own = look.styles[key] ?: HexStyle()
+        fun set(to: HexStyle) = onLook(look.copy(styles = if (to == HexStyle()) look.styles - key else look.styles + (key to to)))
+        IconSource(own.icon, disk.hubIcon, apps, "The usual one") { set(own.copy(icon = it)) }
+        BlendChoice(own.fill, LocalSkin.current.run { hub ?: symbols ?: theme }, null, "Middle: ", "Color", "The usual") { set(own.copy(fill = it)) }
+        BlendChoice(own.ink, Blend((own.fill ?: LocalSkin.current.theme).ink), null, "Drawing: ", "Color of the drawing", "The usual") { set(own.copy(ink = it)) }
+        Measure("Zoom", own.size ?: 1f, HexStyle.SIZE, Steps.content) { set(own.copy(size = ((it * 20).roundToInt() / 20f).takeIf { it != 1f })) }
+        Text("With “Nothing” for both it is only decoration.", color = quiet, style = MaterialTheme.typography.bodyMedium)
+    }
+    add(SettingsPart.Disks, "Projects", "Middle hexagon of Projects", "hub center button home decoration icon hold tap github") {
+        Toggle("Show the middle hexagon", "The one in the middle of your projects.", look.projectHub, 20.dp) { onLook(look.copy(projectHub = it)) }
+        if (look.projectHub) Block("What the middle of Projects does") {
+            val deeds = listOf<Deed?>(null) + Deed.all.filter { it.id != "projects" } + model?.workspaces.orEmpty().map { Deed("grid/${it.id}", it.name) }
+            var forHold by remember { mutableStateOf<Boolean?>(null) }
+            @Composable fun One(title: String, now: String?, hold: Boolean, set: (String?) -> Unit) = Pick(title, deeds, deeds.find { it?.id == now }, { it?.title ?: "Same as in All apps" }, none = if (now == null) "Same as in All apps" else apps.find { now == "app:${it.key}" }?.let { "Open ${it.label}" } ?: "Nothing", more = "Open an app…" to { forHold = hold }) { set(it?.id) }
+            One("When you tap it", look.projectTap, false) { onLook(look.copy(projectTap = it)) }
+            One("When you hold it", look.projectHold, true) { onLook(look.copy(projectHold = it)) }
+            HubLook(Where.Projects)
+            forHold?.let { hold -> AppPick(apps, { forHold = null }) { forHold = null; onLook(if (hold) look.copy(projectHold = "app:${it.key}") else look.copy(projectTap = "app:${it.key}")) } }
+        }
+    }
     add(SettingsPart.Disks, "Middle hexagon", "Middle hexagon of All apps", "hub center button home decoration icon hold tap") {
         Toggle("Show it", "The one that the others roll out of.", disk.hub, 20.dp) { disk { copy(hub = it) } }
         if (disk.hub) Block("What it does") {
             val deeds = Deed.all.filter { it.id != "apps" && it.id != "search" } + model?.workspaces.orEmpty().map { Deed("grid/${it.id}", it.name) }
             var forHold by remember { mutableStateOf<Boolean?>(null) }
-            var drawing by remember { mutableStateOf(false) }
             fun nameless(id: String) = apps.find { id == "app:${it.key}" }?.let { "Open ${it.label}" } ?: "Nothing"
             Pick("When you tap it", deeds, deeds.find { it.id == disk.hubTap }, { it.title }, none = nameless(disk.hubTap), more = "Open an app…" to { forHold = false }) { disk { copy(hubTap = it.id) } }
             Pick("When you hold it", deeds, deeds.find { it.id == disk.hubHold }, { it.title }, none = nameless(disk.hubHold), more = "Open an app…" to { forHold = true }) { disk { copy(hubHold = it.id) } }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(52.dp).clipHex()) { GlyphBadge(disk.hubIcon) }
-                TextButton({ drawing = true }, Modifier.padding(start = 12.dp)) { Text("Choose an icon") }
-            }
-            Text("Its color is in Look, Theme and colors, under “${Area.Hub.title}”. With “Nothing” for both it is only decoration.", color = quiet, style = MaterialTheme.typography.bodyMedium)
+            HubLook(Where.Apps)
             forHold?.let { hold -> AppPick(apps, { forHold = null }) { forHold = null; disk { if (hold) copy(hubHold = "app:${it.key}") else copy(hubTap = "app:${it.key}") } } }
-            if (drawing) GlyphPicker(disk.hubIcon, { drawing = false }) { drawing = false; disk { copy(hubIcon = it.key) } }
         }
     }
     add(SettingsPart.Disks, "Folders", "How folders open", "folder roll size speed animation") {
@@ -394,7 +421,7 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
             ShowChoice(look.showFolder, "in folders") { onLook(look.copy(showFolder = it)) }
         }
     }
-    add(SettingsPart.Home, "Hexagons", "Light rim on hexagons", "shine edge 3d white line") { Toggle("Light rim on hexagons", "A line of light along the edge of each hexagon." + if (look.duo) " The Kousmouli style has its own switch for it, which starts off." else "", look.rim, 20.dp) { onLook(if (look.duo) look.copy(duoRim = it) else look.copy(shine = it)) } }
+    add(SettingsPart.Home, "Hexagons", "Light rim on hexagons", "shine edge 3d white line") { Toggle("Light rim on hexagons", "A line of light along the edge of each hexagon." + if (look.duo) " This is the one for the Kousmouli style, which has its own." else "", look.rim, 20.dp) { onLook(if (look.duo) look.copy(duoRim = it) else look.copy(shine = it)) } }
     add(SettingsPart.Home, "Side menu", "Logo as the menu button", "three lines hamburger kousmouli") { Toggle("Logo as the menu button", "At the top left. Off brings back the three lines.", look.logoMenu, 20.dp) { onLook(look.copy(logoMenu = it)) } }
     add(SettingsPart.Disks, "Projects", "Hexagons in Projects", "github size round shape repositories") {
         Block("Hexagons in Projects", "They follow Shape and movement, and the layout and opening animation of All apps. These are only for them.") {
@@ -434,8 +461,8 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
 /** Chooses one of the ready-made feels. */
 @Composable
 fun FeelPick(look: Look, onLook: (Look) -> Unit) {
-    val now = Feeling.entries.find { it.feel == look.feel }
-    Pick("Feel", Feeling.entries, now, { it.title }) { onLook(look.copy(feel = it.feel)) }
+    val now = Feeling.entries.find { it.feel.copy(shade = look.feel.shade, light = look.feel.light) == look.feel }
+    Pick("Feel", Feeling.entries, now, { it.title }) { onLook(look.copy(feel = it.feel.copy(shade = look.feel.shade, light = look.feel.light))) }
     if (now != null) Text(now.about, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }
 
@@ -444,7 +471,7 @@ fun FeelPick(look: Look, onLook: (Look) -> Unit) {
 private fun Badge(glyph: String, color: Long) {
     val own = LocalSkin.current.badges
     val brush = own?.brush ?: Brush.linearGradient(listOf(lerp(Color(color), Color.White, .14f), lerp(Color(color), Color.Black, .2f)))
-    Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(brush), Alignment.Center) { Glyphs.find(glyph)?.let { GlyphIcon(it, 25.dp, own?.ink ?: Color.White) } }
+    Box(Modifier.size(42.dp).clip(HexShape).background(brush), Alignment.Center) { Glyphs.find(glyph)?.let { GlyphIcon(it, 25.dp, own?.ink ?: Color.White) } }
 }
 
 /** A row that leads somewhere. */

@@ -20,11 +20,13 @@ data class Feel(
     val wobble: Float = .8f,
     /** How fast pages and menus move, where 1 is normal. */
     val speed: Float = 1f,
+    /** How strongly the sides of blocks are shaded, and where the light comes from, in degrees clockwise from the top. */
+    val shade: Float = 1f, val light: Float = LIGHT,
 ) {
     /** How soon rocking dies down, as springs measure it. */
     val calm get() = (1 - .9f * wobble).coerceIn(.1f, 1f)
 
-    fun toMap(): Map<String, Any?> = mapOf("feel.size" to size, "feel.gap" to gap, "feel.corner" to corner, "feel.height" to height, "feel.lean" to lean, "feel.wobble" to wobble, "feel.speed" to speed)
+    fun toMap(): Map<String, Any?> = mapOf("feel.size" to size, "feel.gap" to gap, "feel.corner" to corner, "feel.height" to height, "feel.lean" to lean, "feel.wobble" to wobble, "feel.speed" to speed, "feel.shade" to shade, "feel.light" to light)
 
     companion object {
         val SIZE = .6f..1.1f
@@ -34,13 +36,17 @@ data class Feel(
         val LEAN = 0f..1.6f
         val WOBBLE = 0f..1f
         val SPEED = .5f..4f
+        val SHADE = 0f..2.2f
+        val TURN = 0f..359f
+        /** From the upper left. */
+        const val LIGHT = 311f
 
         /** The one in use. Kept here rather than passed around, since every hexagon depends on it. */
         var now by mutableStateOf(Feel())
 
         fun read(from: Map<String, *>) = Feel().let { base ->
             fun part(key: String, usual: Float, range: ClosedFloatingPointRange<Float>) = ((from["feel.$key"] as? Number)?.toFloat() ?: usual).takeIf { it.isFinite() }?.coerceIn(range) ?: usual
-            Feel(part("size", base.size, SIZE), part("gap", base.gap, GAP), part("corner", base.corner, CORNER), part("height", base.height, HEIGHT), part("lean", base.lean, LEAN), part("wobble", base.wobble, WOBBLE), part("speed", base.speed, SPEED))
+            Feel(part("size", base.size, SIZE), part("gap", base.gap, GAP), part("corner", base.corner, CORNER), part("height", base.height, HEIGHT), part("lean", base.lean, LEAN), part("wobble", base.wobble, WOBBLE), part("speed", base.speed, SPEED), part("shade", base.shade, SHADE), part("light", base.light, TURN))
         }
 
         /** How long something that usually takes [ms] should take now. */
@@ -67,6 +73,11 @@ object Steps {
     val height = listOf("Flat" to 0f, "Low" to .18f, "Normal" to .34f, "Tall" to .5f, "Towers" to .68f)
     val lean = listOf("Static" to 0f, "Gentle" to .45f, "Normal" to 1f, "Strong" to 1.5f)
     val wobble = listOf("None" to 0f, "A little" to .4f, "Wobbly" to .8f, "Jelly" to 1f)
+    val shade = listOf("None" to 0f, "Soft" to .6f, "Normal" to 1f, "Deep" to 1.5f, "Dramatic" to 2.1f)
+    val light = listOf("Above" to 0f, "Upper right" to 49f, "Right" to 90f, "Below" to 180f, "Left" to 270f, "Upper left" to 311f)
+    val tip = listOf("Box" to 0f, "Blunt" to .5f, "Hexagon" to 1f, "Long" to 1.5f)
+    val fit = listOf("Hardly" to .9f, "A little" to .8f, "Normal" to .65f, "Very small" to .45f)
+    val line2 = listOf("On the edge" to 0f, "Just above" to 24f, "Above" to 72f, "High" to 140f)
     val speed = listOf("Slow" to .6f, "Normal" to 1f, "Quick" to 1.8f, "Instant" to 4f)
     val zoom = listOf("Tiny" to .6f, "Small" to .8f, "Normal" to 1f, "Big" to 1.3f, "Huge" to 1.7f)
     val weight = listOf("Hairline" to -1f, "Thin" to -.5f, "As it is" to 0f, "Bold" to .5f, "Heavy" to 1f)

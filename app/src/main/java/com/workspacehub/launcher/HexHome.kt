@@ -139,6 +139,8 @@ fun HexHome(
         withFrameNanos { }
         if (onPage) { launch { travel.animateTo(Offset.Zero, spring(.72f, 320f)) }; faded.animateTo(0f, tween(Feel.ms(220))) }
     }
+    /** Where a finger on its way up starts to take the hexagons along. */
+    val line by rememberUpdatedState(middle.y + (slots.minOfOrNull { placeOf(it).y - radius * sizeOf(ringOf(it)) } ?: 0f) - with(density) { look.dragLine.dp.toPx() })
     fun swipe(way: Int) = gesture(if (way > 0) Gesture.Left else Gesture.Right)
     // The hexagons come in when the page does.
     val cue = remember(slots, look.showHome) { Cue(look.showHome, slots.map { homeCell(it).center }) }
@@ -388,7 +390,12 @@ fun HexHome(
                                 val to = setting.deed(if (across) (if (went.x < 0) Gesture.Left else Gesture.Right) else if (went.y < 0) Gesture.Up else Gesture.Down)
                                 val give = if (to == "none") .25f else 1f
                                 pulled = if (!across && to == "hide" && went.y > 0) (went.y / (height * PULL)).coerceIn(0f, 1f) else 0f
-                                val along = if (pulled > 0) Offset(0f, pulled * height * PULL) else if (across) Offset(follow(went.x * give, width), 0f) else Offset(0f, follow(went.y * give, height * .35f))
+                                // The disk stays where it is, except that it goes up with the finger once that is past the line above it.
+                                val along = when {
+                                    across -> if (setting.dragSide) Offset(follow(went.x * give, width), 0f) else Offset.Zero
+                                    went.y > 0 -> if (!setting.dragDown) Offset.Zero else Offset(0f, if (pulled > 0) pulled * height * PULL else follow(went.y * give, height * .35f))
+                                    else -> Offset(0f, follow(pastLine(down.position.y, last.y, line) * give, height))
+                                }
                                 // Pulling down lets them fade as far as you pull.
                                 val faint = if (pulled > 0) pulled * 1.1f else if (!across && went.y > 0 && to != "none") went.y / (150.dp.toPx() / setting.swipe) else 0f
                                 scope.launch { travel.snapTo(along) }
@@ -449,10 +456,10 @@ fun HexHome(
         Hint(choosing != null) { ChoosingHint(onCancel) }
         DropHint(carried, into, carried?.over?.let { slotOf(it) }?.let { tiles.slots[it] }, apps)
         Hint(hint && choosing == null) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) { Text("Hold a hexagon to add something", Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) }
+            Bubble { Text("Hold a hexagon to add something") }
         }
-        if (named != null && choosing == null && !hint) Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent) {
-            Text(tileName(named, apps), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+        if (named != null && choosing == null && !hint) Surface(shape = PillShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent) {
+            FitText(tileName(named, apps), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.titleMedium)
         }
     }
 
@@ -474,6 +481,9 @@ fun HexHome(
     PlacingBar(placing, Modifier.align(Alignment.BottomCenter), onCancel, onPlace)
 }
 
+/** How far something moves for a finger that came down at [from] and is now at [to], if only the way above [line] counts. Up is less than nothing. */
+fun pastLine(from: Float, to: Float, line: Float) = minOf(0f, to - minOf(from, line))
+
 /** The place of a home hexagon on a grid around the middle one: the inner six clockwise from the upper right, then each further ring from the top, and last the middle one itself. */
 fun homeCell(slot: Int): Cell = homeCells[slot]
 /** The home hexagon at a place, or null outside the rings. */
@@ -486,9 +496,7 @@ private val homeCells = (1..HOME_RINGS).flatMap(::ring) + Cell(0, 0)
 
 @Composable
 fun ChoosingHint(onCancel: () -> Unit) =
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-        Row(Modifier.padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Tap where it should go")
-            TextButton(onCancel) { Text("Cancel") }
-        }
+    Bubble {
+        Text("Tap where it should go")
+        WordButton(onCancel) { Text("Cancel") }
     }

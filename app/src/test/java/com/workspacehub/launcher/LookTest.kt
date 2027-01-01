@@ -471,7 +471,7 @@ class LookTest : PhoneTest() {
         shot("add-page")
         compose.onAllNodesWithText("Games").onFirst().performClick()
         compose.waitForIdle()
-        press("Choose an icon")
+        choose("Icon", "A drawing")
         compose.onNodeWithText("Search icons").performTextInput("controller")
         compose.waitForIdle()
         hexagon("Controller icon").performClick()
@@ -497,7 +497,7 @@ class LookTest : PhoneTest() {
     @Test fun `the icon library, for the picture`() {
         compose.runOnUiThread { model().show(Panel.NameWorkspace(null)) }
         compose.waitForIdle()
-        press("Choose an icon")
+        choose("Icon", "A drawing")
         shot("icon-library")
     }
 

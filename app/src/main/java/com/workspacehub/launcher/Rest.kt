@@ -91,10 +91,10 @@ class Veil(private val scope: CoroutineScope, hidden: Boolean) {
     fun drag(to: Float) { scope.launch { away.snapTo(to.coerceIn(0f, 1f)) } }
     fun settle(hidden: Boolean, speed: Float = 0f) { scope.launch { away.animateTo(if (hidden) 1f else 0f, spring(.9f, 210f), speed) } }
 
-    /** Everything that goes away: it follows the finger down while it fades, and comes back up the same way. */
-    fun Modifier.leaving() = graphicsLayer {
+    /** Everything that goes away: it follows the finger down while it fades, unless it only fades,, and comes back up the same way. */
+    fun Modifier.leaving(slides: Boolean = true) = graphicsLayer {
         val gone = away.value
-        translationY = gone * size.height * PULL
+        translationY = if (slides) gone * size.height * PULL else 0f
         alpha = (1 - gone * 1.1f).coerceIn(0f, 1f)
     }
 }

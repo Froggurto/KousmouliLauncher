@@ -96,6 +96,8 @@ class HubApp : Application() {
         val before = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             log.add("The launcher crashed: ${error.javaClass.simpleName}", CrashLog.about(this) + "\nThread: ${thread.name}\n\n" + error.stackTraceToString())
+            // Nobody should be stuck behind controls that just crashed.
+            KousAccess.turnOff(this, "Kousmouli's navigation was turned off after a crash")
             before?.uncaughtException(thread, error)
         }
         Watchdog.asks = Look.fromPrefs(getSharedPreferences("home", Context.MODE_PRIVATE)).watch

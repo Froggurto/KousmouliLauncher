@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -50,6 +51,8 @@ data class Skin(
     val cards: Blend? = null, val badges: Blend? = null, val words: Blend? = null, val hub: Blend? = null,
     /** See [Look.pageSolid] and those after it. */
     val pageSolid: Float = 1f, val cardSolid: Float = 1f, val cardRound: Float = 22f, val cardEdge: Float = 0f, val cardTint: Boolean = true,
+    /** See [Look.styles] and those after it. */
+    val styles: Map<String, HexStyle> = emptyMap(), val guard: Boolean = true, val fitLeast: Float = .65f, val fitEqual: Boolean = true,
 )
 
 val LocalSkin = staticCompositionLocalOf { Skin() }
@@ -61,7 +64,7 @@ val LocalSwatches = staticCompositionLocalOf<Swatches?> { null }
 fun Tab(modifier: Modifier = Modifier, hint: Color? = null, content: @Composable ColumnScope.() -> Unit) {
     val skin = LocalSkin.current
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(skin.cardRound.dp)
+    val shape = LongHex(most = skin.cardRound.dp)
     val face = skin.cards ?: Blend(colors.surfaceContainer)
     val glass = LocalGlass.current.tone
     val brush = if (skin.cards == null && hint != null && skin.cardTint) androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(androidx.compose.ui.graphics.lerp(colors.surfaceContainer, hint, .26f), colors.surfaceContainer)) else face.brush
@@ -98,23 +101,17 @@ fun Over(ground: Blend?, words: Blend? = null, content: @Composable () -> Unit) 
 /** The button for what you most likely want. */
 @Composable
 fun MainButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
-    val blend = LocalSkin.current.buttons
-    if (blend == null || !enabled) return Button(onClick, modifier, enabled, content = content)
-    Surface(onClick, modifier.semantics { role = Role.Button }, shape = ButtonDefaults.shape, color = Color.Transparent, contentColor = blend.ink) {
-        ProvideTextStyle(MaterialTheme.typography.labelLarge) {
-            Row(Modifier.background(blend.brush).defaultMinSize(ButtonDefaults.MinWidth, ButtonDefaults.MinHeight).padding(ButtonDefaults.ContentPadding), Arrangement.Center, Alignment.CenterVertically, content = content)
-        }
-    }
+    val colors = MaterialTheme.colorScheme
+    val own = LocalSkin.current.buttons
+    HexButton(Kind.Main, faceOf(Kind.Main, own ?: Blend(colors.primary), own?.ink ?: colors.onPrimary, depth = 3.dp), onClick, modifier, enabled, side = 24.dp, wide = 64.dp, content = content)
 }
 
 /** A quieter button beside it. */
 @Composable
 fun SideButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
-    val blend = LocalSkin.current.buttons
-    OutlinedButton(
-        onClick, modifier, enabled, content = content, colors = if (blend == null) ButtonDefaults.outlinedButtonColors() else ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-        border = if (blend == null || !enabled) ButtonDefaults.outlinedButtonBorder(enabled) else BorderStroke(1.5.dp, blend.brush),
-    )
+    val colors = MaterialTheme.colorScheme
+    val own = LocalSkin.current.buttons
+    HexButton(Kind.Side, faceOf(Kind.Side, Blend(lerp(colors.surface, colors.onSurface, .09f)), colors.primary, own ?: Blend(colors.outline), 1.5f, 2.dp), onClick, modifier, enabled, side = 22.dp, wide = 64.dp, content = content)
 }
 
 /** One of a few choices. [idle] is its background while it isn't chosen. */
@@ -122,44 +119,18 @@ fun SideButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Bool
 fun Chip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier, idle: Color = Color.Transparent) {
     val blend = LocalSkin.current.switches
     val colors = MaterialTheme.colorScheme
-    // See-through until chosen, unless it floats over a picture.
-    val ground = blend ?: Blend(colors.secondaryContainer)
-    Surface(
-        selected, onClick, modifier.semantics { role = Role.Checkbox }, shape = RoundedCornerShape(10.dp), color = idle, contentColor = if (!selected) colors.onSurfaceVariant else if (blend != null) blend.ink else colors.onSecondaryContainer,
-        border = if (selected) null else BorderStroke(1.dp, colors.outlineVariant),
-    ) {
-        ProvideTextStyle(MaterialTheme.typography.labelLarge) {
-            Box(Modifier.then(if (selected) Modifier.background(ground.brush) else Modifier).defaultMinSize(minHeight = 32.dp).padding(horizontal = 16.dp, vertical = 5.dp), Alignment.Center) { label() }
-        }
-    }
+    val face = faceOf(Kind.Chip, if (selected) blend ?: Blend(colors.secondaryContainer) else Blend(idle), if (!selected) colors.onSurfaceVariant else blend?.ink ?: colors.onSecondaryContainer, if (selected) null else Blend(colors.outlineVariant), if (selected) 0f else 1f)
+    // A color chosen for all of them still has to tell which one is on.
+    val shown = if (selected || hexStyle(Kind.Chip).fill == null) face else Face(Blend(idle), colors.onSurfaceVariant, face.edge ?: face.fill, face.edgeWidth.coerceAtLeast(1.dp), face.corner, face.tip, face.depth, face.size, face.text, null)
+    HexButton(Kind.Chip, shown, onClick, modifier, high = 34.dp, side = 14.dp, role = Role.Checkbox, state = selected) { label() }
 }
 
 /** A switch that only shows a setting; its row is what you press. */
 @Composable
-fun Flip(on: Boolean) {
-    val blend = LocalSkin.current.switches
-    if (blend == null) Switch(on, null) else Switch(
-        on, null, if (on) Modifier.background(blend.brush, CircleShape) else Modifier,
-        colors = SwitchDefaults.colors(checkedTrackColor = Color.Transparent, checkedThumbColor = blend.ink, checkedBorderColor = Color.Transparent),
-    )
-}
+fun Flip(on: Boolean) = HexFlip(on)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Slide(value: Float, onChange: (Float) -> Unit, name: String, range: ClosedFloatingPointRange<Float> = 0f..1f) {
-    val blend = LocalSkin.current.switches
-    val modifier = Modifier.semantics { contentDescription = name }
-    if (blend == null) return Slider(value, onChange, modifier, valueRange = range)
-    val end = blend.middle
-    Slider(
-        value, onChange, modifier, valueRange = range, colors = SliderDefaults.colors(thumbColor = readable(end, MaterialTheme.colorScheme.surface, 3f)),
-        track = {
-            Box(Modifier.fillMaxWidth().height(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant)) {
-                Box(Modifier.fillMaxWidth(((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)).fillMaxHeight().background(blend.brush))
-            }
-        },
-    )
-}
+fun Slide(value: Float, onChange: (Float) -> Unit, name: String, range: ClosedFloatingPointRange<Float> = 0f..1f) = HexSlider(value, onChange, Modifier.semantics { contentDescription = name }, range)
 
 /** A drawing from the library, in one color. */
 @Composable
@@ -178,32 +149,32 @@ fun <T> Pick(
     val colors = MaterialTheme.colorScheme
     val accent = LocalSkin.current.switches?.let { readable(it.middle, colors.surfaceContainerHigh, 3f) } ?: colors.primary
     val turn by animateFloatAsState(if (open) 180f else 0f, label = "turn")
+    val face = faceOf(Kind.Drop, Blend(colors.onSurface.copy(alpha = .07f)), colors.onSurface)
+    val shape = face.long()
     Box(modifier) {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.onSurface.copy(alpha = .07f)).clickable(role = Role.DropdownList) { open = true }.heightIn(min = 52.dp).padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        CompositionLocalProvider(LocalContentColor provides face.ink) { Row(
+            Modifier.fillMaxWidth().clip(shape).then(if (face.fill != null) Modifier.pane(face.fill) else Modifier).then(if (face.edge != null && face.edgeWidth > 0.dp) Modifier.border(face.edgeWidth, face.edge.brush, shape) else Modifier)
+                .clickable(role = Role.DropdownList) { open = true }.heightIn(min = 54.dp * face.size).padding(start = 22.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-                Text(if (selected == null) none else title(selected), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                FitText(label, color = face.ink.copy(alpha = .78f), style = MaterialTheme.typography.labelMedium)
+                FitText(if (selected == null) none else title(selected), style = MaterialTheme.typography.bodyLarge)
             }
             if (selected != null) lead?.invoke(selected)
             Canvas(Modifier.size(12.dp).rotate(turn)) {
                 val arrow = Path().apply { moveTo(0f, size.height * .3f); lineTo(size.width / 2, size.height * .78f); lineTo(size.width, size.height * .3f) }
                 drawPath(arrow, accent, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
-        }
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.surfaceContainerHigh) {
+        } }
+        HexMenu(open, { open = false }) {
             for (option in options) {
                 val on = option == selected
-                DropdownMenuItem(
-                    { Text(title(option), color = if (on) accent else colors.onSurface, fontWeight = if (on) FontWeight.Bold else null) }, { open = false; onPick(option) },
-                    Modifier.semantics { this.selected = on }, trailingIcon = lead?.let { { it(option) } },
-                )
+                HexMenuItem(title(option), { open = false; onPick(option) }, Modifier.semantics { this.selected = on }, if (on) accent else colors.onSurface, on, lead?.let { { it(option) } })
             }
             if (more != null) {
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                DropdownMenuItem({ Text(more.first, color = accent) }, { open = false; more.second() })
+                HexMenuItem(more.first, { open = false; more.second() }, color = accent)
             }
         }
     }
@@ -216,17 +187,17 @@ fun Measure(title: String, value: Float, range: ClosedFloatingPointRange<Float>,
     val colors = MaterialTheme.colorScheme
     val now = steps.find { abs(it.second - value) < .001f }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+        FitText(title, Modifier.weight(1f).padding(end = 8.dp), colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
         Box {
             Row(
-                Modifier.clip(CircleShape).background(colors.onSurface.copy(alpha = .07f)).clickable(role = Role.DropdownList) { open = true }.semantics { contentDescription = "$name presets" }.padding(horizontal = 14.dp, vertical = 7.dp),
+                Modifier.clip(PillShape).background(colors.onSurface.copy(alpha = .07f)).clickable(role = Role.DropdownList) { open = true }.semantics { contentDescription = "$name presets" }.padding(horizontal = 14.dp, vertical = 7.dp),
                 Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
             ) {
                 Text(now?.first ?: shown(value), style = MaterialTheme.typography.labelLarge)
                 Text("▾", color = colors.onSurfaceVariant)
             }
-            DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.surfaceContainerHigh) {
-                for (step in steps) DropdownMenuItem({ Text(step.first, fontWeight = if (step == now) FontWeight.Bold else null) }, { open = false; onChange(step.second.coerceIn(range)) }, trailingIcon = { Text(shown(step.second), color = colors.onSurfaceVariant) })
+            HexMenu(open, { open = false }) {
+                for (step in steps) HexMenuItem(step.first, { open = false; onChange(step.second.coerceIn(range)) }, selected = step == now) { Text(shown(step.second), color = colors.onSurfaceVariant) }
             }
         }
     }

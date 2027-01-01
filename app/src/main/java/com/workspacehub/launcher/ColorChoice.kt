@@ -91,7 +91,7 @@ fun BlendChoice(
             Swatch(shown, 36.dp)
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge)
-                Text(if (selected == null) autoName else describe(selected), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                FitText(if (selected == null) autoName else describe(selected), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
             Text("▾", Modifier.rotate(turn), colors.onSurfaceVariant)
         }
@@ -126,18 +126,19 @@ private fun Choosing(selected: Blend?, auto: Blend?, shown: Blend, presets: List
         val suited = Blend(partner(Color(shown.solid.first)))
         val now = Blend(shown.solid.second!!)
         Hexagons(now.takeIf { it != suited }, suited, now.first, palettes, "${label}Second: ", { put(shown.copy(second = suited.first)) }, null) { put(shown.copy(second = it)) }
-        TextButton({ onPick(shown.copy(first = second, second = shown.first)) }, contentPadding = PaddingValues(0.dp)) { Text("Swap the two colors") }
+        WordButton({ onPick(shown.copy(first = second, second = shown.first)) }) { Text("Swap the two colors") }
         Heading("Direction, ${shown.angle}°")
         Slide(shown.angle.toFloat(), { onPick(shown.copy(angle = it.roundToInt() % 360)) }, "${label}Direction", 0f..359f)
     }
     if (gradients) Measure("Transparency", 1 - shown.alpha, 0f..1f, Steps.clear, "${label}Transparency") { onPick(shown.clear(1 - (it * 20).roundToInt() / 20f)) }
-    SaveColor(selected)
+    SaveColor(selected, palettes)
 }
 
 /** The colors of the open palette, after "automatic" and one that mixes any color. [onWhole] takes those that come with a gradient or transparency of their own. */
 @Composable
 private fun Hexagons(selected: Blend?, auto: Blend?, color: Int, palettes: List<Palette>, label: String, onAuto: () -> Unit, onWhole: ((Blend) -> Unit)?, onPick: (Int) -> Unit) = Column {
     val open = openPalette(palettes)
+    val store = LocalSwatches.current
     val first = selected?.solid?.first
     fun same(one: Blend) = if (one.second == null && !one.isClear) first == one.first else selected == one
     val custom = selected != null && palettes.none { palette -> palette.colors.any { same(it.second) } }
@@ -150,15 +151,20 @@ private fun Hexagons(selected: Blend?, auto: Blend?, color: Int, palettes: List<
             if (onWhole == null && one.second != null) continue
             ColorHexagon(
                 label + name, !mixing && same(one), one.brush, { mixing = false; if (onWhole != null && (one.second != null || one.isClear || kept)) onWhole(one) else onPick(one.solid.first) },
-                if (name.startsWith("Saved ")) ({ removing.value = name.removePrefix("Saved ") to one }) else null,
+                when {
+                    store == null || open.name == SUGGESTED || open.name == RECENT -> null
+                    name.startsWith("Saved ") -> ({ removing.value = Removal("Remove ${name.removePrefix("Saved ")} from your saved colors?") { store.forget(one) } })
+                    else -> ({ removing.value = Removal("Take this color out of ${open.name}?") { store.take(open.name, one) } })
+                },
             )
         }
     }
     AnimatedVisibility(mixing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { ColorMixer(color, label, onPick) }
 }
 
-/** A saved color that is about to be removed. */
-private val removing = mutableStateOf<Pair<String, Blend>?>(null)
+/** A color that is about to be removed from where it is kept. */
+private class Removal(val title: String, val run: () -> Unit)
+private val removing = mutableStateOf<Removal?>(null)
 
 /** Adds what was chosen here to the recent colors once you are done. */
 @Composable
@@ -171,24 +177,20 @@ private fun Remember(now: Blend?) {
 
 /** Keeps the color chosen [now] under a name, and removes saved ones that are held. */
 @Composable
-private fun SaveColor(now: Blend?) {
+private fun SaveColor(now: Blend?, palettes: List<Palette>) {
     val store = LocalSwatches.current ?: return
     var naming by remember { mutableStateOf(false) }
     if (now != null && store.saved.none { it.second == now }) {
-        if (!naming) TextButton({ naming = true }, contentPadding = PaddingValues(0.dp)) { Text(if (now.second == null) "Save this color" else "Save this gradient") }
+        if (!naming) WordButton({ naming = true }) { Text(if (now.second == null) "Save this color" else "Save this gradient") }
         else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             var name by remember { mutableStateOf("") }
-            OutlinedTextField(name, { name = it.take(20) }, Modifier.weight(1f), label = { Text("Name for it") }, singleLine = true)
+            HexTextField(name, { name = it.take(20) }, Modifier.weight(1f), label = { Text("Name for it") }, singleLine = true)
             MainButton({ store.save(name.trim(), now); naming = false }, enabled = name.isNotBlank()) { Text("Save color") }
         }
     }
-    removing.value?.let { (name, blend) ->
-        AlertDialog(
-            { removing.value = null }, modifier = Modifier.growIn(), title = { Text("Remove $name from your saved colors?") },
-            confirmButton = { TextButton({ store.forget(blend); removing.value = null }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton({ removing.value = null }) { Text("Keep") } },
-        )
-    }
+    val open = openPalette(palettes)
+    if (now != null && open.name != SUGGESTED && open.name != RECENT && open.name != SAVED && open.colors.none { it.second == now }) WordButton({ store.add(open.name, now) }) { Text("Add to ${open.name}") }
+    removing.value?.let { gone -> Ask(gone.title, "Whatever uses it keeps it.", "Remove", { removing.value = null }, onYes = gone.run) }
 }
 
 @Composable
@@ -219,11 +221,11 @@ fun ColorMixer(color: Int, label: String, onPick: (Int) -> Unit) {
         val picture = LocalSkin.current.picture
         var picking by remember { mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
+            HexTextField(
                 code, { typed -> code = typed.removePrefix("#").filter { it.isLetterOrDigit() }.take(6).uppercase(); if (code.length == 6) code.toIntOrNull(16)?.let { onPick(it or (255 shl 24)) } },
                 Modifier.width(150.dp).semantics { contentDescription = "${label}Color code" }, label = { Text("Color code") }, prefix = { Text("#") }, singleLine = true,
             )
-            if (picture != null) TextButton({ picking = true }) { Text("Pick from background") }
+            if (picture != null) WordButton({ picking = true }) { Text("Pick from background") }
         }
         if (picking && picture != null) PictureColor(picture, { picking = false }) { picking = false; onPick(it) }
     }
@@ -233,8 +235,8 @@ fun ColorMixer(color: Int, label: String, onPick: (Int) -> Unit) {
 @Composable
 private fun PictureColor(picture: Bitmap, onClose: () -> Unit, onPick: (Int) -> Unit) {
     var color by remember { mutableStateOf<Int?>(null) }
-    AlertDialog(
-        onClose, modifier = Modifier.growIn(), title = { Text("Touch a color") },
+    HexDialog(
+        onClose, title = { Text("Touch a color") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             fun take(at: Offset, width: Int, height: Int) { color = picture.getPixel((at.x / width * picture.width).toInt().coerceIn(0, picture.width - 1), (at.y / height * picture.height).toInt().coerceIn(0, picture.height - 1)) or (255 shl 24) }
             Image(
@@ -246,21 +248,17 @@ private fun PictureColor(picture: Bitmap, onClose: () -> Unit, onPick: (Int) -> 
                     }
                 },
             )
-            Box(Modifier.fillMaxWidth().height(36.dp).clip(CircleShape).background(color?.let(::Color) ?: Color.Transparent).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
+            Box(Modifier.fillMaxWidth().height(36.dp).clip(PillShape).background(color?.let(::Color) ?: Color.Transparent).border(1.dp, MaterialTheme.colorScheme.outlineVariant, PillShape))
         } },
         confirmButton = { MainButton({ color?.let(onPick) }, enabled = color != null) { Text("Use it") } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+        dismissButton = { WordButton(onClose) { Text("Cancel") } },
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ColorSlider(name: String, label: String, value: Float, most: Float, track: List<Color>, onChange: (Float) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
-    Text(name, Modifier.width(88.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-    Slider(
-        value, onChange, Modifier.weight(1f).semantics { contentDescription = label + name }, valueRange = 0f..most,
-        track = { Box(Modifier.fillMaxWidth().height(14.dp).clip(CircleShape).background(Brush.horizontalGradient(track)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)) },
-    )
+    FitText(name, Modifier.width(88.dp), MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.typography.bodyMedium)
+    HexSlider(value, onChange, Modifier.weight(1f).semantics { contentDescription = label + name }, 0f..most, Brush.horizontalGradient(track), MaterialTheme.colorScheme.onSurface)
 }
 
 /** Ways a gradient can go, in degrees clockwise from up. */
@@ -272,11 +270,11 @@ fun IconLook(logo: Logo, style: IconStyle, onStyle: (IconStyle) -> Unit) = Colum
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     @Composable fun Heading(text: String) = Text(text, Modifier.padding(top = 8.dp), color = quiet, style = MaterialTheme.typography.labelLarge)
     val presets = remember(logo) { named(logo.colors) }
-    Toggle("Kousmouli style", "The logo in two shades on matte black. Parts with colors of their own stay apart.", style.duo, 0.dp) { onStyle(style.copy(duo = it)) }
-    if (style.duo) {
-        BlendChoice(style.paint, remember(logo) { if (Duo.colorful(logo.brand)) Duo.of(logo.brand) else logo.tone }, presets, title = "Its two shades", autoName = "From the logo") { onStyle(style.painted(it)) }
-        return@Column Measure("Zoom", style.zoom, IconStyle.ZOOM, Steps.zoom) { onStyle(style.copy(zoom = (it * 20).roundToInt() / 20f)) }
-    }
+    DuoChoice(
+        style.duo, "Kousmouli style", "The logo in two shades on matte black. Parts with colors of their own stay apart.", style.paint, remember(logo) { if (Duo.colorful(logo.brand)) Duo.of(logo.brand) else logo.tone }, presets, style.zoom,
+        onPaint = { onStyle(style.painted(it)) }, onZoom = { onStyle(style.copy(zoom = it)) },
+    ) { onStyle(style.copy(duo = it)) }
+    if (style.duo) return@Column
     BlendChoice(style.blend, logo.ground, presets, title = "Background", autoName = "The icon's own") { onStyle(style.with(it)) }
     if (style.fill == null && logo.canCarry) Toggle("Carry its own colors to the edges", "The icon's background goes on past its sides, two colors and gradients included.", style.carry ?: logo.carries, 0.dp) { onStyle(style.copy(carry = it)) }
     if (style.fill != null && logo.canCut) Toggle("Remove its own background", "Leaves only the logo on your color. Turn this off if it takes too much away.", !style.keep, 0.dp) { onStyle(style.copy(keep = !it)) }
@@ -318,9 +316,12 @@ private fun SymbolChoice(selected: String?, full: Boolean, onPicture: () -> Unit
     val now = Symbol.glyph(selected)
     // One from the library that isn't among the basic ones comes first.
     val extra = now?.takeIf { glyph -> Symbol.entries.none { it.glyph == glyph.name } }
-    val kinds = buildList { add(if (full) "As in Settings" else "As it is"); if (full) add("The app's own icon"); add("A picture"); if (now != null) add("One of Kousmouli's icons") }
+    var packing by remember { mutableStateOf(false) }
+    val keep = LocalKeep.current
+    val scope = rememberCoroutineScope()
+    val kinds = buildList { add(if (full) "As in Settings" else "As it is"); if (full) add("The app's own icon"); add("A picture"); if (keep != null) add("From an icon pack"); if (now != null) add("One of Kousmouli's icons") }
     Pick("Shows", kinds, when { now != null -> kinds.last(); selected == null -> kinds[0]; selected == IconStyle.ORIGINAL -> kinds[1]; else -> "A picture" }, { it }) {
-        when (it) { "A picture" -> onPicture(); "The app's own icon" -> onPick(IconStyle.ORIGINAL); kinds[0] -> onPick(null) }
+        when (it) { "A picture" -> onPicture(); "From an icon pack" -> packing = true; "The app's own icon" -> onPick(IconStyle.ORIGINAL); kinds[0] -> onPick(null) }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         for ((glyph, name) in listOfNotNull(extra?.let { it to it.key }) + Symbol.entries.mapNotNull { symbol -> Glyphs.find(symbol.glyph)?.let { it to symbol.name } }) {
@@ -331,7 +332,8 @@ private fun SymbolChoice(selected: String?, full: Boolean, onPicture: () -> Unit
             ) { GlyphIcon(glyph, 28.dp, if (on) chosen.ink else colors.onSurface) }
         }
     }
-    TextButton({ all = true }, contentPadding = PaddingValues(0.dp)) { Text("All ${Glyphs.all.size} icons") }
+    WordButton({ all = true }) { Text("All ${Glyphs.all.size} icons") }
+    if (packing) PackPicker({ packing = false }) { picture -> packing = false; if (keep != null) scope.launch { onPick(keep(Picked(picture))) } }
     if (all) GlyphPicker(now?.name, { all = false }) { onPick(it.key); all = false }
 }
 
@@ -362,7 +364,7 @@ fun IconPage(
             if (savePicture != null) {
                 SymbolChoice(style.symbol, hasSymbols, cropper.pick) { style = style.copy(symbol = it) }
                 style.symbol?.takeIf { it.startsWith("file:") }?.removePrefix("file:")?.let { file ->
-                    Row { TextButton(cropper.pick) { Text("Another picture") }; TextButton({ whole(file)?.let { cropper.again(it.first, it.second) } }) { Text("Crop it") } }
+                    Row { WordButton(cropper.pick) { Text("Another picture") }; WordButton({ whole(file)?.let { cropper.again(it.first, it.second) } }) { Text("Crop it") } }
                 }
                 if (person != null) ContactPhotoButton(person.name, person.to) { show(Picked(it)) }
                 note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -370,7 +372,11 @@ fun IconPage(
             IconLook(shown, style) { style = it }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MainButton({ onSave(style) }) { Text("Save") }
-                TextButton({ style = base }, enabled = style != base) { Text("Start over") }
+                WordButton({ style = base }, enabled = style != base) { Text("Start over") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                WordButton({ Copied.take(style) }) { Text("Copy this look") }
+                WordButton({ Copied.icon?.let { style = it.copy(symbol = style.symbol) } }, enabled = Copied.icon != null) { Text("Paste a look") }
             }
             if (others.isNotEmpty()) SideButton({ copying = true }) { Text("Use this background on other apps") }
         }
@@ -382,8 +388,8 @@ fun IconPage(
 @Composable
 fun AppsDialog(apps: List<AppEntry>, old: Set<String>, yes: String, onClose: () -> Unit, least: Int = 1, onYes: (Set<String>) -> Unit) {
     var chosen by remember { mutableStateOf(old) }
-    AlertDialog(
-        onClose, modifier = Modifier.growIn(), title = { Text("Which apps?") },
+    HexDialog(
+        onClose, title = { Text("Which apps?") },
         text = {
             LazyColumn(Modifier.heightIn(max = 380.dp)) {
                 item { Choice("All of them", chosen.size == apps.size) { chosen = if (it) apps.map { app -> app.key }.toSet() else emptySet() } }
@@ -391,20 +397,20 @@ fun AppsDialog(apps: List<AppEntry>, old: Set<String>, yes: String, onClose: () 
             }
         },
         confirmButton = { MainButton({ onYes(chosen) }, enabled = chosen.size >= least) { Text(yes) } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+        dismissButton = { WordButton(onClose) { Text("Cancel") } },
     )
 }
 
 /** Chooses one app. */
 @Composable
-fun AppPick(apps: List<AppEntry>, onClose: () -> Unit, onPick: (AppEntry) -> Unit) = AlertDialog(
-    onClose, modifier = Modifier.growIn(), title = { Text("Which app?") },
+fun AppPick(apps: List<AppEntry>, onClose: () -> Unit, onPick: (AppEntry) -> Unit) = HexDialog(
+    onClose, title = { Text("Which app?") },
     text = { LazyColumn(Modifier.heightIn(max = 380.dp)) { items(apps, key = { it.key }) { app -> ListRow(app.label, { onPick(app) }) { HexBadge(app.icon, app.label, app.icon?.color ?: Color.Gray, 40) } } } },
-    confirmButton = { TextButton(onClose) { Text("Cancel") } },
+    confirmButton = { WordButton(onClose) { Text("Cancel") } },
 )
 
 @Composable
 private fun Choice(text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox, onValueChange = onChange).padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-    Checkbox(on, null)
+    HexCheck(on)
     Text(text)
 }

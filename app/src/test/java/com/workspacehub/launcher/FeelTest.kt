@@ -192,6 +192,7 @@ class FeelTest : PhoneTest() {
         press("Undo")
         compose.waitUntil(5_000) { model().look == look }
         assertFalse(model().canGoBack)
+        assertEquals(Panel.Saved, model().panel)
 
         // A layout from elsewhere, with an app this phone doesn't have and a link that could do harm.
         val other = Preset("Other", PresetKind.All, all.text.replace("sample.camera", "other.camera").replace("sample.maps/sample.Main\"", "sample.maps/sample.Main\",\"x\":1"))

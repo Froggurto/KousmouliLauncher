@@ -183,6 +183,8 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
         // Sides: one thin strip per outline step, lit from the upper left. Very dark icons get
         // lighter sides, or the height would vanish against the black.
         fun sideOf(edge: Color) = if (edge.red + edge.green + edge.blue < .6f) lerp(edge, Color(0xFF9AA3AD), .3f) else edge
+        val light = lightWay(Feel.now.light)
+        val shade = Feel.now.shade
         val plain = if (picture?.duo == true) Duo.SIDE else sideOf(picture?.edge ?: color)
         // A single block's sides carry on the color that meets them, such as each end of a gradient.
         val rims = picture?.rims?.takeIf { single && it.isNotEmpty() }
@@ -195,7 +197,9 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
             wall.trace(listOf(rim[i], rim[next] + spill, base[next] + spill, base[i]), c)
             val step = (shape[next] - shape[i]).let { it / it.getDistance() }
             val side = if (flow != null) sideOf(across(rim[i])) else if (own?.second != null) sideOf(within(shape[i] * scale)) else if (rims == null) plain else sideOf(rims[i * rims.size / rim.size])
-            drawPath(wall, lerp(Color.Black, side, .61f - step.y * .17f + step.x * .15f))
+            // How far this side faces the light.
+            val facing = step.y * light.x - step.x * light.y
+            drawPath(wall, lerp(Color.Black, side, (.61f + facing * .227f * shade - (shade - 1) * .14f).coerceIn(.08f, 1f)))
         }
         }
 
@@ -224,9 +228,9 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
         if (clear) return@with gleam(base, rim)
         if (!shine) return@with
         // Light catching the upper edge.
-        val y = c.y + plate.project(at.x, at.y, top).y
-        val light = listOf(Color.White.copy(alpha = .55f), Color.White.copy(alpha = .08f))
-        drawPath(path, Brush.verticalGradient(light, y + high, y + low * .7f), style = Stroke(1.2.dp.toPx()))
+        val middle = c + plate.project(at.x + (left + right) / 2, at.y + (high + low) / 2, top)
+        val way = lightWay(Feel.now.light).let { Offset(it.x * (right - left) / 2, it.y * (low - high) / 2) }
+        drawPath(path, Brush.linearGradient(listOf(Color.White.copy(alpha = .55f), Color.White.copy(alpha = .08f)), middle + way, middle - way * .7f), style = Stroke(1.2.dp.toPx()))
     }
 
     /** Draws the background seen through [shape], [zoom] times smaller around [center]. */

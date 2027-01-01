@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">Kousmouli</string>
     <string name="use_picture">Use in Kousmouli</string>
+    <string name="access_name">Kousmouli navigation</string>
+    <string name="access_about">Lets Kousmouli press Back, Home and Recent apps for you, and show its own hexagons for them over other apps. It can\'t read what is on your screen.</string>
 </resources>

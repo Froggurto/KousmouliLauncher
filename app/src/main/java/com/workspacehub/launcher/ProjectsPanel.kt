@@ -80,10 +80,10 @@ fun ProjectsPanel(
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
         Row(Modifier.padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Projects", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-            TextButton({ model.refresh() }, enabled = !model.busy) { Text(if (model.busy) "Refreshing…" else "Refresh") }
-            TextButton(model::signOut) { Text("Sign out") }
+            WordButton({ model.refresh() }, enabled = !model.busy) { Text(if (model.busy) "Refreshing…" else "Refresh") }
+            WordButton(model::signOut) { Text("Sign out") }
         }
-        if (model.repos.size > 8) OutlinedTextField(
+        if (model.repos.size > 8) HexTextField(
             query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), placeholder = { Text("Find a repository") }, singleLine = true,
         )
         model.problem?.let { Text(it, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), MaterialTheme.colorScheme.error) }
@@ -101,7 +101,7 @@ fun ProjectsPanel(
                     if (disk.view == AppsView.Pie && favorites.isNotEmpty() && others.isNotEmpty()) listOf(pie("", groups.map { (title, some) -> Group(title.orEmpty(), some.map { it.key }) }))
                     else keys.chunked(roomIn(disk.rings)).map { spiral("", it) }
                 },
-                { name -> model.repo(name).tile(model.projects[name]) }, { model.repo(it).short }, icons, if (disk.hub) hubIcon(disk.hubIcon, look.duo) else null, hubName,
+                { name -> model.repo(name).tile(model.projects[name]) }, { model.repo(it).short }, icons, if (look.projectHub) hubIcon(disk.hubIcon, look.duo, Where.Projects) else null, hubName,
                 look.showApps, disk, look.slideApps, look.swipe, false, { onRepo(model.repo(it)) }, { name, at -> onMenu(model.repo(name), at) }, onHub, onHubHold, room,
                 size = look.projectSize, morph = query.isNotBlank(), snap = look.snap, corner = look.projectCorner,
             )
@@ -123,7 +123,7 @@ private fun SignIn(model: Projects, onLink: (String) -> Unit) = Column(
     Text("GitHub signs apps in with a token, a password you make just for this app. It only needs to read, and it's stored encrypted on this phone.")
     Text("1. Open GitHub and choose \"All repositories\". The rest is filled in.\n2. Tap Generate token and copy it.\n3. Paste it here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     SideButton({ onLink(GitHub.NEW_TOKEN) }) { Text("Make a token on GitHub") }
-    OutlinedTextField(
+    HexTextField(
         token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Token") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
     )
@@ -161,8 +161,8 @@ fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink
                 val facts = listOfNotNull(repo.language.ifEmpty { null }, if (repo.pushed.isEmpty()) null else if (repo.private) "Private" else "Public", dayOf(repo.pushed))
                 if (facts.isNotEmpty()) Text(facts.joinToString(", "), color = quiet, style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    TextButton({ editing = true }, contentPadding = PaddingValues(0.dp)) { Text("Set logo and chats") }
-                    TextButton({ onSave(project.copy(favorite = !project.favorite), null) }, contentPadding = PaddingValues(0.dp)) { Text(if (project.favorite) "Remove favorite" else "Make favorite") }
+                    WordButton({ editing = true }) { Text("Set logo and chats") }
+                    WordButton({ onSave(project.copy(favorite = !project.favorite), null) }) { Text(if (project.favorite) "Remove favorite" else "Make favorite") }
                 }
             }
         }
@@ -170,7 +170,7 @@ fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink
             for (option in Part.entries) Chip(option == part, { part = option }, { Text(option.title) })
         }
         if (part == Part.Work) {
-            for (chat in project.chats) MainButton({ onLink(chat.link) }, Modifier.fillMaxWidth()) { Text(chat.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            for (chat in project.chats) MainButton({ onLink(chat.link) }, Modifier.fillMaxWidth()) { FitText(chat.name) }
             SideButton({ onLink("claude://code/new?repo=${repo.name}") }, Modifier.fillMaxWidth()) { Text("Start a new Claude Code chat") }
             SideButton({ onLink(repo.page) }, Modifier.fillMaxWidth()) { Text("Open on GitHub") }
             Heading("To-dos")
@@ -178,7 +178,7 @@ fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink
             Heading("Notes")
             // Typed text stays here while it is saved, so fast typing can't be undone by a slow save.
             var notes by remember { mutableStateOf(project.notes.orEmpty()) }
-            OutlinedTextField(notes, { notes = it.take(5_000); model.set(repo.name, project.copy(notes = notes.ifBlank { null })) }, Modifier.fillMaxWidth(), placeholder = { Text("Ideas, links, anything") }, minLines = 4)
+            HexTextField(notes, { notes = it.take(5_000); model.set(repo.name, project.copy(notes = notes.ifBlank { null })) }, Modifier.fillMaxWidth(), placeholder = { Text("Ideas, links, anything") }, minLines = 4)
         } else {
             problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (found == null) {
@@ -194,7 +194,7 @@ fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink
                 }
                 else -> Entries("Releases", found.releases, "No releases yet.", onLink)
             }
-            if (!busy) TextButton({ tries++ }, contentPadding = PaddingValues(0.dp)) { Text("Check again") }
+            if (!busy) WordButton({ tries++ }) { Text("Check again") }
         }
     }
 }
@@ -208,14 +208,14 @@ private fun ColumnScope.Entries(title: String, entries: List<Entry>?, none: Stri
     Heading(title)
     if (entries == null) {
         Text("Your GitHub token can't see these. Allow it on GitHub: choose the token, then Edit, and add read access to ${title.lowercase()}.", color = quiet)
-        TextButton({ onLink(GitHub.MY_TOKENS) }, contentPadding = PaddingValues(0.dp)) { Text("Open my tokens") }
+        WordButton({ onLink(GitHub.MY_TOKENS) }) { Text("Open my tokens") }
     } else if (entries.isEmpty()) Text(none, color = quiet)
     for (entry in entries.orEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clickable(role = Role.Button) { onLink(entry.page) }.padding(vertical = 6.dp)) {
             Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOfNotNull(entry.about.ifEmpty { null }, dayOf(entry.time)).joinToString(", "), color = quiet, style = MaterialTheme.typography.bodyMedium)
         }
-        if (entry.download != null) TextButton({ onLink(entry.download) }) { Text("Download app") }
+        if (entry.download != null) WordButton({ onLink(entry.download) }) { Text("Download app") }
     }
 }
 
@@ -247,15 +247,15 @@ private fun ProjectForm(repo: Repo, old: Project, oldIcon: HexIcon?, look: () ->
         Text(if (old.own) "You chose this one, so it stays. Find again goes back to the icon that is found by itself." else "Found by itself and kept up to date. One that you choose or crop stays.", color = quiet, style = MaterialTheme.typography.bodyMedium)
         Heading("Claude chats")
         chats.forEachIndexed { i, chat ->
-            OutlinedTextField(chat.name, { chats[i] = chat.copy(name = it.take(40)) }, Modifier.fillMaxWidth(), label = { Text("Chat ${i + 1} name") }, singleLine = true)
-            OutlinedTextField(
+            HexTextField(chat.name, { chats[i] = chat.copy(name = it.take(40)) }, Modifier.fillMaxWidth(), label = { Text("Chat ${i + 1} name") }, singleLine = true)
+            HexTextField(
                 chat.link, { chats[i] = chat.copy(link = it) }, Modifier.fillMaxWidth(), label = { Text("Chat ${i + 1} link") }, singleLine = true, isError = wrong(chat),
                 supportingText = { Text(if (wrong(chat)) "This needs to be a claude.ai link." else "Paste the chat's claude.ai link.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
-            if (chats.size > 1) TextButton({ chats.removeAt(i) }, contentPadding = PaddingValues(0.dp)) { Text("Remove chat ${i + 1}") }
+            if (chats.size > 1) WordButton({ chats.removeAt(i) }) { Text("Remove chat ${i + 1}") }
         }
-        TextButton({ chats.add(Chat("", "")) }, contentPadding = PaddingValues(0.dp)) { Text("Add another chat") }
+        WordButton({ chats.add(Chat("", "")) }) { Text("Add another chat") }
         MainButton({
             val kept = chats.filter { it.link.isNotBlank() }.mapIndexed { i, chat -> Chat(chat.name.trim().ifEmpty { "Claude chat" + if (i > 0) " ${i + 1}" else "" }, chatLink(chat.link)!!) }
             onSave(old.copy(chats = kept, color = icon.color, logo = if (icon.picked == null && icon.file == first) old.logo else icon.file), icon.picked)

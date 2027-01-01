@@ -69,17 +69,9 @@ fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, on
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TitleRow(title, "Back to home", onClose)
-        TextField(
-            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            placeholder = { Text("Search apps") },
-            leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") }
-            },
-            singleLine = true, shape = CircleShape,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { if (query.isNotBlank()) results.firstOrNull()?.let(onPick) }),
-            colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+        SearchField(
+            query, { query = it }, "Search apps", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), KeyboardOptions(imeAction = ImeAction.Go),
+            KeyboardActions(onGo = { if (query.isNotBlank()) results.firstOrNull()?.let(onPick) }),
         )
         LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(bottom = 16.dp)) {
             if (onWidget != null && query.isBlank()) item(key = "widget") {
@@ -134,8 +126,8 @@ private fun ProjectList(projects: List<Tile.Link>, icons: Map<String, HexIcon>, 
 @Composable
 fun TitleRow(title: String, backLabel: String, onBack: () -> Unit) =
     Row(Modifier.height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), backLabel) }
-        Text(title, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.titleLarge)
+        HexIconButton(onBack) { Icon(painterResource(R.drawable.ic_back), backLabel) }
+        FitText(title, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleLarge)
     }
 
 @Composable
@@ -144,5 +136,5 @@ fun ListRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, i
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Box(Modifier.size(44.dp).clip(HexShape)) { icon() }
-    Text(label, Modifier.padding(start = 18.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+    FitText(label, Modifier.padding(start = 18.dp), style = MaterialTheme.typography.bodyLarge)
 }

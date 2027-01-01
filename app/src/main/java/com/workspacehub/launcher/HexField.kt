@@ -518,7 +518,7 @@ fun HexField(
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = TOP_CONTROLS + 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Hint(choosing != null) { ChoosingHint(onCancel) }
         DropHint(carried, into, carried?.over?.let(field::tile), apps)
-        Hint(field.items.isEmpty() && !editing) { Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black) {
+        Hint(field.items.isEmpty() && !editing) { Surface(shape = PillShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black) {
             Text("Hold a hexagon to add something", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         } }
     }
@@ -529,8 +529,8 @@ fun HexField(
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 for (t in Tool.entries) Chip(tool == t, { tool = t }, { Text(t.name) })
                 Spacer(Modifier.weight(1f))
-                TextButton(onUndo, enabled = canUndo) { Text("Undo") }
-                TextButton(onDonePainting) { Text("Done") }
+                WordButton(onUndo, enabled = canUndo) { Text("Undo") }
+                WordButton(onDonePainting) { Text("Done") }
             }
             Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { Box(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) { BlendChoice(color, null, null, "Paint: ", "Paint with") { to -> to?.let { color = it; tool = Tool.Brush } } } }
         }

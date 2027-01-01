@@ -49,7 +49,7 @@ fun FolderView(
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = .84f * veil)).pointerInput(Unit) { detectTapGestures { leaving = true } }.semantics { paneTitle = folder.name }.safeDrawingPadding().padding(vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(folder.name, Modifier.alpha(veil).padding(horizontal = 24.dp, vertical = 8.dp), Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
+            FitText(folder.name, Modifier.alpha(veil).padding(horizontal = 24.dp, vertical = 8.dp), Color.White, style = MaterialTheme.typography.headlineSmall)
             if (tiles.isEmpty()) Text("Nothing in it yet.", Modifier.alpha(veil), Color.White.copy(alpha = .8f))
             DiskView(
                 listOf(spiral("", tiles.keys.toList())), tiles::get, { key -> tiles[key]?.let { tileName(it, apps) }.orEmpty() }, icons, null, "Close ${folder.name}",
@@ -57,9 +57,9 @@ fun FolderView(
                 { key -> tiles[key]?.let(onOpen) }, { key, at -> tiles[key]?.let { if (onHold != null) onHold(it, at) else held = it to at } }, { leaving = true }, { onRename?.invoke() },
                 Modifier.weight(1f).fillMaxWidth(), size = look.disk.folderSize, morph = true, onOutside = { leaving = true }, hubTile = folder, leaving = leaving, onGone = onClose, snap = look.snap,
             )
-            if (onRename != null || onAdd != null) Row(Modifier.alpha(veil).background(colors.surfaceContainerHigh, CircleShape).padding(horizontal = 8.dp)) {
-                if (onRename != null) TextButton(onRename) { Text("Name and color") }
-                if (onAdd != null) TextButton(onAdd) { Text("Add") }
+            if (onRename != null || onAdd != null) Row(Modifier.alpha(veil).background(colors.surfaceContainerHigh, PillShape).padding(horizontal = 8.dp)) {
+                if (onRename != null) WordButton(onRename) { Text("Name and color") }
+                if (onAdd != null) WordButton(onAdd) { Text("Add") }
             }
         }
     }
@@ -72,10 +72,10 @@ fun FolderForm(old: Tile.Folder, onClose: () -> Unit, onSave: (Tile.Folder) -> U
     var name by remember { mutableStateOf(old.name) }
     var color by remember { mutableStateOf(old.color) }
     Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(name, { name = it.take(24) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+        HexTextField(name, { name = it.take(24) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
         BlendChoice(color, null, null, title = "Fill color") { to -> to?.let { color = it } }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
-            TextButton(onClose) { Text("Cancel") }
+            WordButton(onClose) { Text("Cancel") }
             MainButton({ onSave(old.copy(name = name.trim(), color = color)) }, enabled = name.isNotBlank()) { Text("Save") }
         }
     }

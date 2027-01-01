@@ -18,8 +18,8 @@ fun LinkForm(artifact: Boolean, old: Tile.Link?, oldIcon: HexIcon?, onSave: (Til
     val url = if (artifact) claudeLink(link) else webLink(link)
 
     FormPage((if (old == null) "Add a " else "Edit ") + if (artifact) "Claude artifact" else "website", onBack) {
-        OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
-        OutlinedTextField(
+        HexTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+        HexTextField(
             link, { link = it }, Modifier.fillMaxWidth(), label = { Text("Link") }, singleLine = true, isError = link.isNotBlank() && url == null,
             supportingText = {
                 Text(

@@ -144,9 +144,9 @@ fun ContactFields(choice: ContactChoice, installed: Set<String>, onApp: (ChatApp
         val from = if (app.finds == Finds.Mail) Email.CONTENT_URI else Phone.CONTENT_URI
         runCatching { picker.launch(Intent(Intent.ACTION_PICK, from)) }.onFailure { choice.problem = "No contacts app was found." }
     }) { Text("Pick from your contacts") }
-    OutlinedTextField(choice.name, { choice.name = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+    HexTextField(choice.name, { choice.name = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
     val wrong = choice.to.isNotBlank() && app.address(choice.to, context::withCountryCode) == null
-    OutlinedTextField(
+    HexTextField(
         choice.to, { choice.to = it }, Modifier.fillMaxWidth(), singleLine = true, isError = wrong,
         label = { Text(when (app.finds) { Finds.Number -> "Phone number"; Finds.Name -> if (app == ChatApp.Discord) "User ID or link" else "Username"; Finds.Either -> "Phone number or username"; Finds.Mail -> "Email address"; Finds.Link -> "Link" }) },
         supportingText = if (!wrong) null else ({

@@ -90,7 +90,7 @@ data class Palette(val name: String, val colors: List<Pair<String, Blend>>) {
     }
 }
 
-private const val SUGGESTED = "Suggested"
+const val SUGGESTED = "Suggested"
 const val RECENT = "Recent"
 const val SAVED = "Saved"
 
@@ -106,7 +106,7 @@ fun palettesFor(suggested: List<Pair<String, Int>>?, gradients: Boolean, clear: 
         if (store != null && store.recent.isNotEmpty() && RECENT in shown) add(Palette(RECENT, store.recent.mapIndexed { i, blend -> "Recent ${i + 1}" to blend }))
         if (store != null && store.saved.isNotEmpty() && SAVED in shown) add(Palette(SAVED, store.saved.map { "Saved ${it.first}" to it.second }))
         addAll(own)
-        addAll(Palette.all.filter { it.name in shown })
+        addAll((store?.built ?: Palette.all).filter { it.name in shown })
         // There is always something to choose from.
         if (isEmpty()) add(Palette.Basic)
     }.map { it.copy(colors = it.colors.filter { (_, color) -> (gradients || color.second == null) && (clear || !color.isClear) }) }.filter { it.colors.isNotEmpty() }.ifEmpty { listOf(Palette.Basic) }
@@ -123,25 +123,27 @@ fun PalettePick(all: List<Palette>, open: Palette) {
     /** The palette being changed, and the name it had if it is one of your own. */
     var editing by remember { mutableStateOf<Pair<Palette, String?>?>(null) }
     val own = store.palettes.any { it.name == open.name }
+    /** Whether it came with Kousmouli, and so keeps its name. */
+    val fixed = !own && Palette.all.any { it.name == open.name }
     Column {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         Pick("Palette", all, open, { it.name }, Modifier.weight(1f), lead = { Strip(it) }, more = "Make a new palette" to { editing = Palette("", open.colors.takeIf { open.name == RECENT }.orEmpty()) to null }) { store.show(it.name) }
-        IconButton({ editing = if (own) open to open.name else Palette("My ${open.name.lowercase()}", open.colors) to null }) { Glyphs.find("pencil")?.let { GlyphIcon(it, 20.dp, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.semantics { contentDescription = if (own) "Change this palette" else "Make your own from this palette" }) } }
+        HexIconButton({ editing = if (own || fixed) open to open.name else Palette("My ${open.name.lowercase()}", open.colors) to null }) { Glyphs.find("pencil")?.let { GlyphIcon(it, 20.dp, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.semantics { contentDescription = if (own || fixed) "Change this palette" else "Make your own from this palette" }) } }
     }
-    editing?.let { (palette, old) -> PaletteForm(palette, old, (store.palettes + Palette.all).map { it.name }.toSet() + setOf(SUGGESTED, RECENT, SAVED) - setOfNotNull(old), { editing = null }) { store.put(it, old); editing = null } }
+    editing?.let { (palette, old) -> if (old != null && store.palettes.none { it.name == old }) PaletteForm(store.built.find { it.name == old } ?: palette, old, emptySet(), { editing = null }, store) { if (it != null) store.rework(old, it.colors.map { one -> one.second }); editing = null } else PaletteForm(palette, old, (store.palettes + Palette.all).map { it.name }.toSet() + setOf(SUGGESTED, RECENT, SAVED) - setOfNotNull(old), { editing = null }) { store.put(it, old); editing = null } }
     }
 }
 
 /** The first colors of a palette, side by side. */
 @Composable
-fun Strip(palette: Palette) = Row(Modifier.clip(MaterialTheme.shapes.extraSmall)) {
+fun Strip(palette: Palette) = Row(Modifier.clip(LongHex(most = 11.dp))) {
     for ((_, blend) in palette.colors.take(5)) Box(Modifier.size(11.dp, 22.dp).background(blend.brush))
 }
 
 /** Names a palette and chooses its colors, right below the list. Saving gives null when it is to be deleted. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PaletteForm(start: Palette, old: String?, taken: Set<String>, onClose: () -> Unit, onSave: (Palette?) -> Unit) = Column(
+private fun PaletteForm(start: Palette, old: String?, taken: Set<String>, onClose: () -> Unit, /** Set for a palette that comes with Kousmouli, which can go back to how it came. */ base: Swatches? = null, onSave: (Palette?) -> Unit) = Column(
     Modifier.padding(top = 8.dp).fillMaxWidth().clip(CardShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .05f)).padding(14.dp), Arrangement.spacedBy(10.dp),
 ) {
     var name by remember { mutableStateOf(start.name) }
@@ -149,25 +151,45 @@ private fun PaletteForm(start: Palette, old: String?, taken: Set<String>, onClos
     var at by remember { mutableIntStateOf(-1) }
     val line = MaterialTheme.colorScheme.outline
     val twice = name.trim() in taken
-    OutlinedTextField(name, { name = it.take(20) }, Modifier.fillMaxWidth(), label = { Text("Name of the palette") }, singleLine = true, isError = twice, supportingText = if (twice) ({ Text("There is already one with this name.") }) else null)
+    if (base != null) Text("Colors of ${start.name}", style = MaterialTheme.typography.titleSmall)
+    else HexTextField(name, { name = it.take(20) }, Modifier.fillMaxWidth(), label = { Text("Name of the palette") }, singleLine = true, isError = twice, supportingText = if (twice) ({ Text("There is already one with this name.") }) else null)
     FlowRow {
         colors.forEachIndexed { i, blend ->
             Box(Modifier.size(46.dp).clickable(role = Role.Button) { at = if (at == i) -1 else i }.semantics { contentDescription = "Palette color ${i + 1}" }, Alignment.Center) {
                 Box(Modifier.size(38.dp).clip(HexShape).then(if (at == i) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, HexShape).padding(5.dp) else Modifier.padding(3.dp)).clip(HexShape).background(blend.brush))
             }
         }
-        if (colors.size < 24) Box(Modifier.size(46.dp).clickable(role = Role.Button) { colors += colors.lastOrNull()?.let { Blend(partner(Color(it.first))) } ?: Blend(Paints[7].second); at = colors.lastIndex }.semantics { contentDescription = "Add a color" }, Alignment.Center) {
+        if (colors.size < if (base != null) 60 else 24) Box(Modifier.size(46.dp).clickable(role = Role.Button) { colors += colors.lastOrNull()?.let { Blend(partner(Color(it.first))) } ?: Blend(Paints[7].second); at = colors.lastIndex }.semantics { contentDescription = "Add a color" }, Alignment.Center) {
             Box(Modifier.size(36.dp).clip(HexShape).border(1.5.dp, line, HexShape), Alignment.Center) { Text("+") }
         }
     }
     colors.getOrNull(at)?.let { blend ->
         key(at) { ColorMixer(blend.solid.first, "") { colors[at] = blend.copy(first = it).clear(blend.alpha) } }
         Measure("Transparency", 1 - blend.alpha, 0f..1f, Steps.clear) { colors[at] = blend.clear(1 - (it * 20).roundToInt() / 20f) }
-        TextButton({ colors.removeAt(at); at = -1 }, contentPadding = PaddingValues(0.dp)) { Text("Take this color out") }
+        WordButton({ colors.removeAt(at); at = -1 }) { Text("Take this color out") }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        MainButton({ onSave(Palette.of(name.trim(), colors.toList())) }, enabled = name.isNotBlank() && !twice && colors.isNotEmpty()) { Text("Save palette") }
-        TextButton(onClose) { Text("Cancel") }
-        if (old != null) TextButton({ onSave(null) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        MainButton({ onSave(Palette.of(name.trim(), colors.toList())) }, enabled = name.isNotBlank() && !twice && (colors.isNotEmpty() || base != null)) { Text("Save palette") }
+        WordButton(onClose) { Text("Cancel") }
+        if (old != null && base == null) WordButton({ onSave(null) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+    }
+    if (base != null) {
+        PaletteRepair(start.name, base, onClose)
+        WordButton({ base.put(Palette.of(generateSequence(1) { it + 1 }.map { "My ${start.name.lowercase()}" + if (it == 1) "" else " $it" }.first { name -> (base.palettes + Palette.all).none { it.name == name } }, colors.toList().ifEmpty { listOf(Blend(Color.White)) })); onClose() }) { Text("Make a copy of my own") }
+    }
+}
+
+/** Brings back what a palette came with, or takes out what you added. Shows nothing for one you never changed. */
+@Composable
+fun PaletteRepair(name: String, store: Swatches, onDone: () -> Unit = {}) {
+    val edit = store.edits[name] ?: return
+    var asking by remember { mutableStateOf<Boolean?>(null) }
+    Together { Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        WordButton({ asking = true }, Modifier.weight(1f), enabled = edit.removed.isNotEmpty()) { Text("Restore base colors") }
+        WordButton({ asking = false }, Modifier.weight(1f), enabled = edit.added.isNotEmpty()) { Text("Remove all added") }
+    } }
+    asking?.let { base ->
+        if (base) Ask("Restore the base colors of $name?", "The ${edit.removed.size} you took out come back. Those you added stay.", "Restore", { asking = null }, "Cancel", danger = false) { store.restoreBase(name); onDone() }
+        else Ask("Remove all colors you added to $name?", "${edit.added.size} go. Whatever uses one of them keeps it.", "Remove", { asking = null }) { store.dropAdded(name); onDone() }
     }
 }

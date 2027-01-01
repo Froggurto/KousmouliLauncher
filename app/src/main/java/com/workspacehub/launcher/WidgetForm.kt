@@ -73,7 +73,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
     /** Chooses a picture, and crops the one chosen or kept under [old]. */
     @Composable fun PictureButtons(old: String?) {
         SideButton(cropper.pick) { Text(if (photo != null) "Picture chosen. Change it" else if (old != null) "Change the picture" else "Choose a picture") }
-        if (photo != null || old != null) TextButton({
+        if (photo != null || old != null) WordButton({
             (photo?.let { (it.whole ?: it.bitmap) to (it.cut ?: Cut()) } ?: old?.let(whole))?.let { cropper.again(it.first, it.second) }
         }) { Text("Crop it") }
     }
@@ -90,7 +90,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
                 Choices("Temperature", listOf("C", "F"), widget.data["units"] ?: "C") { set("units", it) }
                 Text("Weather data by Open-Meteo.com", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
-            WidgetKind.Note -> OutlinedTextField(widget.data["text"].orEmpty(), { set("text", it.take(300)) }, Modifier.fillMaxWidth(), label = { Text("Note") }, minLines = 3)
+            WidgetKind.Note -> HexTextField(widget.data["text"].orEmpty(), { set("text", it.take(300)) }, Modifier.fillMaxWidth(), label = { Text("Note") }, minLines = 3)
             WidgetKind.Countdown -> {
                 TextLine("What for", widget.data["title"]) { set("title", it) }
                 DateField(widget.data["date"]) { set("date", it) }
@@ -102,7 +102,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
                 val face = remember(photo) { photo?.let { Logo.ofPicture(it.bitmap, it.cut != null).at(IconStyle(), 256) } } ?: widget.data["face"]?.let { faces["file:$it"] }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     HexBadge(face, person.name, Color(person.app.color), 84)
-                    Column { PictureButtons(widget.data["face"]); if (face != null) TextButton({ photo = null; set("face", null) }) { Text("Use a letter instead") } }
+                    Column { PictureButtons(widget.data["face"]); if (face != null) WordButton({ photo = null; set("face", null) }) { Text("Use a letter instead") } }
                 }
                 ContactPhotoButton(person.name, person.to) { photo = Picked(it) }
             }
@@ -133,7 +133,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
 
 @Composable
 private fun TextLine(label: String, value: String?, onChange: (String) -> Unit) =
-    OutlinedTextField(value.orEmpty(), { onChange(it.take(60)) }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true)
+    HexTextField(value.orEmpty(), { onChange(it.take(60)) }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true)
 
 @Composable
 private fun Choices(label: String, options: List<String>, selected: String, onPick: (String) -> Unit) = Pick(label, options, selected, { it }, onPick = onPick)
@@ -142,7 +142,7 @@ private fun Choices(label: String, options: List<String>, selected: String, onPi
 private fun ZoneField(zone: String?, onPick: (String?) -> Unit) {
     var text by remember { mutableStateOf(zone?.let(::cityName).orEmpty()) }
     val zones = remember { ZoneId.getAvailableZoneIds().filter { '/' in it && !it.startsWith("Etc/") && !it.startsWith("System") }.sorted() }
-    OutlinedTextField(
+    HexTextField(
         text, { text = it; onPick(null) }, Modifier.fillMaxWidth(), label = { Text("City") }, singleLine = true,
         supportingText = { Text(if (zone != null) "Showing the time in ${cityName(zone)}" else if (text.isBlank()) "Leave empty for the time here" else "Pick a city below") },
     )
@@ -166,14 +166,14 @@ private fun DateField(date: String?, onPick: (String) -> Unit) {
         // The picker counts in UTC, so convert in UTC too or the day can slip.
         val state = rememberDatePickerState((chosen ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
         DatePickerDialog(
-            { open = false },
+            { open = false }, shape = LongHex(most = 28.dp),
             confirmButton = {
-                TextButton({
+                WordButton({
                     state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }
                     open = false
                 }) { Text("OK") }
             },
-            dismissButton = { TextButton({ open = false }) { Text("Cancel") } },
+            dismissButton = { WordButton({ open = false }) { Text("Cancel") } },
         ) { DatePicker(state) }
     }
 }
@@ -186,7 +186,7 @@ fun SearchPage(engine: String?, onGo: (String) -> Unit, onBack: () -> Unit) {
     LaunchedEffect(Unit) { focus.requestFocus() }
     fun go() { if (text.isNotBlank()) onGo(searchAddress(engine, text)) }
     FormPage("Search ${engine ?: SearchEngines.keys.first()}", onBack) {
-        OutlinedTextField(
+        HexTextField(
             text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text("Search or web address") }, singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { go() }),
         )
@@ -210,22 +210,22 @@ fun TaskList(saved: String?, onChange: (String) -> Unit) = Column {
         text = ""
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
+        HexTextField(
             text, { text = it.take(120) }, Modifier.weight(1f), label = { Text("New task") }, singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }),
         )
-        TextButton(::add, enabled = text.isNotBlank()) { Text("Add") }
+        WordButton(::add, enabled = text.isNotBlank()) { Text("Add") }
     }
     tasks.forEachIndexed { i, task ->
         Row(
             Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { save(tasks.mapIndexed { j, t -> if (i == j) t.copy(done = !t.done) else t }) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(task.done, null, Modifier.padding(vertical = 12.dp))
+            HexCheck(task.done, Modifier.padding(vertical = 12.dp))
             Text(task.text, Modifier.weight(1f).padding(start = 12.dp))
         }
     }
-    if (tasks.any { it.done }) TextButton({ save(tasks.filterNot { it.done }) }) { Text("Clear finished tasks") }
+    if (tasks.any { it.done }) WordButton({ save(tasks.filterNot { it.done }) }) { Text("Clear finished tasks") }
 }
 
 /** How another app's widget lies on its hexagons. */

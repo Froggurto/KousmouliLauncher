@@ -48,10 +48,11 @@ private val ARROW = 15.dp
  * It is part of the page and not a window of its own, so the finger that opened it can still go on to drag.
  */
 @Composable
-fun PopMenu(title: String, at: Rect?, onDismiss: () -> Unit, wide: Boolean = false, content: @Composable ColumnScope.() -> Unit) = Over(LocalSkin.current.popUps) {
+fun PopMenu(title: String, at: Rect?, onDismiss: () -> Unit, wide: Boolean = false, content: @Composable ColumnScope.() -> Unit) = CompositionLocalProvider(LocalWhere provides Where.PopUps, LocalStyler provides null) { Over(hexStyle(Kind.Card).fill ?: LocalSkin.current.popUps, hexStyle(Kind.Card).ink) {
     BackHandler(onBack = onDismiss)
     val colors = MaterialTheme.colorScheme
-    val ground = LocalSkin.current.popUps ?: Blend(colors.surfaceContainerHigh)
+    val style = hexStyle(Kind.Card)
+    val ground = style.fill ?: LocalSkin.current.popUps ?: Blend(colors.surfaceContainerHigh)
     val behind = LocalGlass.current.tone
     /** Where the card is in the window. */
     var place by remember { mutableStateOf(Offset.Zero) }
@@ -62,17 +63,17 @@ fun PopMenu(title: String, at: Rect?, onDismiss: () -> Unit, wide: Boolean = fal
     var below by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume(); onDismiss() } })
     Layout({
-        val card = RoundedCornerShape(24.dp)
+        val card = LongHex(style.tip ?: 1f, style.corner, 24.dp)
         Column(
             Modifier.graphicsLayer {
                 alpha = (grown.value * 2).coerceIn(0f, 1f)
                 scaleX = .55f + .45f * grown.value
                 scaleY = scaleX
                 transformOrigin = if (at == null || size.width == 0f) TransformOrigin.Center else TransformOrigin((tip.x / size.width).coerceIn(0f, 1f), if (below) 0f else 1f)
-            }.shadow(12.dp, card).clip(card).pane(ground) { place }.border(1.dp, colors.outlineVariant.copy(alpha = .6f), card)
+            }.shadow(12.dp, card).clip(card).pane(ground) { place }.border((style.edgeWidth ?: 1f).dp, style.edge?.brush ?: androidx.compose.ui.graphics.SolidColor(colors.outlineVariant.copy(alpha = .6f)), card)
                 .pointerInput(Unit) { awaitEachGesture { awaitFirstDown() } }.semantics { paneTitle = title }.verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
         ) {
-            Text(title, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            FitText(title, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), colors.onSurfaceVariant, style = MaterialTheme.typography.titleSmall)
             CompositionLocalProvider(LocalContentColor provides colors.onSurface) { content() }
         }
         Box(Modifier.graphicsLayer { alpha = (grown.value * 2 - 1).coerceIn(0f, 1f) }.drawBehind { arrow(below, ground.on(behind).at(.5f, if (below) 0f else 1f, size), colors.outlineVariant) })
@@ -101,7 +102,7 @@ fun PopMenu(title: String, at: Rect?, onDismiss: () -> Unit, wide: Boolean = fal
             place = corner + Offset(x.toFloat(), y.toFloat())
         }
     }
-}
+} }
 
 /** The arrow from a menu to what it belongs to, with the menu's edge going on along it. */
 private fun DrawScope.arrow(up: Boolean, fill: Color, line: Color) = scale(1f, if (up) -1f else 1f) {
@@ -121,5 +122,5 @@ fun MenuAction(text: String, glyph: String? = null, danger: Boolean = false, run
     if (glyph != null) Box(Modifier.size(34.dp).clipHex().then(if (danger) Modifier.background(colors.error) else Modifier.background(blend.brush)), Alignment.Center) {
         Glyphs.find(glyph)?.let { GlyphIcon(it, 19.dp, if (danger) colors.onError else blend.ink) }
     }
-    Text(text, Modifier.padding(start = if (glyph == null) 4.dp else 0.dp), if (danger) colors.error else colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+    FitText(text, Modifier.weight(1f).padding(start = if (glyph == null) 4.dp else 0.dp), if (danger) colors.error else colors.onSurface, style = MaterialTheme.typography.bodyLarge)
 }

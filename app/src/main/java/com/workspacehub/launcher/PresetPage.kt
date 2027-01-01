@@ -54,6 +54,7 @@ fun PresetPage(model: LauncherViewModel, onBack: () -> Unit) {
     var writing by remember { mutableStateOf<String?>(null) }
     /** One to decide about before it is used. */
     var asking by remember { mutableStateOf<Preset?>(null) }
+    var dropping by remember { mutableStateOf<Preset?>(null) }
     val save = rememberLauncherForActivityResult(CreateDocument("application/json")) { to ->
         val text = writing
         writing = null
@@ -77,10 +78,10 @@ fun PresetPage(model: LauncherViewModel, onBack: () -> Unit) {
             Text(preset.name, style = MaterialTheme.typography.bodyLarge)
             if (mine) Text(preset.kind.title, color = quiet, style = MaterialTheme.typography.bodySmall)
         }
-        if (mine) IconButton({ model.dropPreset(preset) }, Modifier.semantics { contentDescription = "Delete ${preset.name}" }) { Glyphs.find("trash")?.let { GlyphIcon(it, 20.dp, quiet) } }
+        if (mine) HexIconButton({ dropping = preset }, Modifier.semantics { contentDescription = "Delete ${preset.name}" }) { Glyphs.find("trash")?.let { GlyphIcon(it, 20.dp, quiet) } }
     }
     FormPage("Presets and backup", onBack, keep = true) {
-        Text("Tap one to try it. You then choose whether to keep it or go back.", color = quiet)
+        Text("Tap one to try it. Keep applies it. Undo, Back or closing Kousmouli brings back what you had.", color = quiet)
         if (model.canGoBack) SideButton(model::undoPreset) { Text("Go back to before the last preset") }
         Heading("Ready-made looks")
         for (preset in Presets.builtIn) One(preset, false)
@@ -88,7 +89,7 @@ fun PresetPage(model: LauncherViewModel, onBack: () -> Unit) {
         for (preset in model.presets) One(preset, true)
 
         Heading("Save how it is now")
-        OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Preset name") }, singleLine = true)
+        HexTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Preset name") }, singleLine = true)
         Pick("What goes in it", PresetKind.entries, kind, { it.title }) { kind = it }
         Text(kind.about, color = quiet, style = MaterialTheme.typography.bodyMedium)
         if (kind != PresetKind.Look) Toggle("Put contacts and notes in files", "With their phone numbers. Only for a file you keep to yourself.", personal, 0.dp) { personal = it }
@@ -103,12 +104,13 @@ fun PresetPage(model: LauncherViewModel, onBack: () -> Unit) {
         Heading("Use a file")
         SideButton({ runCatching { load.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }.onFailure { model.message = "This phone has no app for opening files." } }) { Text("Open a preset file") }
     }
+    dropping?.let { preset -> Ask("Delete ${preset.name}?", null, "Delete", { dropping = null }) { model.dropPreset(preset) } }
     asking?.let { preset ->
-        AlertDialog(
-            { asking = null }, modifier = Modifier.growIn(), title = { Text("Try “${preset.name}”?") },
+        HexDialog(
+            { asking = null }, title = { Text("Try “${preset.name}”?") },
             text = { Text(if (preset.kind == PresetKind.Look) "It changes colors, icons and shapes. You can go back with one tap." else "It replaces what is on your home tab and your workspaces. Apps you don't have show in gray, with a way to install them. You can go back with one tap.") },
             confirmButton = { MainButton({ asking = null; model.tryPreset(preset) }) { Text("Try it") } },
-            dismissButton = { TextButton({ asking = null; model.addPreset(preset); model.message = "Saved under Yours." }) { Text("Only save it") } },
+            dismissButton = { WordButton({ asking = null; model.addPreset(preset); model.message = "Saved under Yours." }) { Text("Only save it") } },
         )
     }
 }

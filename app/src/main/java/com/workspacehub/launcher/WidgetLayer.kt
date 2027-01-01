@@ -127,7 +127,7 @@ fun PlacingBar(placing: Placing?, modifier: Modifier, onCancel: () -> Unit, onPl
                     Text("Drag over the hexagons it should cover")
                     Text("${shown.cells.size} chosen. Start on a chosen one to take away.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(onCancel) { Text("Cancel") }
+                WordButton(onCancel) { Text("Cancel") }
                 MainButton(onPlace, enabled = shown.cells.isNotEmpty()) { Text("Done") }
             }
         }

@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 
 /** All its colors, side by side. */
 @Composable
-private fun Band(palette: Palette) = Row(Modifier.fillMaxWidth().height(26.dp).clip(MaterialTheme.shapes.small)) {
+private fun Band(palette: Palette) = Row(Modifier.fillMaxWidth().height(26.dp).clip(LongHex(most = 13.dp))) {
     for ((_, blend) in palette.colors) Box(Modifier.weight(1f).fillMaxHeight().then(if (blend.isClear) Modifier.background(Brush.verticalGradient(.5f to Color(0xFFE2E5E9), .5f to Color(0xFF40454B))) else Modifier).background(blend.brush))
 }
 
@@ -36,6 +36,7 @@ fun PalettePage(store: Swatches, say: (String) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    var dropping by remember { mutableStateOf<Palette?>(null) }
     var typed by remember { mutableStateOf("") }
     var writing by remember { mutableStateOf<Palette?>(null) }
     val found = remember(typed) { Palette.fromText(typed) }
@@ -59,13 +60,13 @@ fun PalettePage(store: Swatches, say: (String) -> Unit, onBack: () -> Unit) {
     @Composable fun Share(palette: Palette) {
         var open by remember { mutableStateOf(false) }
         Box {
-            IconButton({ open = true }, Modifier.semantics { contentDescription = "Share ${palette.name}" }) { Glyphs.find("share")?.let { GlyphIcon(it, 20.dp, quiet) } }
-            DropdownMenu(open, { open = false }, shape = CardShape) {
-                DropdownMenuItem({ Text("Send as text") }, {
+            HexIconButton({ open = true }, Modifier.semantics { contentDescription = "Share ${palette.name}" }) { Glyphs.find("share")?.let { GlyphIcon(it, 20.dp, quiet) } }
+            HexMenu(open, { open = false }) {
+                HexMenuItem("Send as text", {
                     open = false
                     runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, palette.toText()), null)) }.onFailure { say("This phone has no app for that.") }
                 })
-                DropdownMenuItem({ Text("Save as a file") }, { open = false; writing = palette; runCatching { save.launch("${palette.name.replace(Regex("[^\\p{L}\\p{N} _-]"), "")} palette.txt") }.onFailure { writing = null; say("This phone has no app for saving files.") } })
+                HexMenuItem("Save as a file", { open = false; writing = palette; runCatching { save.launch("${palette.name.replace(Regex("[^\\p{L}\\p{N} _-]"), "")} palette.txt") }.onFailure { writing = null; say("This phone has no app for saving files.") } })
             }
         }
     }
@@ -78,12 +79,14 @@ fun PalettePage(store: Swatches, say: (String) -> Unit, onBack: () -> Unit) {
                 if (palette != null) Share(palette)
                 Flip(on)
             }
-            if (palette != null) Band(palette)
+            if (palette != null && palette.colors.isNotEmpty()) Band(palette)
+            if (palette != null) PaletteRepair(palette.name, store)
         }
     }
+    dropping?.let { palette -> Ask("Delete ${palette.name}?", "Whatever uses one of its colors keeps it.", "Delete", { dropping = null }) { store.put(null, palette.name) } }
     FormPage("Palettes", onBack) {
-        Text("Those that are on can be picked wherever you choose a color.", color = quiet)
-        for (palette in Palette.all) OnOffer(palette.name, null, palette)
+        Text("Those that are on can be picked wherever you choose a color. The pencil there changes any of them, these too.", color = quiet)
+        for (palette in store.built) OnOffer(palette.name, null, palette)
         OnOffer(RECENT, "The last colors you used.", null)
         OnOffer(SAVED, "Colors you gave a name.", null)
         if (store.palettes.isNotEmpty()) Heading("Yours, always on")
@@ -91,13 +94,13 @@ fun PalettePage(store: Swatches, say: (String) -> Unit, onBack: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(palette.name, Modifier.weight(1f))
                 Share(palette)
-                IconButton({ store.put(null, palette.name) }, Modifier.semantics { contentDescription = "Delete ${palette.name}" }) { Glyphs.find("trash")?.let { GlyphIcon(it, 20.dp, quiet) } }
+                HexIconButton({ dropping = palette }, Modifier.semantics { contentDescription = "Delete ${palette.name}" }) { Glyphs.find("trash")?.let { GlyphIcon(it, 20.dp, quiet) } }
             }
             Band(palette)
         }
         Heading("Add one from someone else")
         Text("Paste a palette sent from Kousmouli, a list of color codes, or a link from a palette site that has the codes in it, such as coolors.co.", color = quiet, style = MaterialTheme.typography.bodyMedium)
-        OutlinedTextField(typed, { typed = it.take(20_000) }, Modifier.fillMaxWidth(), label = { Text("Palette or colors") }, maxLines = 4, isError = typed.isNotBlank() && found == null, supportingText = if (typed.isNotBlank() && found == null) ({ Text("There is no color in this yet.") }) else null)
+        HexTextField(typed, { typed = it.take(20_000) }, Modifier.fillMaxWidth(), label = { Text("Palette or colors") }, maxLines = 4, isError = typed.isNotBlank() && found == null, supportingText = if (typed.isNotBlank() && found == null) ({ Text("There is no color in this yet.") }) else null)
         found?.let { Band(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MainButton({ found?.let(::add); typed = "" }, enabled = found != null) { Text("Add palette") }

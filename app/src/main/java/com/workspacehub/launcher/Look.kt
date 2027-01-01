@@ -84,12 +84,28 @@ data class Look(
     val clock: Boolean = false, val clockSize: Float = 1f, val clockAt: Float = .12f, val clockSide: ClockSide = ClockSide.Middle, val clockColor: Blend? = null, val clockFont: String? = null,
     val clockDate: Boolean = true, val clockEvent: Boolean = false,
     /** Whether all icons are in the Kousmouli style, those of projects too, and whether hexagons have their light rim then. */
-    val duo: Boolean = false, val duoProjects: Boolean = false, val duoRim: Boolean = false,
+    val duo: Boolean = false, val duoProjects: Boolean = false, val duoRim: Boolean = true,
+    /** Two shades for every icon in the style, or null for those of each logo, and how large the logos are. */
+    val duoPaint: Blend? = null, val duoZoom: Float = 1f,
     /** Whether the menu button is the launcher's logo. */
     val logoMenu: Boolean = true,
     /** The size of hexagons on the Projects tab, and how round they are if not as everywhere. */
     val projectSize: Float = 1f, val projectCorner: Float? = null,
+    /** Looks of buttons, windows and the like that you changed. See [HexStyles]. */
+    val styles: Map<String, HexStyle> = emptyMap(),
+    /** Whether colors you choose give way as far as needed for words on them to be read. */
+    val guard: Boolean = true,
+    /** How small words may get to stay on one line, as a share of their size, and whether those beside each other are all as small as the smallest. */
+    val fitLeast: Float = .65f, val fitEqual: Boolean = true,
+    /** Whether the home tab goes along with a finger that swipes sideways or down. Up, it does once the finger is past a line this far above the hexagons, in dp. */
+    val dragSide: Boolean = false, val dragDown: Boolean = false, val dragLine: Float = 24f,
+    /** The middle hexagon of Projects, where it isn't as in All apps. */
+    val projectHub: Boolean = true, val projectTap: String? = null, val projectHold: String? = null,
+    /** Kousmouli's own back, home and recents. */
+    val nav: NavLook = NavLook(),
 ) {
+    /** What a tap and a hold on the middle of Projects do. */
+    val projectTaps get() = (projectTap ?: disk.hubTap) to (projectHold ?: disk.hubHold)
     /** Whether hexagons have a light rim now. The style has a choice of its own for it, so that leaving it brings back what was there. */
     val rim get() = if (duo) duoRim else shine
     fun fill(area: Area) = areas[area] ?: Fill()
@@ -110,7 +126,8 @@ data class Look(
     ) + Area.entries.associate { "area.$it" to areas[it]?.toString() } + Gesture.entries.associate { "gesture.$it" to gestures[it] } + feel.toMap() +
         (0..HOME_RINGS).flatMap { listOf("ring.$it.size" to ringSize[it], "ring.$it.gap" to ringGap[it]) } + showHome.toMap("show.home") + showApps.toMap("show.apps") + showFolder.toMap("show.folder") + disk.toMap() +
         mapOf("swipe" to swipe, "slideHome" to slideHome, "slideApps" to slideApps, "again" to showAgain, "pageSolid" to pageSolid, "cardSolid" to cardSolid, "cardRound" to cardRound, "cardEdge" to cardEdge, "cardTint" to cardTint,
-            "duo" to duo, "duoProjects" to duoProjects, "duoRim" to duoRim, "logoMenu" to logoMenu, "projectSize" to projectSize, "projectCorner" to projectCorner)
+            "duo" to duo, "duoProjects" to duoProjects, "duoShine" to duoRim, "duoPaint" to duoPaint?.toString(), "duoZoom" to duoZoom, "logoMenu" to logoMenu, "projectSize" to projectSize, "projectCorner" to projectCorner,
+            "styles" to HexStyles.toText(styles), "guard" to guard, "fitLeast" to fitLeast, "fitEqual" to fitEqual, "dragSide" to dragSide, "dragDown" to dragDown, "dragLine" to dragLine, "projectHub" to projectHub, "projectTap" to projectTap, "projectHold" to projectHold) + nav.toMap()
 
     fun save(prefs: SharedPreferences) = prefs.edit().apply {
         for ((name, value) in toMap()) "look.$name".let { key ->
@@ -130,6 +147,8 @@ data class Look(
         val SWIPE = .4f..2.5f
         val CARD_ROUND = 0f..40f
         val CARD_EDGE = 0f..4f
+        val FIT = .4f..1f
+        val DRAG_LINE = 0f..260f
 
         fun fromPrefs(prefs: SharedPreferences) = read(prefs.all.filterKeys { it.startsWith("look.") }.mapKeys { it.key.removePrefix("look.") })
 
@@ -160,7 +179,11 @@ data class Look(
                 number("showBlur", base.showBlur, 0f..1f), number("hideBlur", base.hideBlur, 0f..1f), number("hideDim", base.hideDim, 0f..1f), yes("lock", base.lock), yes("lockAsk", base.lockAsk),
                 yes("clock", base.clock), number("clockSize", base.clockSize, .5f..1.8f), number("clockAt", base.clockAt, 0f..1f), ClockSide.entries.find { it.name == text("clockSide") } ?: base.clockSide,
                 Blend.read(text("clockColor")), text("clockFont"), yes("clockDate", base.clockDate), yes("clockEvent", base.clockEvent),
-                yes("duo", base.duo), yes("duoProjects", base.duoProjects), yes("duoRim", base.duoRim), yes("logoMenu", base.logoMenu), number("projectSize", base.projectSize, DiskLook.SIZE), (map["projectCorner"] as? Number)?.let { number("projectCorner", base.feel.corner, Feel.CORNER) },
+                yes("duo", base.duo), yes("duoProjects", base.duoProjects),
+                // Until 1.1 this was "duoRim", and off without anyone choosing it.
+                yes("duoShine", base.duoRim), Blend.read(text("duoPaint")), number("duoZoom", base.duoZoom, IconStyle.ZOOM), yes("logoMenu", base.logoMenu), number("projectSize", base.projectSize, DiskLook.SIZE), (map["projectCorner"] as? Number)?.let { number("projectCorner", base.feel.corner, Feel.CORNER) },
+                HexStyles.read(text("styles")), yes("guard", base.guard), number("fitLeast", base.fitLeast, FIT), yes("fitEqual", base.fitEqual), yes("dragSide", base.dragSide), yes("dragDown", base.dragDown), number("dragLine", base.dragLine, DRAG_LINE),
+                yes("projectHub", yes("disk.hub", base.projectHub)), text("projectTap"), text("projectHold"), NavLook.read(map),
             )
         }
     }

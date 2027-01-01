@@ -63,6 +63,10 @@ sealed interface Panel {
     data object Font : Panel
     /** Which palettes are on offer. */
     data object Palettes : Panel
+    /** How buttons and windows look, starting with one [kind] of them. */
+    data class Style(val where: Where?, val kind: Kind?, val from: Panel) : Panel
+    /** Trying out a shade and choosing the navigation of Kousmouli's own. */
+    data object Nav : Panel
     /** Naming and sizing a workspace: a new one if [id] is null. */
     data class NameWorkspace(val id: String?) : Panel
     data class Repository(val repo: Repo, val from: Panel = Projects, /** Whether it starts with changing its icon and chats. */ val editing: Boolean = false) : Panel
@@ -98,8 +102,8 @@ data class Workspace(val name: String, val tile: Tile?, val id: String = tile!!.
     val first: Boolean = false, val centered: Boolean? = null,
     /** How round its hexagons are, if not as everywhere. */
     val corner: Float? = null) {
-    /** The key of the app whose icon it has. */
-    val face get() = icon?.takeIf { it.startsWith("app:") }?.drop(4)
+    /** What the picture it has for an icon is stored under, if it is one. */
+    val face get() = iconKeyIn(icon)
 
     fun toJson(): JSONObject = (tile?.toJson() ?: JSONObject()).put("workspace", name).put("id", id).putOpt("glyph", icon).putOpt("shade", color?.toString()).putOpt("first", true.takeIf { first }).putOpt("centered", centered).putOpt("corner", corner?.toDouble())
 }
@@ -130,7 +134,10 @@ class FieldView {
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
     init { Glyphs.open(application.assets) }
-    private val prefs = application.getSharedPreferences("home", Context.MODE_PRIVATE)
+    private val prefs = application.getSharedPreferences("home", Context.MODE_PRIVATE).also { prefs ->
+        // A preset you were only trying when the launcher closed was never kept.
+        if (prefs.contains("trying")) { runCatching { prefs.getString("before", null)?.let { Presets.restore(it, prefs) } }; prefs.edit().remove("trying").remove("before").apply() }
+    }
     private val installed = InstalledApps(application)
     private val pictures = File(application.filesDir, "icons").apply { mkdirs() }
     private val iconSize = (120 * application.resources.displayMetrics.density).toInt()
@@ -202,21 +209,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             theme, blendOf(Area.Menu), blendOf(Area.Pages), blendOf(Area.MenuButton) ?: usual, blendOf(Area.Buttons), blendOf(Area.Switches), blendOf(Area.Outlines) ?: usual,
             blendOf(Area.Widgets), blendOf(Area.Symbols), blendOf(Area.PopUps), look.symbolLook, font, look.textSize, look.draw, look.line, wallpaper.takeIf { look.backdrop == Backdrop.Picture },
             cards = blendOf(Area.Cards), badges = blendOf(Area.Badges), words = blendOf(Area.Words), hub = blendOf(Area.Hub), pageSolid = look.pageSolid, cardSolid = look.cardSolid, cardRound = look.cardRound, cardEdge = look.cardEdge, cardTint = look.cardTint,
+            styles = look.styles, guard = look.guard, fitLeast = look.fitLeast, fitEqual = look.fitEqual,
         )
     }
     val log = CrashLog(application)
+
+    /** The navigation can also be turned off or moved from outside of Settings, and a later change here must not bring that back. */
+    private val navWatch = android.content.SharedPreferences.OnSharedPreferenceChangeListener { all, key ->
+        if (key?.startsWith("look.nav.") == true) NavLook.read(all.all.filterKeys { it.startsWith("look.nav.") }.mapKeys { it.key.removePrefix("look.") }).let { if (it != own.nav) own = own.copy(nav = it) }
+    }
+    init { prefs.registerOnSharedPreferenceChangeListener(navWatch) }
 
     val widgets = PhoneWidgets(application)
 
     fun change(to: Look) {
         val redraw = to.symbols != own.symbols
         Watchdog.asks = to.watch
+        val freshIcon = to.styles.values.any { style -> iconKeyIn(style.icon)?.let { it !in icons } == true }
         val same = to.backdrop == own.backdrop && to.picture == own.picture
         own = to
         if (!safe) Feel.now = to.feel
         to.save(prefs)
         if (!same) viewModelScope.launch { loadWallpaper() }
-        if (redraw) reload()
+        if (redraw) reload() else if (freshIcon) viewModelScope.launch { loadIcons(refresh = false) }
     }
 
     /** Shows the plainest look until you leave it, without changing yours. */
@@ -275,7 +290,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val appPaint: Any get() = listOf(
         blendOf(Area.Apps), look.appsOnly, look.flow, look.weight, look.logos, look.logoBlend, look.shaded, look.logosOnly, theme.takeIf { look.logos == LogoPaint.Theme || look.logos == LogoPaint.Chosen && look.logoBlend == null }, duoPaint,
     )
-    private val duoPaint get() = listOf(look.duo, look.duoProjects, iconLocks, seed)
+    private val duoPaint get() = listOf(look.duo, look.duoProjects, iconLocks, seed, look.duoPaint, look.duoZoom)
     val symbolPaint get() = listOf(blendOf(Area.Symbols), look.symbolLook, theme, scheme.secondaryContainer, look.draw, look.line, look.flow, duoPaint)
     private var painted: Any? = null
 
@@ -286,7 +301,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         reload()
     }
 
-    fun styleOf(key: String) = if (isDuo(key)) IconStyle(duo = true).let { if (key == tiles.slots[CENTER_SLOT]?.iconKey) it.painted(Duo.OWN) else it } else ownStyle(key)
+    fun styleOf(key: String) = if (isDuo(key)) IconStyle(duo = true, zoom = look.duoZoom).painted(look.duoPaint ?: Duo.OWN.takeIf { key == tiles.slots[CENTER_SLOT]?.iconKey }) else ownStyle(key)
     private fun ownStyle(key: String) = styles[key] ?: baseOf(key)
 
     // The Kousmouli style
@@ -486,6 +501,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             (tile as? Tile.Link)?.badgeKey?.let(::add)
         }
         workspaces.forEach { it.face?.let(::add) }
+        // The night has looks of its own.
+        for (style in own.styles.values + spare?.styles?.values.orEmpty()) iconKeyIn(style.icon)?.let(::add)
         for (grid in grids.values) for ((_, widget) in grid.widgets) for (part in listOf("picture", "face")) widget.data[part]?.let { add("file:$it") }
         for ((name, project) in projects.projects) iconKeyOf(project.logo, PROJECT_LINK + name)?.let(::add)
     }
@@ -595,6 +612,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             // Trying several in a row still goes back to where you began.
             if (trying == null) prefs.edit().putString("before", Presets.snapshot(prefs)).apply()
+            prefs.edit().putString("trying", preset.name).apply()
             canGoBack = true
             val done = withContext(Dispatchers.IO) { runCatching { Presets.apply(preset, prefs, own, pictures) }.isSuccess }
             readAgain()
@@ -604,16 +622,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun keepPreset() { trying = null }
+    /** What you see is what you keep. */
+    fun keepPreset() { trying = null; prefs.edit().remove("trying").apply() }
 
+    /** Brings back what was there before, and from a try goes on where you chose it. */
     fun undoPreset() {
+        val tried = trying != null
         val before = prefs.getString("before", null) ?: return
         trying = null
         canGoBack = false
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { Presets.restore(before, prefs) } }
-            prefs.edit().remove("before").apply()
+            prefs.edit().remove("before").remove("trying").apply()
             readAgain()
+            if (tried) visit(Panel.Saved)
         }
     }
 
@@ -811,7 +833,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** The color a workspace has in the menu: the one you chose, or its app's. */
-    fun colorOf(workspace: Workspace): Blend? = workspace.color ?: workspace.face?.let { icons[it] }?.let { Blend(it.color) } ?: workspace.tile?.let { tile -> tile.iconKey?.let { icons[it] }?.let { Blend(it.color) } ?: (tile as? Tile.Link)?.color }
+    fun colorOf(workspace: Workspace): Blend? = workspace.color ?: faceOf(workspace)?.let { icons[it] }?.let { Blend(it.color) } ?: workspace.tile?.let { tile -> tile.iconKey?.let { icons[it] }?.let { Blend(it.color) } ?: (tile as? Tile.Link)?.color }
+
+    /** The button that leads to a workspace, wherever it is. */
+    fun openerOf(workspace: Workspace): Tile.Link? = Place.linkTo(workspace.id).let { link -> links.firstOrNull { it.url == link } }
+
+    /** What the picture of a workspace is stored under, or null if it has a plain drawing. One that goes along with its button changes whenever that does. */
+    fun faceOf(workspace: Workspace): String? = if (workspace.icon == OPENER) openerOf(workspace)?.iconKey ?: workspace.tile?.iconKey else workspace.face
 
     fun workspaceOf(tile: Tile) = workspaces.find { it.tile?.workspaceId == tile.workspaceId }
 
@@ -823,7 +851,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         // Buttons for it follow, as far as they weren't given a name or icon of their own.
         if (old != null) {
             val (before, after) = Place.of(old).tile to Place.of(old.copy(name = name, icon = icon)).tile
-            renew { if (it is Tile.Link && it.url == before.url) it.copy(name = if (it.name == before.name) after.name else it.name, icon = if (it.icon == before.icon) after.icon else it.icon) else it }
+            renew { if (it is Tile.Link && it.url == before.url) it.copy(name = if (it.name == before.name) after.name else it.name, icon = if (it.icon == before.icon && icon != OPENER) after.icon else it.icon) else it }
         }
         if (grid(to).side != side) saveGrid(to, grid(to).resized(side))
         show(Panel.Grid(to))
@@ -934,6 +962,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         Panel.Saved -> show(Panel.Settings)
         Panel.Welcome -> welcomed()
         Panel.Theme, Panel.Font, Panel.Palettes -> show(Panel.Part(SettingsPart.Look))
+        is Panel.Style -> show(from.from)
+        Panel.Nav -> show(Panel.Part(SettingsPart.Home))
         is Panel.Part -> show(Panel.Settings)
         Panel.Shared -> { shared = null; show(Panel.Home) }
         is Panel.NameWorkspace -> show(from.id?.let { Panel.Grid(it) } ?: Panel.Home)

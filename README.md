@@ -10,6 +10,8 @@ A native home screen made of hexagons. Kotlin and Jetpack Compose, Android 8 or 
 
 To go back, open the phone's Settings, search for "default home app" and pick the old one.
 
+That file is version 1.0.0. Build 1.1.0 as below; it installs over 1.0.0 and keeps your setup.
+
 It installs over WorkspaceHub, its old name, and keeps everything you set up.
 
 ## Build

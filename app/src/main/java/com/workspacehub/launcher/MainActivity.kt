@@ -191,5 +191,5 @@ class MainActivity : ComponentActivity() {
             .onFailure { toast("Open Settings and search for \"default home app\"") }
     }
 
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+    private fun toast(text: String) = Say.show(text)
 }

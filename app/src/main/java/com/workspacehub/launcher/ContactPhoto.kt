@@ -57,6 +57,6 @@ fun ContactPhotoButton(name: String, to: String, onPhoto: (Bitmap) -> Unit) {
         photo?.let(onPhoto)
     }
     val ask = rememberLauncherForActivityResult(RequestPermission()) { yes -> if (yes) look() else note = "Without access to contacts, choose a picture yourself." }
-    TextButton({ if (context.canReadContacts()) look() else ask.launch(Manifest.permission.READ_CONTACTS) }, enabled = name.isNotBlank() || to.isNotBlank()) { Text("Use their contact picture") }
+    WordButton({ if (context.canReadContacts()) look() else ask.launch(Manifest.permission.READ_CONTACTS) }, enabled = name.isNotBlank() || to.isNotBlank()) { Text("Use their contact picture") }
     note?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
 }

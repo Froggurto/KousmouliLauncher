@@ -300,7 +300,7 @@ class RestTest : PhoneTest() {
         compose.runOnUiThread { model().show(Panel.NameWorkspace(null)) }
         compose.waitForIdle()
         compose.onNodeWithText("Name").performTextInput("Trips")
-        flip("Use an app's icon")
+        choose("Icon", "An app's icon")
         press("Maps")
         shot("workspace-form")
         flip("Create")
