@@ -30,9 +30,17 @@ import kotlin.math.pow
 
 /**
  * What a background looks like: its main [hue], how colorful it is from 0 to 1, its [brightness] from 0 to 1, and a
- * [second] hue to shift toward.
+ * [second] hue to shift toward. [colors] are the ones that stand out in it, and [chosen] is a color you picked instead.
  */
-data class Tone(val hue: Float, val vivid: Float, val brightness: Float, val second: Float = (hue + 40) % 360) {
+data class Tone(
+    val hue: Float, val vivid: Float, val brightness: Float, val second: Float = (hue + 40) % 360, val colors: List<Color> = emptyList(), val chosen: Color? = null,
+) {
+    /** The same background with the controls in [color]. */
+    fun with(color: Color): Tone {
+        val hsl = FloatArray(3).also { ColorUtils.colorToHSL(color.toArgb(), it) }
+        return copy(hue = hsl[0], vivid = hsl[1], second = (hsl[0] + 18) % 360, chosen = color)
+    }
+
     /** Whether dark writing suits the background once it is darkened by [dim]. */
     fun isLight(dim: Float) = brightness * (1 - dim).pow(2.2f) > .34f
 
@@ -58,7 +66,7 @@ data class Tone(val hue: Float, val vivid: Float, val brightness: Float, val sec
             // The strongest color that is clearly a different one, if the picture has enough of it.
             val next = votes.indices.filter { minOf((it - best).mod(12), (best - it).mod(12)) > 1 }.maxBy { votes[it] }
             val second = if (votes[next] > votes.sum() * .12f) sums[next] / votes[next] else (main + 40) % 360
-            return Tone(main, (votes.sum() / pixels.size * 2.5f).coerceAtMost(1f), bright / pixels.size, second)
+            return Tone(main, (votes.sum() / pixels.size * 2.5f).coerceAtMost(1f), bright / pixels.size, second, standouts(picture))
         }
 
         @RequiresApi(27)
@@ -70,8 +78,12 @@ data class Tone(val hue: Float, val vivid: Float, val brightness: Float, val sec
             val other = all.filter { chroma(it) > .08f && kotlin.math.abs(it[0] - hsl[0]).let { gap -> minOf(gap, 360 - gap) } > 30 }.maxByOrNull(::chroma)
             val bright = Color(main).luminance()
             val saysLight = Build.VERSION.SDK_INT >= 31 && colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
-            return Tone(hsl[0], (chroma(hsl) * 2.5f).coerceAtMost(1f), if (saysLight) maxOf(bright, .75f) else bright, other?.get(0) ?: ((hsl[0] + 40) % 360))
+            return Tone(hsl[0], (chroma(hsl) * 2.5f).coerceAtMost(1f), if (saysLight) maxOf(bright, .75f) else bright, other?.get(0) ?: ((hsl[0] + 40) % 360),
+                listOfNotNull(colors.primaryColor, colors.secondaryColor, colors.tertiaryColor).map { Color(it.toArgb()) }.distinct())
         }
+
+        /** The colors you would name when describing a picture: common ones, but bright ones sooner than gray. */
+        private fun standouts(picture: Bitmap) = colorGroups(picture.copy(Bitmap.Config.ARGB_8888, false)).sortedByDescending { (color, share) -> share * (.1f + vivid(color)) }.take(6).map { it.first }
 
         private fun chroma(hsl: FloatArray) = hsl[1] * (1 - kotlin.math.abs(2 * hsl[2] - 1))
     }
@@ -104,6 +116,18 @@ fun Tone.scheme(light: Boolean, black: Boolean = false): ColorScheme {
     // Even a slightly colorful background should show clearly in the controls.
     val strength = if (vivid < .04f) 0f else .35f + .65f * vivid
     fun c(luminance: Float, color: Float, of: Float = hue) = shade(of, color * strength, luminance)
+    if (chosen != null) {
+        // Your own color, as it is unless words in it or on it would be hard to read. The menus take more of it too.
+        fun own(of: Float) = shade(of, vivid, if (light) chosen.luminance().coerceAtMost(.075f) else chosen.luminance().coerceIn(.48f, .88f))
+        fun menu(luminance: Float) = shade(hue, vivid * .8f, luminance)
+        val base = copy(chosen = null).scheme(light, black)
+        return base.copy(
+            primary = own(hue), onPrimary = if (light) Color.White else shade(hue, vivid * .7f, .012f), tertiary = own(second), onTertiary = if (light) Color.White else shade(second, vivid * .7f, .012f),
+            surfaceContainerLow = if (light) menu(.78f) else menu(.022f), surfaceContainer = if (light) menu(.74f) else menu(.027f),
+            surfaceContainerHigh = if (light) menu(.7f) else menu(.033f), surfaceContainerHighest = if (light) menu(.66f) else menu(.045f),
+            secondaryContainer = if (light) menu(.56f) else menu(.085f), onSurfaceVariant = if (light) base.onSurfaceVariant else shade(hue, vivid * .35f, .56f),
+        )
+    }
     return if (light) lightColorScheme(
         primary = c(.075f, .9f), onPrimary = c(.93f, .6f), primaryContainer = c(.6f, .8f), onPrimaryContainer = c(.02f, .7f),
         tertiary = c(.075f, .9f, second), onTertiary = c(.93f, .6f, second),

@@ -4,6 +4,7 @@ import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
@@ -27,8 +28,11 @@ import androidx.compose.ui.unit.sp
 import java.util.WeakHashMap
 import kotlin.math.sqrt
 
+/** Whether blocks have light catching their edge, from Settings. */
+val LocalShine = staticCompositionLocalOf { true }
+
 /** Draws hexagons, reusing its objects so that animation doesn't churn memory. */
-class HexPainter {
+class HexPainter(private val shine: Boolean = true) {
     private val path = Path()
     private val wall = Path()
     private val matrix = Matrix()
@@ -95,7 +99,7 @@ class HexPainter {
         }
     }
 
-    private fun topOf(plate: HexPlate, lift: Float) = plate.radius * BLOCK_HEIGHT * (1 + lift * .55f)
+    private fun topOf(plate: HexPlate, lift: Float) = plate.radius * BLOCK_HEIGHT * (1 + lift * .55f).coerceAtLeast(0f)
 
     /**
      * A solid block with [picture], or plain [color], on its top face. [shape] is its outline,
@@ -129,7 +133,8 @@ class HexPainter {
 
         // Sides: one thin strip per outline step, lit from the upper left. Very dark icons get
         // lighter sides, or the height would vanish against the black.
-        val side = if (color.red + color.green + color.blue < .6f) lerp(color, Color(0xFF9AA3AD), .3f) else color
+        val edgeColor = picture?.edge ?: color
+        val side = if (edgeColor.red + edgeColor.green + edgeColor.blue < .6f) lerp(edgeColor, Color(0xFF9AA3AD), .3f) else edgeColor
         for (i in rim.indices) {
             val next = (i + 1) % rim.size
             val edge = rim[next] - rim[i]
@@ -138,7 +143,7 @@ class HexPainter {
             val spill = edge / edge.getDistance() * 1.5f // Overlap the next strip so no hairline shows between them.
             wall.trace(listOf(rim[i], rim[next] + spill, base[next] + spill, base[i]), c)
             val step = (shape[next] - shape[i]).let { it / it.getDistance() }
-            drawPath(wall, lerp(Color.Black, side, .6f - step.y * .2f + step.x * .08f))
+            drawPath(wall, lerp(Color.Black, side, .61f - step.y * .17f + step.x * .15f))
         }
 
         path.trace(rim, c)
@@ -161,10 +166,11 @@ class HexPainter {
             canvas.nativeCanvas.drawPath(path.asAndroidPath(), face)
         } else drawPath(path, color)
 
+        if (!shine) return@with
         // Light catching the upper edge.
         val y = c.y + plate.project(at.x, at.y, top).y
-        val shine = listOf(Color.White.copy(alpha = .55f), Color.White.copy(alpha = .08f))
-        drawPath(path, Brush.verticalGradient(shine, y + high, y + low * .7f), style = Stroke(1.2.dp.toPx()))
+        val light = listOf(Color.White.copy(alpha = .55f), Color.White.copy(alpha = .08f))
+        drawPath(path, Brush.verticalGradient(light, y + high, y + low * .7f), style = Stroke(1.2.dp.toPx()))
     }
 }
 

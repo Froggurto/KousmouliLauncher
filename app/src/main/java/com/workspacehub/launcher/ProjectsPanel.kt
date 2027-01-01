@@ -107,7 +107,7 @@ private enum class Part(val title: String) { Work("Work"), Activity("Activity"),
 /** One repository: its chats, to-dos and notes, and what is happening on GitHub. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink: (String) -> Unit, onSave: (Project, Bitmap?) -> Unit, onBack: () -> Unit) {
+fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink: (String) -> Unit, onSave: (Project, Picked?) -> Unit, onBack: () -> Unit) {
     val project = model.projects[repo.name] ?: Project()
     var editing by remember { mutableStateOf(false) }
     if (editing) return ProjectForm(repo, project, project.logo?.let { icons["file:$it"] }, { to, picture -> editing = false; onSave(to, picture) }) { editing = false }
@@ -191,7 +191,7 @@ private fun ColumnScope.Entries(title: String, entries: List<Entry>?, none: Stri
 }
 
 @Composable
-private fun ProjectForm(repo: Repo, old: Project, oldIcon: HexIcon?, onSave: (Project, Bitmap?) -> Unit, onBack: () -> Unit) {
+private fun ProjectForm(repo: Repo, old: Project, oldIcon: HexIcon?, onSave: (Project, Picked?) -> Unit, onBack: () -> Unit) {
     val chats = remember { old.chats.ifEmpty { listOf(Chat("", "")) }.toMutableStateList() }
     val icon = remember { IconChoice(old.color, old.logo, oldIcon) }
     fun wrong(chat: Chat) = chat.link.isNotBlank() && chatLink(chat.link) == null
@@ -211,7 +211,7 @@ private fun ProjectForm(repo: Repo, old: Project, oldIcon: HexIcon?, onSave: (Pr
         TextButton({ chats.add(Chat("", "")) }, contentPadding = PaddingValues(0.dp)) { Text("Add another chat") }
         Button({
             val kept = chats.filter { it.link.isNotBlank() }.mapIndexed { i, chat -> Chat(chat.name.trim().ifEmpty { "Claude chat" + if (i > 0) " ${i + 1}" else "" }, chatLink(chat.link)!!) }
-            onSave(old.copy(chats = kept, color = icon.color, logo = icon.file), icon.picture)
+            onSave(old.copy(chats = kept, color = icon.color, logo = icon.file), icon.picked)
         }, enabled = chats.none(::wrong) && !icon.busy) { Text("Save") }
     }
 }

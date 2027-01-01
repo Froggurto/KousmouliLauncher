@@ -30,6 +30,9 @@ import kotlinx.coroutines.withContext
 class IconChoice(color: Int, private val oldFile: String?, private val oldIcon: HexIcon?) {
     var color by mutableIntStateOf(color)
     var picture by mutableStateOf<Bitmap?>(null)
+    /** How the new picture is shown. */
+    var style by mutableStateOf(IconStyle())
+    val picked get() = picture?.let { Picked(it, style) }
     var keepsOld by mutableStateOf(oldFile != null)
     var busy by mutableStateOf(false)
 
@@ -60,13 +63,14 @@ fun IconPicker(choice: IconChoice, letter: String, offersSite: Boolean = false, 
         scope.launch {
             val found = withContext(Dispatchers.IO) { read() }
             choice.busy = false
-            if (found != null) choice.picture = found else note = failed
+            if (found != null) { choice.picture = found; choice.style = IconStyle() } else note = failed
         }
     }
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) load("That picture couldn't be read.") { readPicture(context, uri) }
     }
-    val icon = remember(choice.picture, choice.color) { choice.picture?.let { linkIcon(it, Color(choice.color), 256) } } ?: choice.old
+    val logo = remember(choice.picture) { choice.picture?.let(Logo::ofPicture) }
+    val icon = remember(logo, choice.style) { logo?.at(choice.style, 256) } ?: choice.old
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         HexBadge(icon, letter, Color(choice.color), 84)
@@ -79,8 +83,9 @@ fun IconPicker(choice: IconChoice, letter: String, offersSite: Boolean = false, 
         }
     }
     note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    // A finished icon already has its background painted in, so the color no longer matters.
-    if (choice.picture != null || icon == null) ColorRow(choice.color) { choice.color = it }
+    if (logo != null) IconLook(logo, choice.style) { choice.style = it }
+    // The color is only for the letter.
+    else if (icon == null) ColorRow(choice.color) { choice.color = it }
 }
 
 /** A titled page with a back arrow and a scrolling column of fields. */

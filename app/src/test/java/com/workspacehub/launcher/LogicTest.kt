@@ -52,9 +52,9 @@ class LogicTest {
     }
 
     @Test fun `the big hexagon has ten per side and finds the cell under any point`() {
-        assertEquals(271, Cell.all.size)
-        assertEquals(FIELD_SIDE, Cell.all.count { it.r == -(FIELD_SIDE - 1) })
-        for (cell in Cell.all) for (corner in corners) assertEquals(cell, Cell.at(cell.center + corner * .95f))
+        assertEquals(271, Cell.all().size)
+        assertEquals(FIELD_SIDE, Cell.all().count { it.r == -(FIELD_SIDE - 1) })
+        for (cell in Cell.all()) for (corner in corners) assertEquals(cell, Cell.at(cell.center + corner * .95f))
         assertNull(Cell.at(Offset(40f, 0f)))
     }
 
@@ -111,11 +111,11 @@ class LogicTest {
             val plate = HexPlate(100f, lean)
             for (slot in 0 until HOME_SLOTS) {
                 val c = plate.center(slot)
-                assertEquals(slot, plate.slotAt(plate.project(c.x, c.y, 42f), 42f))
+                assertEquals(slot, plate.slotAt(plate.project(c.x, c.y, 34f), 34f))
             }
-            assertNull(plate.slotAt(plate.project(0f, 0f, 21f), 42f))
+            assertNull(plate.slotAt(plate.project(0f, 0f, 17f), 34f))
         }
-        assertNull(HexPlate(100f).slotAt(Offset(400f, 0f), 42f))
+        assertNull(HexPlate(100f).slotAt(Offset(400f, 0f), 34f))
     }
 
     @Test fun `height shows at the bottom at rest and the tops lean toward the finger`() {
@@ -123,6 +123,51 @@ class LogicTest {
         assertTrue(rest.project(0f, 0f, 42f).y < rest.project(0f, 0f, 0f).y)
         val right = HexPlate(100f, Offset(1f, 0f))
         assertTrue(right.project(0f, 0f, 42f).x > right.project(0f, 0f, 0f).x)
+    }
+
+    @Test fun `every side of a block can be seen`() {
+        /** How far the foot sticks out past the top face, seen with the finger that way. */
+        fun foot(lean: Offset, wide: Boolean = false) = HexPlate(100f, if (wide) lean * .3f else lean, 900f, lean).let { it.project(0f, 0f, 0f) - it.project(0f, 0f, 100 * BLOCK_HEIGHT) }
+        for (wide in listOf(false, true)) {
+            assertTrue("top", foot(Offset(0f, 1f), wide).y < -10)
+            assertTrue("bottom", foot(Offset(0f, -1f), wide).y > 20)
+            assertTrue("left", foot(Offset(1f, 0f), wide).x < -12)
+            assertTrue("right", foot(Offset(-1f, 0f), wide).x > 12)
+        }
+        // With the tops leaning down, lower blocks are drawn first so the ones above cover their sides.
+        val down = HexPlate(100f, Offset(0f, 1f))
+        assertTrue(down.depth(Offset(0f, 50f)) < down.depth(Offset.Zero))
+        assertTrue(HexPlate(100f).depth(Offset(0f, 50f)) > HexPlate(100f).depth(Offset.Zero))
+    }
+
+    @Test fun `a workspace has its own size, never too small for what is on it`() {
+        val small = Field().resized(2)
+        assertEquals(2, small.side)
+        assertEquals(7, Cell.all(2).size)
+        assertEquals(small, Field.fromJson(small.toJson()))
+        val large = Field().resized(99).put(Cell(13, 0), Tile.App("a")).paint(Cell(0, 2), 5)
+        assertEquals(FIELD_SIDES.last, large.side)
+        assertEquals(large, Field.fromJson(large.toJson()))
+        assertEquals(14, large.resized(3).side)
+        assertEquals(large.items, large.resized(3).items)
+        val bar = FieldItem.Widget(WidgetKind.Search)
+        assertNull(small.placeWidget(setOf(Cell(1, 0), Cell(2, 0)), bar))
+        assertEquals(4, Field().placeWidget(setOf(Cell(1, 0), Cell(2, 0), Cell(3, 0)), bar)!!.resized(2).side)
+        assertNull(small.gapFor(footprint(4, false), Cell(0, 0)))
+    }
+
+    @Test fun `a chosen theme color is used as it is when it can be read`() {
+        val pink = androidx.compose.ui.graphics.Color(0xFFFFB0D8)
+        val made = Tone(200f, .5f, .1f).with(pink).scheme(false, true).primary
+        assertEquals(pink.red, made.red, .03f)
+        assertEquals(pink.green, made.green, .03f)
+        assertEquals(pink.blue, made.blue, .03f)
+    }
+
+    @Test fun `an icon's own look survives being saved`() {
+        for (style in listOf(IconStyle(), IconStyle(0xFF102030.toInt(), 1.35f), IconStyle(null, .5f))) assertEquals(style, IconStyle.read(style.toString()))
+        for (bad in listOf(null, "", "x", "1 2 3 x")) IconStyle.read(bad)
+        assertEquals(IconStyle(), IconStyle.read("what"))
     }
 
     @Test fun `a widget covers exactly its hexagons, in any solid shape`() {
@@ -259,8 +304,10 @@ class LogicTest {
             val (low, high) = listOf(a.luminance(), b.luminance()).sorted()
             return (high + .05f) / (low + .05f)
         }
-        for (hue in 0 until 360 step 15) for (vivid in listOf(0f, .5f, 1f)) for ((light, black) in listOf(true to false, false to false, false to true)) {
-            val colors = Tone(hue.toFloat(), vivid, .5f).scheme(light, black)
+        // The background's own colors, and then colors someone picked: dark, medium and light.
+        for (hue in 0 until 360 step 15) for (vivid in listOf(0f, .5f, 1f)) for ((light, black) in listOf(true to false, false to false, false to true)) for (own in listOf(null, .1f, .5f, .95f)) {
+            val tone = Tone(hue.toFloat(), vivid, .5f)
+            val colors = (if (own == null) tone else tone.with(androidx.compose.ui.graphics.Color.hsl(hue.toFloat(), vivid, own))).scheme(light, black)
             // The bars let some of the picture through, at worst pure black or white.
             val bars = listOf(androidx.compose.ui.graphics.Color.Black, androidx.compose.ui.graphics.Color.White).map { colors.bar(true).compositeOver(it) }
             val pairs = with(colors) {

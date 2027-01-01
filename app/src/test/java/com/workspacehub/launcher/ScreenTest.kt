@@ -317,7 +317,7 @@ class ScreenTest {
     @Test fun `a website keeps its picture and can be edited`() {
         openApps()
         val picture = android.graphics.Bitmap.createBitmap(200, 100, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
-        model().putLink(Spot.Grid(tab(), Cell(0, 0)), Tile.Link("Wiki", "https://wikipedia.org", WebsiteBlue), picture)
+        model().putLink(Spot.Grid(tab(), Cell(0, 0)), Tile.Link("Wiki", "https://wikipedia.org", WebsiteBlue), Picked(picture))
         compose.waitUntil(5_000) { grid().tile(Cell(0, 0)) != null }
         val icon = (grid().tile(Cell(0, 0)) as Tile.Link).icon!!
         assertTrue(java.io.File(compose.activity.filesDir, "icons/$icon").length() > 0)
@@ -385,7 +385,7 @@ class ScreenTest {
         assertEquals("sample.music", started().component!!.packageName)
         hexagon("Menu").performClick()
         compose.waitForIdle()
-        hexagon("Rename Music workspace").performClick()
+        hexagon("Edit Music workspace").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Name").performTextReplacement("Studio")
         press("Save")
@@ -579,7 +579,7 @@ class ScreenTest {
         // On a hexagon it follows changes to its logo, opens the project, and Back returns home.
         model().put(Spot.Home(0), model().projects.repos[0].tile(kept()))
         val picture = android.graphics.Bitmap.createBitmap(200, 200, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
-        model().setProject(model().projects.repos[0], kept(), picture)
+        model().setProject(model().projects.repos[0], kept(), Picked(picture))
         compose.waitUntil(5_000) { kept().logo != null && (model().tiles.slots[0] as Tile.Link).icon == kept().logo }
         assertNotNull(model().icons["file:" + kept().logo])
         compose.waitForIdle()
@@ -673,7 +673,7 @@ class ScreenTest {
         // Real phones hold far more apps than the ten made up above.
         val apps = manyApps(120)
         var sort by androidx.compose.runtime.mutableStateOf(AppSort.Name)
-        compose.runOnUiThread { compose.activity.setContentForTest { AllApps(apps, sort, false, { it.genre }, { sort = it }, {}, {}, {}) } }
+        compose.runOnUiThread { compose.activity.setContentForTest { AllApps(apps, sort, false, { it.genre }, { sort = it }, {}, {}, {}, {}) } }
         for (order in AppSort.entries) {
             press(order.title)
             val space = compose.onNodeWithTag("honeycomb").fetchSemanticsNode().boundsInRoot
@@ -694,7 +694,7 @@ class ScreenTest {
         touch { down(from); moveTo((from + to) / 2f); moveTo(to) }
         shot("all-apps-sliding")
         assertNull(started())
-        touch { up() }
+        touch { advanceEventTime(300); up() }
         assertEquals("sample.notes", started().component!!.packageName)
         model().show(Panel.AllApps)
         press("Genre")
@@ -817,16 +817,161 @@ class ScreenTest {
         assertNull(model().tone)
     }
 
-    @Test fun `old round and square icons fill the hexagon`() {
+    private val finger = Offset(60f, 0f)
+
+    @Test fun `swiping sideways turns to all apps and back`() {
+        fill()
+        // From the clear space above the hexagons, either way, slowly or not.
+        for (way in listOf(1f, -1f)) {
+            touch { down(Offset(width / 2f - way * 300, height * .2f)); repeat(10) { moveBy(finger * way, 40) }; up() }
+            assertEquals(Panel.AllApps, model().panel)
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Weather").fetchSemanticsNodes().isNotEmpty() }
+            val from = hexagon("Browser").fetchSemanticsNode().boundsInRoot.center
+            touch { down(from); repeat(8) { moveBy(finger) }; up() }
+            assertEquals(Panel.Home, model().panel)
+        }
+        // A flick that crosses apps turns the page too, but only a sideways one.
+        val from = hexagon("Maps").fetchSemanticsNode().boundsInRoot.center
+        touch { down(from); repeat(8) { moveBy(finger) }; up() }
+        assertEquals(Panel.AllApps, model().panel)
+        compose.runOnUiThread { model().leave() }
+        compose.waitForIdle()
+        touch { down(Offset(width / 2f, height * .1f)); repeat(5) { moveBy(Offset(10f, 60f)) }; up() }
+        assertEquals(Panel.Home, model().panel)
+        assertNull(started())
+    }
+
+    @Test fun `turning the page is animated`() {
+        fill()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { model().swipe(Panel.AllApps, 1) }
+        compose.mainClock.advanceTimeByFrame()
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        repeat(7) { compose.mainClock.advanceTimeByFrame() }
+        shot("turning")
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.runOnUiThread { model().show(Panel.Home) }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        hexagon("Menu").performClick()
+        compose.mainClock.advanceTimeBy(120)
+        shot("menu-opening")
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test fun `every side of a hexagon shows as the finger moves`() {
+        fill()
+        for ((name, off) in listOf("down" to Offset(0f, 1f), "left" to Offset(-1f, 0f), "right" to Offset(1f, 0f), "up" to Offset(0f, -1f))) {
+            touch { down(center + Offset(0f, 0f)); moveTo(center + off * 480f) }
+            shot("lean-$name")
+            touch { moveTo(center); advanceEventTime(300); up() }
+        }
+        compose.runOnUiThread { model().change(model().look.copy(shine = false)) }
+        compose.waitForIdle()
+        touch { down(center); moveTo(center + Offset(0f, 480f)) }
+        shot("lean-down-no-shine")
+        touch { cancel() }
+    }
+
+    @Test fun `an icon's color and zoom can be changed everywhere at once`() {
+        fill()
+        val key = model().tiles.slots[0]!!.iconKey!!
+        fun corner() = model().icons[key]!!.bitmap.let { it.getPixel(it.width / 2, 4) }
+        val before = corner()
+        hold("Phone")
+        press("Icon color and zoom")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Save").fetchSemanticsNodes().isNotEmpty() }
+        shot("icon")
+        hexagon("Any color").performClick()
+        hexagon("Color").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(300f) }
+        hexagon("Zoom").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(1.6f) }
+        compose.waitForIdle()
+        shot("icon-any-color")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        compose.waitUntil(5_000) { corner() != before }
+        compose.waitForIdle()
+        assertEquals(Panel.Home, model().panel)
+        assertEquals(1.6f, model().styleOf(key).zoom, .01f)
+        assertEquals(model().styleOf(key).fill, corner())
+        assertEquals(corner(), model().apps!!.first { it.key == key }.icon!!.bitmap.let { it.getPixel(it.width / 2, 4) })
+        shot("home-own-icon")
+        model().setStyle(key, IconStyle())
+        compose.waitUntil(5_000) { corner() == before }
+    }
+
+    @Test fun `a theme color comes from the wallpaper or anywhere`() {
+        fill()
+        background(Color.rgb(20, 60, 140), Color.rgb(240, 120, 90))
+        compose.runOnUiThread { model().show(Panel.Settings) }
+        compose.waitForIdle()
+        val colors = model().themeColors
+        assertTrue("$colors", colors.size in 2..6 && colors !== Paints)
+        hexagon(colors[1].first).performClick()
+        compose.waitForIdle()
+        assertEquals(colors[1].second, model().look.theme)
+        hexagon("Any color").performClick()
+        compose.waitForIdle()
+        hexagon("Color").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(140f) }
+        hexagon("Strength").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(.9f) }
+        compose.waitForIdle()
+        shot("settings-theme")
+        assertEquals(140f, model().tone!!.hue, 3f)
+        assertEquals(model().look, Look.fromPrefs(compose.activity.getSharedPreferences("home", Context.MODE_PRIVATE)))
+        compose.runOnUiThread { model().show(Panel.Home) }
+        tap("Menu")
+        shot("menu-theme")
+    }
+
+    @Test fun `a workspace can be made larger or smaller`() {
+        openApps()
+        addToGrid(Cell(0, -2), "Notes")
+        compose.onAllNodesWithText("Grid")[0].performClick()
+        compose.waitForIdle()
+        hexagon("Size").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(3f) }
+        compose.waitForIdle()
+        shot("workspace-size")
+        press("Save")
+        assertEquals(3, grid().side)
+        shot("grid-small")
+        touch { click(at(Cell(0, -2))) }
+        assertEquals("sample.notes", started().component!!.packageName)
+        // There is nothing past the edge to hold.
+        touch { longClick(at(Cell(0, -3))) }
+        assertTrue(model().panel is Panel.Grid)
+        compose.runOnUiThread { model().nameWorkspace(tab(), "Grid", 16) }
+        compose.waitForIdle()
+        assertEquals(16, grid().side)
+        assertNotNull(grid().tile(Cell(0, -2)))
+    }
+
+    @Test fun `old round and square icons are shown whole, on a color of their own`() {
         fun old(draw: (Canvas, Paint) -> Unit) = android.graphics.drawable.BitmapDrawable(
             compose.activity.resources, android.graphics.Bitmap.createBitmap(192, 192, android.graphics.Bitmap.Config.ARGB_8888).also { draw(Canvas(it), Paint(Paint.ANTI_ALIAS_FLAG)) },
         )
-        val round = old { canvas, paint -> paint.color = Color.rgb(37, 180, 90); canvas.drawCircle(96f, 96f, 80f, paint) }
+        val round = old { canvas, paint -> paint.color = Color.rgb(37, 180, 90); canvas.drawCircle(96f, 96f, 80f, paint); paint.color = Color.WHITE; canvas.drawRect(70f, 60f, 90f, 130f, paint) }
         val square = old { canvas, paint -> paint.color = Color.rgb(37, 90, 180); canvas.drawRoundRect(20f, 20f, 172f, 172f, 24f, 24f, paint) }
         for ((drawable, color) in listOf(round to Color.rgb(37, 180, 90), square to Color.rgb(37, 90, 180))) {
             val icon = hexIcon(drawable, 200).bitmap
-            for (corner in corners) (Offset(100f, 100f) + corner * 96f).let { assertEquals(Integer.toHexString(color), Integer.toHexString(icon.getPixel(it.x.toInt(), it.y.toInt()))) }
+            assertEquals(color, icon.getPixel(100, 100))
+            for (corner in corners) (Offset(100f, 100f) + corner * 96f).let {
+                val seen = icon.getPixel(it.x.toInt(), it.y.toInt())
+                for (part in listOf(Color::red, Color::green, Color::blue)) assertEquals(part(color).toFloat(), part(seen).toFloat(), 3f)
+            }
         }
+        // A plain shape gets a darker shade, or it would vanish, and none of it is cut off.
+        val star = old { canvas, paint ->
+            paint.color = Color.rgb(230, 60, 60)
+            canvas.drawRect(20f, 86f, 172f, 106f, paint)
+            canvas.drawRect(86f, 20f, 106f, 172f, paint)
+        }
+        val icon = hexIcon(star, 200).bitmap
+        val fill = icon.getPixel(4, 4)
+        assertNotEquals(Color.rgb(230, 60, 60), fill)
+        assertTrue(Color.red(fill) > Color.blue(fill))
+        for (x in listOf(13, 186)) assertEquals("$x", fill, icon.getPixel(x, 100))
+        assertEquals(Color.rgb(230, 60, 60), icon.getPixel(30, 100))
+        assertEquals(Color.GREEN, hexIcon(star, 200, IconStyle(Color.GREEN)).bitmap.getPixel(4, 4))
     }
 }
 

@@ -8,18 +8,26 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** A block's height, as a share of the hexagon's radius. */
-const val BLOCK_HEIGHT = .42f
+const val BLOCK_HEIGHT = .34f
 
 /**
  * A plate of hexagons in simple 3D. Positions are relative to the middle of the screen, in pixels,
  * with z pointing out of it. [lean] runs from -1 to 1 on each axis: which way the plate tips.
- * [eye] is how far away it is seen from; nearer looks more dramatic.
+ * [eye] is how far away it is seen from; nearer looks more dramatic. [tip] is how far the blocks
+ * themselves lean, which shows the sides away from the finger. A wide grid leans less than its blocks.
  */
-class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val eye: Float = radius * 9) {
+class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val eye: Float = radius * 9, tip: Offset = lean) {
     private val sinX = sin(lean.x * MAX_LEAN)
     private val cosX = cos(lean.x * MAX_LEAN)
     private val sinY = sin(lean.y * MAX_LEAN)
     private val cosY = cos(lean.y * MAX_LEAN)
+    /** How far a point moves for each pixel it stands above the top faces. At rest the lower sides show. */
+    private val skew = Offset(tip.x * TIP_ACROSS, tip.y * (if (tip.y > 0) TIP_DOWN else TIP_UP) - RISE)
+    /** The way the blocks lean on screen. */
+    private val toward by lazy { project(0f, 0f, radius) - project(0f, 0f, 0f) }
+
+    /** Sorts blocks for drawing: those farthest the way everything leans come first, since the rest cover their sides. */
+    fun depth(at: Offset) = -(at.x * toward.x + at.y * toward.y)
 
     fun center(slot: Int): Offset {
         val outer = slot - HOME_SLOTS
@@ -34,9 +42,11 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
      * below, like a keycap.
      */
     fun project(x: Float, y: Float, z: Float): Offset {
-        val y0 = y - (z - radius * BLOCK_HEIGHT) * RISE
-        val x1 = x * cosX + z * sinX
-        val z1 = -x * sinX + z * cosX
+        val above = z - radius * BLOCK_HEIGHT
+        val x0 = x + above * skew.x
+        val y0 = y + above * skew.y
+        val x1 = x0 * cosX + z * sinX
+        val z1 = -x0 * sinX + z * cosX
         val y1 = y0 * cosY + z1 * sinY
         val z2 = -y0 * sinY + z1 * cosY
         val scale = eye / (eye - z2)
@@ -65,7 +75,11 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
         private const val RAD = (PI / 180).toFloat()
         private const val MAX_LEAN = 17 * RAD
         const val GAP = 1.09f
-        private const val RISE = .8f
+        private const val RISE = .5f
+        private const val TIP_ACROSS = .55f
+        // More is needed downward, to get past the lower sides that show at rest.
+        private const val TIP_DOWN = .95f
+        private const val TIP_UP = .3f
         private const val SHIFT = .16f
 
         /** A unit pointy-top hexagon with rounded corners, as points in order around the edge. */

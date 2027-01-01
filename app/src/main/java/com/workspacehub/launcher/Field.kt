@@ -10,12 +10,14 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** How many hexagons run along each side of the big hexagon. */
+/** How many hexagons run along each side of the big hexagon, unless a workspace has its own size. */
 const val FIELD_SIDE = 10
+val FIELD_SIDES = 2..16
 
 /** One hexagon's place in the grid: [r] counts rows from the middle, [q] slants along them. */
 data class Cell(val q: Int, val r: Int) {
-    val inside get() = maxOf(abs(q), abs(r), abs(q + r)) < FIELD_SIDE
+    /** How many steps it is from the middle. */
+    val ring get() = maxOf(abs(q), abs(r), abs(q + r))
 
     operator fun plus(other: Cell) = Cell(q + other.q, r + other.r)
     operator fun minus(other: Cell) = Cell(q - other.q, r - other.r)
@@ -30,19 +32,19 @@ data class Cell(val q: Int, val r: Int) {
         else -> Cell(q, r - 1)
     }
 
-    /** Whether it is on the rim of the big hexagon. */
-    val edge get() = maxOf(abs(q), abs(r), abs(q + r)) == FIELD_SIDE - 1
-
     /** Its center, in units of the hexagon's radius. */
     val center get() = Offset(sqrt(3f) * (q + r / 2f), 1.5f * r)
 
     companion object {
-        val all: List<Cell> = buildList {
-            for (r in -FIELD_SIDE + 1 until FIELD_SIDE) for (q in -FIELD_SIDE + 1 until FIELD_SIDE) Cell(q, r).let { if (it.inside) add(it) }
+        private val made = HashMap<Int, List<Cell>>()
+
+        /** Every place in a big hexagon with [side] along each side. */
+        fun all(side: Int = FIELD_SIDE): List<Cell> = made.getOrPut(side) {
+            buildList { for (r in -side + 1 until side) for (q in -side + 1 until side) Cell(q, r).let { if (it.ring < side) add(it) } }
         }
 
         /** The hexagon under a point given in units of the radius, or null outside the big hexagon. */
-        fun at(p: Offset): Cell? = nearest(p).takeIf { it.inside }
+        fun at(p: Offset, side: Int = FIELD_SIDE): Cell? = nearest(p).takeIf { it.ring < side }
 
         fun nearest(p: Offset): Cell {
             val r = p.y / 1.5f
@@ -80,11 +82,11 @@ fun joined(cells: Set<Cell>): Boolean {
 }
 
 /** Hexagons closed in by [cells] on all sides. */
-fun holes(cells: Set<Cell>): Set<Cell> {
-    val outside = Cell.all.filter { it.edge && it !in cells }.toHashSet()
+fun holes(cells: Set<Cell>, side: Int): Set<Cell> {
+    val outside = Cell.all(side).filter { it.ring == side - 1 && it !in cells }.toHashSet()
     val queue = ArrayDeque(outside)
-    while (queue.isNotEmpty()) queue.removeFirst().let { cell -> for (side in 0 until 6) cell.neighbor(side).let { if (it.inside && it !in cells && outside.add(it)) queue += it } }
-    return Cell.all.filter { it !in cells && it !in outside }.toSet()
+    while (queue.isNotEmpty()) queue.removeFirst().let { cell -> for (way in 0 until 6) cell.neighbor(way).let { if (it.ring < side && it !in cells && outside.add(it)) queue += it } }
+    return Cell.all(side).filter { it !in cells && it !in outside }.toSet()
 }
 
 sealed interface FieldItem {
@@ -98,8 +100,13 @@ sealed interface FieldItem {
     }
 }
 
-/** Everything on one big hexagon grid. */
-data class Field(val items: Map<Cell, FieldItem> = emptyMap()) {
+/** Everything on one big hexagon grid with [side] hexagons along each side. */
+data class Field(val items: Map<Cell, FieldItem> = emptyMap(), val side: Int = FIELD_SIDE) {
+    /** The smallest size that still holds everything on it. */
+    val smallest: Int get() = maxOf(FIELD_SIDES.first, 1 + ((items.keys + covered.keys).maxOfOrNull { it.ring } ?: 0))
+
+    fun resized(to: Int) = copy(side = to.coerceIn(smallest, FIELD_SIDES.last))
+
     val tiles: List<Pair<Cell, Tile>> get() = items.mapNotNull { (cell, item) -> (item as? FieldItem.Holds)?.let { cell to it.tile } }
     fun tile(cell: Cell): Tile? = (items[cell] as? FieldItem.Holds)?.tile
     val widgets: List<Pair<Cell, FieldItem.Widget>> get() = items.mapNotNull { (cell, item) -> (item as? FieldItem.Widget)?.let { cell to it } }
@@ -112,7 +119,7 @@ data class Field(val items: Map<Cell, FieldItem> = emptyMap()) {
     /** Whether there is an app, link or widget here, rather than bare grid or paint. */
     fun solid(cell: Cell) = cell in covered || items[cell] is FieldItem.Holds
 
-    private fun with(cell: Cell, item: FieldItem?) = Field(if (item == null) items - cell else items + (cell to item))
+    private fun with(cell: Cell, item: FieldItem?) = copy(items = if (item == null) items - cell else items + (cell to item))
 
     /** Puts a tile down, taking the place of whatever covered that hexagon. */
     fun put(cell: Cell, tile: Tile) = remove(cell).with(cell, FieldItem.Holds(tile))
@@ -120,16 +127,16 @@ data class Field(val items: Map<Cell, FieldItem> = emptyMap()) {
 
     /** Puts a widget over exactly these hexagons, painting included. Null if apps are in the way or they aren't one solid shape. */
     fun placeWidget(cells: Set<Cell>, widget: FieldItem.Widget): Field? {
-        val all = cells + holes(cells)
-        if (!joined(all) || all.any { !it.inside || solid(it) }) return null
+        val all = cells + holes(cells, side)
+        if (!joined(all) || all.any { it.ring >= side || solid(it) }) return null
         val at = all.minWith(compareBy({ it.r }, { it.q }))
-        return Field(items - all + (at to widget.copy(shape = all.map { it - at })))
+        return copy(items = items - all + (at to widget.copy(shape = all.map { it - at })))
     }
 
     /** The bare spot nearest [near] where [shape] fits, or null if there is none. */
     fun gapFor(shape: List<Cell>, near: Cell): Set<Cell>? {
         val middle = shape.fold(Offset.Zero) { sum, cell -> sum + cell.center } / shape.size.toFloat()
-        return Cell.all.filter { at -> shape.all { (at + it).let { cell -> cell.inside && items[cell] == null && cell !in covered } } }
+        return Cell.all(side).filter { at -> shape.all { (at + it).let { cell -> cell.ring < side && items[cell] == null && cell !in covered } } }
             // Rounded, so that equally close gaps count as equal and the left one always wins.
             .minWithOrNull(compareBy({ ((it.center + middle - near.center).getDistanceSquared() * 100).roundToInt() }, { it.q }))
             ?.let { at -> shape.map { at + it }.toSet() }
@@ -161,7 +168,7 @@ data class Field(val items: Map<Cell, FieldItem> = emptyMap()) {
                 .put("color", item.color).put("data", JSONObject(item.data))
         }
         json.put("q", cell.q).put("r", cell.r)
-    }).toString()
+    }).apply { if (side != FIELD_SIDE) put(JSONObject().put("side", side)) }.toString()
 
     companion object {
         /** Whether a grid was saved by a version that painted triangles, which [fromJson] turns into whole hexagons. */
@@ -170,6 +177,7 @@ data class Field(val items: Map<Cell, FieldItem> = emptyMap()) {
         /** Skips anything unreadable, so one bad entry can't lose the rest. */
         fun fromJson(text: String?): Field {
             val saved = runCatching { JSONArray(text!!) }.getOrNull() ?: return Field()
+            val side = (0 until saved.length()).firstNotNullOfOrNull { saved.optJSONObject(it)?.optInt("side")?.takeIf { side -> side in FIELD_SIDES } } ?: FIELD_SIDE
             return Field((0 until saved.length()).mapNotNull { i ->
                 runCatching {
                     val json = saved.getJSONObject(i)
@@ -183,14 +191,14 @@ data class Field(val items: Map<Cell, FieldItem> = emptyMap()) {
                             val data = json.getJSONObject("data")
                             val shape = json.optJSONArray("shape")?.let { list -> List(list.length() / 2) { Cell(list.getInt(it * 2), list.getInt(it * 2 + 1)) } }
                                 ?: footprint(json.getInt("width"), json.getBoolean("tall")) // Before 0.5.
-                            check(shape.all { (cell + it).inside } && Cell(0, 0) in shape)
+                            check(shape.all { (cell + it).ring < side } && Cell(0, 0) in shape)
                             FieldItem.Widget(WidgetKind.valueOf(json.getString("widget")), shape, json.getInt("color"), data.keys().asSequence().associateWith(data::getString))
                         }
                         else -> FieldItem.Holds(Tile.fromJson(json))
                     }
-                    item?.let { cell to it }?.takeIf { cell.inside }
+                    item?.let { cell to it }?.takeIf { cell.ring < side }
                 }.getOrNull()
-            }.toMap())
+            }.toMap(), side)
         }
     }
 }

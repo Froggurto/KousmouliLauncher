@@ -70,17 +70,19 @@ private enum class Tool { Brush, Erase }
 /** One line of the grid, in units of the radius. [quiet] lines show only while you are editing. */
 private class GridLine(val a: Offset, val b: Offset, val rim: Boolean, val quiet: Boolean)
 
-private val gridLines: List<GridLine> by lazy {
+private val madeLines = HashMap<Int, List<GridLine>>()
+
+private fun gridLines(side: Int): List<GridLine> = madeLines.getOrPut(side) {
     // Neighbor across the side between corner i and corner i + 1.
     val across = listOf(1 to -1, 1 to 0, 0 to 1, -1 to 1, -1 to 0, 0 to -1)
-    Cell.all.flatMap { cell ->
+    Cell.all(side).flatMap { cell ->
         (0 until 6).mapNotNull { i ->
             val other = Cell(cell.q + across[i].first, cell.r + across[i].second)
             // Shared sides are drawn once, by the hexagon on their left or top.
-            if (other.inside && i > 2) return@mapNotNull null
+            if (other.ring < side && i > 2) return@mapNotNull null
             // A fixed scatter: the same few lines show every time, like a worn pattern.
             val scatter = ((cell.q * 73_856_093) xor (cell.r * 19_349_663) xor (i * 83_492_791)).mod(100)
-            GridLine(cell.center + corners[i], cell.center + corners[(i + 1) % 6], !other.inside, scatter >= 38)
+            GridLine(cell.center + corners[i], cell.center + corners[(i + 1) % 6], other.ring >= side, scatter >= 38)
         }
     }
 }
@@ -120,9 +122,12 @@ fun HexField(
     val middle = Offset(width / 2, height / 2)
     /** A grid cell's radius at normal zoom. Blocks are a little smaller, to leave a gap. */
     val unit = with(density) { 40.dp.toPx() }
-    val fieldWidth = 1.7321f * (2 * FIELD_SIDE - 1)
-    val fieldHeight = 1.5f * (2 * FIELD_SIDE - 2) + 2
+    val fieldWidth = 1.7321f * (2 * field.side - 1)
+    val fieldHeight = 1.5f * (2 * field.side - 2) + 2
     val minZoom = minOf(width / fieldWidth, height / fieldHeight) / unit * .94f
+    // A small workspace starts out filling the screen's width rather than lost in the middle of it.
+    val maxZoom = maxOf(MAX_ZOOM, minZoom)
+    LaunchedEffect(field.side, minZoom) { view.zoom = view.zoom.coerceIn(minZoom, maxZoom) }
     val lean = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     var glide by remember { mutableStateOf<Job?>(null) }
     var pressed by remember { mutableStateOf<Cell?>(null) }
@@ -145,7 +150,7 @@ fun HexField(
     val stroke by rememberUpdatedState(onStroke)
     val strokeEnd by rememberUpdatedState(onStrokeEnd)
 
-    fun plate() = HexPlate(unit * view.zoom / HexPlate.GAP, lean.value, maxOf(width, height) * 2.6f)
+    fun plate() = HexPlate(unit * view.zoom / HexPlate.GAP, lean.value, maxOf(width, height) * 2.6f, lean.value / FIELD_LEAN)
 
     /** A point on screen, in units of the cell radius from the big hexagon's middle. */
     fun toGrid(finger: Offset) = (plate().unproject(finger - middle) - view.pan) / (unit * view.zoom)
@@ -166,7 +171,7 @@ fun HexField(
         scope.launch { lean.animateTo((if (far > 1) raw / far else raw) * FIELD_LEAN, spring(.6f, 200f)) }
     }
 
-    fun use(on: Field, at: Offset): Field = Cell.at(at)?.let { on.paint(it, if (tool == Tool.Brush) color else null) } ?: on
+    fun use(on: Field, at: Offset): Field = Cell.at(at, on.side)?.let { on.paint(it, if (tool == Tool.Brush) color else null) } ?: on
 
     Box(
         Modifier.fillMaxSize().testTag("grid").pointerInput(unit, middle) {
@@ -179,18 +184,18 @@ fun HexField(
                 var drawn = before
                 var at = toGrid(down.position)
                 // The first hexagon touched decides whether this stroke adds to a widget's area or takes away.
-                val adding = Cell.at(at)?.let { it in shaping?.cells.orEmpty() } != true
+                val adding = Cell.at(at, before.side)?.let { it in shaping?.cells.orEmpty() } != true
                 var chosen = shaping?.cells.orEmpty()
                 fun draw(point: Offset) {
                     if (shaping == null) drawn = use(drawn, point)
-                    else Cell.at(point)?.let { if (!adding) chosen = chosen - it else if (!before.solid(it) || before.owner(it) == shaping.from) chosen = chosen + it }
+                    else Cell.at(point, before.side)?.let { if (!adding) chosen = chosen - it else if (!before.solid(it) || before.owner(it) == shaping.from) chosen = chosen + it }
                 }
                 fun show() = if (shaping == null) stroke(drawn) else select(chosen)
                 var moved = false
                 var held = false
                 var two = false
                 val speed = VelocityTracker()
-                val start = Cell.at(at)
+                val start = Cell.at(at, before.side)
                 if (drawing) {
                     draw(at)
                     show()
@@ -228,7 +233,7 @@ fun HexField(
                             holding = null
                             val centroid = event.calculateCentroid(useCurrent = false) - middle
                             val old = view.zoom
-                            view.zoom = (old * event.calculateZoom()).coerceIn(minZoom, MAX_ZOOM)
+                            view.zoom = (old * event.calculateZoom()).coerceIn(minZoom, maxZoom)
                             moveTo(centroid + (view.pan - centroid) * (view.zoom / old) + event.calculatePan())
                             event.changes.forEach { it.consume() }
                             continue
@@ -287,10 +292,17 @@ fun HexField(
         }
     )
 
-    val painter = remember { HexPainter() }
+    val shine = LocalShine.current
+    val painter = remember(shine) { HexPainter(shine) }
     val ink = MaterialTheme.colorScheme.primary
     val second = MaterialTheme.colorScheme.tertiary
     val behind = MaterialTheme.colorScheme.surface
+    // Everything rises out of the grid when you arrive, and what you touch rises a little more.
+    val rise = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { rise.animateTo(1f, spring(.6f, 120f)) }
+    var lifted by remember { mutableStateOf<Cell?>(null) }
+    if (pressed != null) lifted = pressed
+    val press = animateFloatAsState(if (pressed != null) 1f else 0f, spring(.5f, 380f), label = "press")
     val editing = choosing != null || painting || placing != null
     val glow = animateFloatAsState(if (holding != null) 1f else 0f, tween(if (holding != null) 450 else 200), label = "glow")
     val art = field.widgets.associate { (cell, widget) -> key(cell) { cell to if (widget.data["picture"] != null) null else widgetArt(widget, minute, unit * 1.3f) } }
@@ -303,7 +315,7 @@ fun HexField(
 
         val quiet = ArrayList<Offset>()
         val rim = ArrayList<Offset>()
-        for (line in gridLines) {
+        for (line in gridLines(field.side)) {
             if (line.quiet && !line.rim && !editing && glow.value == 0f) continue
             val a = place(line.a)
             if (!visible(a)) continue
@@ -336,9 +348,10 @@ fun HexField(
         pressed?.takeIf { !field.solid(it) }?.let { cell ->
             painter.outline(this, plate, cell.center * scale + view.pan, ink)
         }
-        for ((cell, item) in field.items.entries.sortedBy { it.key.r }) {
+        val sunk = (1 - rise.value) * 1.8f
+        for ((cell, item) in field.items.entries.sortedBy { plate.depth(it.key.center) }) {
             val at = cell.center * scale + view.pan
-            val lift = if (pressed == cell) 1f else 0f
+            val lift = press.value * (if (cell == lifted) 1f else 0f) - sunk
             if (item is FieldItem.Holds && visible(place(cell.center))) painter.tile(this, plate, at, lift, item.tile, icons, measurer)
             if (item is FieldItem.Widget && item.cells(cell).any { visible(place(it.center)) }) {
                 if (cell == placing?.from) continue
@@ -359,7 +372,7 @@ fun HexField(
         WidgetContent(
             widget, minute, box.width * 40, box.height * 40,
             Modifier.graphicsLayer {
-                val at = plate().project(middleOf.x * unit * view.zoom + view.pan.x, middleOf.y * unit * view.zoom + view.pan.y, unit * view.zoom * BLOCK_HEIGHT)
+                val at = plate().project(middleOf.x * unit * view.zoom + view.pan.x, middleOf.y * unit * view.zoom + view.pan.y, unit * view.zoom / HexPlate.GAP * BLOCK_HEIGHT)
                 translationX = middle.x + at.x - size.width / 2
                 translationY = middle.y + at.y - size.height / 2
                 scaleX = view.zoom
@@ -377,7 +390,7 @@ fun HexField(
     }
 
     // Invisible, for screen readers: the drawing itself means nothing to them.
-    val named = if (choosing != null) Cell.all.filter { field.owner(it) == it && field.items[it] !is FieldItem.Widget } else field.tiles.map { it.first }
+    val named = if (choosing != null) Cell.all(field.side).filter { field.owner(it) == it && field.items[it] !is FieldItem.Widget } else field.tiles.map { it.first }
     for (cell in named) key(cell) {
         val tile = field.tile(cell)
         val box = with(density) { unit.toDp() }
@@ -386,7 +399,7 @@ fun HexField(
                 val p = middle + cell.center * (unit * view.zoom) + view.pan - Offset(unit / 2, unit / 2)
                 IntOffset(p.x.roundToInt(), p.y.roundToInt())
             }.size(box).semantics {
-                contentDescription = tile?.let { tileName(it, apps) } ?: "Empty hexagon, row ${cell.r + FIELD_SIDE}, place ${cell.q + minOf(FIELD_SIDE, FIELD_SIDE + cell.r)}"
+                contentDescription = tile?.let { tileName(it, apps) } ?: "Empty hexagon, row ${cell.r + field.side}, place ${cell.q + minOf(field.side, field.side + cell.r)}"
                 role = Role.Button
                 onClick { if (choosing != null) onChoose(cell) else if (tile != null) onOpen(tile); true }
                 if (tile != null) onLongClick("Options") { onMenu(cell); true }
@@ -397,19 +410,17 @@ fun HexField(
     if (!editing) Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = TOP_CONTROLS).size(48.dp).semantics {
         contentDescription = "Add something"
         role = Role.Button
-        onClick { Cell.all.filter { !field.solid(it) }.minByOrNull { (it.center * (unit * view.zoom) + view.pan).getDistanceSquared() }?.let(onAdd); true }
+        onClick { Cell.all(field.side).filter { !field.solid(it) }.minByOrNull { (it.center * (unit * view.zoom) + view.pan).getDistanceSquared() }?.let(onAdd); true }
     })
 
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = TOP_CONTROLS + 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (choosing != null) ChoosingHint(onCancel)
-        else if (field.items.isEmpty() && !editing) Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black) {
+        Hint(choosing != null) { ChoosingHint(onCancel) }
+        Hint(field.items.isEmpty() && !editing) { Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black) {
             Text("Hold a hexagon to add something", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        } }
     }
 
-    if (painting) Surface(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
+    RisingBar(Unit.takeIf { painting }, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) { Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.navigationBarsPadding()) {
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -420,20 +431,20 @@ fun HexField(
             }
             Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { ColorRow(color) { color = it; tool = Tool.Brush } }
         }
-    }
-    if (placing != null) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    } }
+    RisingBar(placing, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) { shown -> Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.navigationBarsPadding()) {
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Drag over the hexagons it should cover")
-                    Text("${placing.cells.size} chosen. Start on a chosen one to take away.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text("${shown.cells.size} chosen. Start on a chosen one to take away.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onCancel) { Text("Cancel") }
-                Button(onPlace, enabled = placing.cells.isNotEmpty()) { Text("Done") }
+                Button(onPlace, enabled = shown.cells.isNotEmpty()) { Text("Done") }
             }
         }
-    }
+    } }
 }
 
 @Composable

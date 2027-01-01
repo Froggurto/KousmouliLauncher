@@ -14,15 +14,21 @@ data class Look(
     val twoRings: Boolean = false,
     /** Whether the controls take the colors of the phone's wallpaper even over plain black. */
     val tint: Boolean = true,
+    /** The color chosen for the buttons and menus, or null to follow the background. */
+    val theme: Int? = null,
+    /** Whether hexagons have light catching their edge. */
+    val shine: Boolean = true,
 ) {
     fun save(prefs: SharedPreferences) = prefs.edit().putString("look.backdrop", backdrop.name).putString("look.picture", picture)
-        .putFloat("look.dim", dim).putBoolean("look.twoRings", twoRings).putBoolean("look.tint", tint).apply()
+        .putFloat("look.dim", dim).putBoolean("look.twoRings", twoRings).putBoolean("look.tint", tint)
+        .putBoolean("look.shine", shine).apply { if (theme != null) putInt("look.theme", theme) else remove("look.theme") }.apply()
 
     companion object {
         fun fromPrefs(prefs: SharedPreferences) = Look().let { base ->
             Look(
                 Backdrop.entries.find { it.name == prefs.getString("look.backdrop", null) } ?: base.backdrop, prefs.getString("look.picture", null),
                 prefs.getFloat("look.dim", base.dim), prefs.getBoolean("look.twoRings", base.twoRings), prefs.getBoolean("look.tint", base.tint),
+                if (prefs.contains("look.theme")) prefs.getInt("look.theme", 0) else null, prefs.getBoolean("look.shine", base.shine),
             )
         }
     }

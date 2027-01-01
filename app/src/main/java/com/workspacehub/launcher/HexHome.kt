@@ -24,6 +24,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -53,6 +54,7 @@ fun HexHome(
     onChoose: (Int) -> Unit,
     onCancel: () -> Unit,
     onMenu: (Int) -> Unit,
+    onSwipe: (way: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) = BoxWithConstraints(modifier) {
     val density = LocalDensity.current
@@ -77,6 +79,7 @@ fun HexHome(
     LaunchedEffect(hint) { if (hint) { kotlinx.coroutines.delay(2_500); hint = false } }
     val pick by rememberUpdatedState(onChoose)
     val menu by rememberUpdatedState(onMenu)
+    val swipe by rememberUpdatedState(onSwipe)
 
     fun choose(slot: Int) {
         val tile = current.slots[slot]
@@ -98,6 +101,9 @@ fun HexHome(
                 var last = down.position
                 var dragged = false
                 var held = false
+                val speed = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+                // From the middle, a quick move onto an app means that app.
+                val fromMiddle = (down.position - middle).getDistance() < radius
                 target = slotAt(last)
                 leanTo(last)
                 try {
@@ -120,6 +126,7 @@ fun HexHome(
                         val change = event.changes.find { it.id == down.id } ?: break
                         if (change.positionChanged()) {
                             last = change.position
+                            speed.addPosition(change.uptimeMillis, last)
                             if ((last - down.position).getDistance() > viewConfiguration.touchSlop) dragged = true
                             leanTo(last)
                             val over = slotAt(last)
@@ -130,6 +137,13 @@ fun HexHome(
                         }
                         if (!change.pressed) {
                             val slot = target
+                            speed.addPosition(change.uptimeMillis, change.position)
+                            val moved = last - down.position
+                            val onApp = slot != null && current.slots[slot] != null
+                            if (waiting == null && !held && sideways(moved) && (!onApp || !fromMiddle && flicked(moved, speed.calculateVelocity().x))) {
+                                swipe(if (moved.x < 0) 1 else -1)
+                                break
+                            }
                             // A drag that ends on an empty hexagon is a change of mind, not a request to fill it.
                             if (slot != null && (!dragged || current.slots[slot] != null || waiting != null)) choose(slot)
                             break
@@ -148,7 +162,10 @@ fun HexHome(
     val lifts = List(slots) { slot ->
         animateFloatAsState(if (target == slot) 1f else 0f, spring(.45f, Spring.StiffnessMediumLow), label = "lift")
     }
-    val painter = remember { HexPainter() }
+    // Each block rises out of the plate when it arrives.
+    val rises = List(slots) { slot -> key(slot, tiles.slots[slot]) { remember { Animatable(0f) }.also { LaunchedEffect(Unit) { kotlinx.coroutines.delay(60L + slot * 35); it.animateTo(1f, spring(.55f, 170f)) } } } }
+    val shine = LocalShine.current
+    val painter = remember(shine) { HexPainter(shine) }
     val (first, second) = MaterialTheme.colorScheme.run { primary to tertiary }
     // The outlines shift from one of the wallpaper's colors to the other down the screen.
     fun ink(y: Float) = lerp(first, second, (.5f + y / (radius * if (two) 8 else 5)).coerceIn(0f, 1f))
@@ -157,9 +174,9 @@ fun HexHome(
         val plate = plate(lean.value)
         painter.outline(this, plate, Offset.Zero, ink(0f).copy(alpha = if (backdrop) .5f else .16f), behind)
         // Farthest first, so a nearer block covers the side of the one behind it.
-        for (slot in (0 until slots).sortedBy { plate.center(it).y }) {
+        for (slot in (0 until slots).sortedBy { plate.depth(plate.center(it)) }) {
             val at = plate.center(slot)
-            val lift = lifts[slot].value
+            val lift = lifts[slot].value - (1 - rises[slot].value) * 1.8f
             val tile = tiles.slots[slot]
             if (tile != null) painter.tile(this, plate, at, lift, tile, icons, measurer) else {
                 val ink = ink(at.y)
@@ -172,9 +189,11 @@ fun HexHome(
     // The finger covers the icon while dragging, so the name shows clear of it.
     val named = target?.let { tiles.slots[it] }
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = TOP_CONTROLS + 12.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (choosing != null) ChoosingHint(onCancel) else if (hint) Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-            Text("Hold a hexagon to add something", Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
-        } else if (named != null) Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent) {
+        Hint(choosing != null) { ChoosingHint(onCancel) }
+        Hint(hint && choosing == null) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) { Text("Hold a hexagon to add something", Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) }
+        }
+        if (named != null && choosing == null && !hint) Surface(shape = CircleShape, color = if (backdrop) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent) {
             Text(tileName(named, apps), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
         }
     }

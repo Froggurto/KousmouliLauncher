@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(light) {
                 WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light }
             }
-            LauncherTheme(remember(tone, light, black) { tone?.scheme(light, black) ?: BlackScheme }) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
+            LauncherTheme(remember(tone, light, black) { tone?.scheme(light, black) ?: BlackScheme }, look.shine) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
         }
     }
 

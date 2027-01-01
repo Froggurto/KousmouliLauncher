@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
-import androidx.compose.ui.graphics.Color
 import java.net.URL
 
 /** Addresses where a page says its icons are, best first, then the two places sites usually keep one. */
@@ -53,12 +52,3 @@ fun readPicture(context: Context, uri: Uri, side: Int = 900): Bitmap? = runCatch
         }
     } else context.contentResolver.openInputStream(uri)!!.use { readBitmap(it.readBytes(), side) }
 }.getOrNull()
-
-/** Fits a picture to a hexagon. A logo with see-through edges sits on [color], enlarged to nearly fill it. */
-fun linkIcon(picture: Bitmap, color: Color, size: Int): HexIcon {
-    val source = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)
-    val side = minOf(source.width, source.height)
-    val square = Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side)
-    val result = fillHexagon(square, size, behind = color)
-    return HexIcon(result, mainColor(result))
-}

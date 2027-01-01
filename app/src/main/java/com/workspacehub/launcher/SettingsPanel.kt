@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -24,7 +25,7 @@ import kotlinx.coroutines.withContext
 /** [onHome] asks Android for the change; the switch follows what the phone is really set to. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsPanel(isDefaultHome: Boolean, look: Look, onHome: (Boolean) -> Unit, onLook: (Look) -> Unit, onPicture: (Bitmap) -> Unit) =
+fun SettingsPanel(isDefaultHome: Boolean, look: Look, auto: Color, colors: List<Pair<String, Int>>, onHome: (Boolean) -> Unit, onLook: (Look) -> Unit, onPicture: (Bitmap) -> Unit) =
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
         val context = LocalContext.current
@@ -43,6 +44,13 @@ fun SettingsPanel(isDefaultHome: Boolean, look: Look, onHome: (Boolean) -> Unit,
         )
         Toggle("Second ring on the home tab", "Twelve more hexagons around the first six. What you put there is kept if you turn this off.", look.twoRings) { onLook(look.copy(twoRings = it)) }
 
+        Toggle("Shine on hexagons", "A line of light along the edge of each hexagon.", look.shine) { onLook(look.copy(shine = it)) }
+
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
+            Text("Color of buttons and menus", style = MaterialTheme.typography.bodyLarge)
+            Text("A follows the background. ${if (colors === Paints) "Or pick one" else "The next ones are your wallpaper's main colors"}, and the rainbow mixes any color.", color = quiet, style = MaterialTheme.typography.bodyMedium)
+            ColorChoice(look.theme, auto, colors) { onLook(look.copy(theme = it)) }
+        }
         Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
             Text("Background", style = MaterialTheme.typography.bodyLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -52,7 +60,7 @@ fun SettingsPanel(isDefaultHome: Boolean, look: Look, onHome: (Boolean) -> Unit,
             }
             if (unreadable) Text("That picture couldn't be read.", color = MaterialTheme.colorScheme.error)
             if (look.backdrop == Backdrop.Picture) TextButton(::pick, contentPadding = PaddingValues(0.dp)) { Text("Choose another picture") }
-            if (look.backdrop == Backdrop.Black) FilterChip(look.tint, { onLook(look.copy(tint = !look.tint)) }, { Text("Color the menus like the phone's wallpaper") })
+            if (look.backdrop == Backdrop.Black && look.theme == null) FilterChip(look.tint, { onLook(look.copy(tint = !look.tint)) }, { Text("Color the menus like the phone's wallpaper") })
             if (look.backdrop != Backdrop.Black) {
                 Text("Darken it", Modifier.padding(top = 8.dp), quiet)
                 Slider(look.dim, { onLook(look.copy(dim = it)) }, Modifier.semantics { contentDescription = "Darken the background" }, valueRange = 0f..(.85f))

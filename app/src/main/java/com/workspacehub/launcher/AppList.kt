@@ -36,7 +36,7 @@ val HexShape = GenericShape { size, _ ->
 
 /** Every installed app with a search box. [onLink] adds rows for a website or a Claude artifact, and [onWidget] one for widgets. */
 @Composable
-fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, onLink: ((Tile.Link, Bitmap?) -> Unit)?, onWidget: ((WidgetKind) -> Unit)? = null,
+fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, onLink: ((Tile.Link, Picked?) -> Unit)?, onWidget: ((WidgetKind) -> Unit)? = null,
     installed: Set<String> = emptySet(), projects: List<Tile.Link> = emptyList(), icons: Map<String, HexIcon> = emptyMap(), onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var linking by remember { mutableStateOf<Boolean?>(null) } // True for an artifact, false for a website.
@@ -82,7 +82,7 @@ fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, on
                 AddRow(label, if (artifact) CLAY else WebsiteBlue) { linking = artifact }
             }
             items(results, key = { it.key }) { app ->
-                ListRow(app.label, { onPick(app) }) {
+                ListRow(app.label, { onPick(app) }, Modifier.animateItem()) {
                     val icon = app.icon
                     if (icon != null) Image(remember(icon) { icon.bitmap.asImageBitmap() }, null, Modifier.fillMaxSize())
                     else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest))
@@ -127,8 +127,8 @@ fun TitleRow(title: String, backLabel: String, onBack: () -> Unit) =
     }
 
 @Composable
-private fun ListRow(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) = Row(
-    Modifier.clickable(role = Role.Button, onClick = onClick).fillMaxWidth().padding(horizontal = 24.dp, vertical = 9.dp),
+private fun ListRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: @Composable () -> Unit) = Row(
+    modifier.clickable(role = Role.Button, onClick = onClick).fillMaxWidth().padding(horizontal = 24.dp, vertical = 9.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Box(Modifier.size(44.dp).clip(HexShape)) { icon() }

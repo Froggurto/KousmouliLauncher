@@ -170,7 +170,7 @@ fun ContactFields(choice: ContactChoice, installed: Set<String>, onApp: (ChatApp
 
 /** Adds or changes a person's hexagon. */
 @Composable
-fun ContactForm(old: Tile.Link?, oldIcon: HexIcon?, installed: Set<String>, onSave: (Tile.Link, Bitmap?) -> Unit, onBack: () -> Unit) {
+fun ContactForm(old: Tile.Link?, oldIcon: HexIcon?, installed: Set<String>, onSave: (Tile.Link, Picked?) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val choice = remember {
         val app = ChatApp.named(old?.via) ?: ChatApp.entries.firstOrNull { it.packages.any(installed::contains) } ?: ChatApp.Call
@@ -183,7 +183,7 @@ fun ContactForm(old: Tile.Link?, oldIcon: HexIcon?, installed: Set<String>, onSa
         ContactFields(choice, installed, { app -> if (ChatApp.entries.any { it.color == icon.color }) icon.color = app.color }, { icon.picture = it })
         IconPicker(icon, choice.name)
         Button(
-            { address?.let { onSave(Tile.Link(choice.name.trim(), it, icon.color, icon.file, choice.app.name, choice.to.trim()), icon.picture) } },
+            { address?.let { onSave(Tile.Link(choice.name.trim(), it, icon.color, icon.file, choice.app.name, choice.to.trim()), icon.picked) } },
             enabled = choice.name.isNotBlank() && address != null && !icon.busy,
         ) { Text(if (old == null) "Add" else "Save") }
     }

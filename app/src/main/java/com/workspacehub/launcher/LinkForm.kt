@@ -11,7 +11,7 @@ const val WebsiteBlue = 0xFF3E8EF0.toInt()
 
 /** Adds or changes a website or Claude artifact: its name, link and icon. */
 @Composable
-fun LinkForm(artifact: Boolean, old: Tile.Link?, oldIcon: HexIcon?, onSave: (Tile.Link, android.graphics.Bitmap?) -> Unit, onBack: () -> Unit) {
+fun LinkForm(artifact: Boolean, old: Tile.Link?, oldIcon: HexIcon?, onSave: (Tile.Link, Picked?) -> Unit, onBack: () -> Unit) {
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
     var link by remember { mutableStateOf(old?.url.orEmpty()) }
     val icon = remember { IconChoice(old?.color ?: if (artifact) CLAY else WebsiteBlue, old?.icon, oldIcon) }
@@ -34,7 +34,7 @@ fun LinkForm(artifact: Boolean, old: Tile.Link?, oldIcon: HexIcon?, onSave: (Til
         )
         IconPicker(icon, name, offersSite = !artifact, site = url)
         Button(
-            { url?.let { onSave(Tile.Link(name.trim(), it, icon.color, icon.file), icon.picture) } },
+            { url?.let { onSave(Tile.Link(name.trim(), it, icon.color, icon.file), icon.picked) } },
             enabled = name.isNotBlank() && url != null && !icon.busy,
         ) { Text(if (old == null) "Add" else "Save") }
     }

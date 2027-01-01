@@ -39,13 +39,15 @@ sealed interface Panel {
     data class Grid(val id: String) : Panel
     data object Projects : Panel
     data object Settings : Panel
-    /** Naming a workspace: a new one if [id] is null. */
+    /** Naming and sizing a workspace: a new one if [id] is null. */
     data class NameWorkspace(val id: String?) : Panel
     data class Repository(val repo: Repo, val from: Panel = Projects) : Panel
     /** The full app list, for opening apps. */
     data object AllApps : Panel
     /** The app list, for filling one hexagon. */
     data class Add(val spot: Spot) : Panel
+    /** Changing the color around an icon and its zoom. [key] is a [Tile.iconKey]. */
+    data class EditIcon(val key: String, val name: String, val from: Panel) : Panel
     /** Changing a website or artifact that is already placed. */
     data class EditLink(val spot: Spot, val link: Tile.Link) : Panel
     /** Setting up a new widget, or changing one that is placed. */
@@ -105,13 +107,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** The colors of the phone's own wallpaper. */
     var phoneTone by mutableStateOf<Tone?>(null)
     /** What the launcher's colors should match, or null for plain gray on black. A background of unknown color counts as dark gray. */
-    val tone get() = when (look.backdrop) {
+    val tone get() = look.theme?.let { (backTone ?: Tone(0f, 0f, 0f)).with(Color(it)) } ?: backTone
+    /** The background's own colors. */
+    val backTone get() = when (look.backdrop) {
         Backdrop.Black -> phoneTone.takeIf { look.tint }
         Backdrop.Phone -> phoneTone ?: Tone(0f, 0f, 0f)
         Backdrop.Picture -> pictureTone
     }
+    /** Colors to choose the theme from: the background's own, or failing that a plain set. */
+    val themeColors: List<Pair<String, Int>> get() =
+        (if (look.backdrop == Backdrop.Picture) pictureTone else phoneTone)?.colors?.ifEmpty { null }?.let(::named) ?: Paints
     /** Whether the background is bright enough for dark writing. */
-    val light get() = look.backdrop != Backdrop.Black && tone?.isLight(look.dim) == true
+    val light get() = look.backdrop != Backdrop.Black && backTone?.isLight(look.dim) == true
 
     fun change(to: Look) {
         val same = to.backdrop == look.backdrop && to.picture == look.picture
@@ -138,6 +145,43 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val (picture, tone) = withContext(Dispatchers.IO) { name?.let { BitmapFactory.decodeFile(File(pictures, it).path) }.let { it to it?.let(Tone::of) } }
         wallpaper = picture
         pictureTone = tone
+    }
+
+    /** Icons whose color or zoom you changed, by [Tile.iconKey]. */
+    private val styles = mutableStateMapOf<String, IconStyle>().also { all ->
+        for ((key, text) in prefs.all) if (key.startsWith("icon.")) all[key.removePrefix("icon.")] = IconStyle.read(text as? String)
+    }
+
+    fun styleOf(key: String) = styles[key] ?: IconStyle()
+
+    private fun keepStyle(key: String, style: IconStyle) {
+        if (style == IconStyle()) styles.remove(key) else styles[key] = style
+        prefs.edit().run { if (style == IconStyle()) remove("icon.$key") else putString("icon.$key", style.toString()) }.apply()
+    }
+
+    /** An icon as it was before any color or zoom. Null if it is gone. */
+    suspend fun logo(key: String): Logo? = withContext(Dispatchers.IO) {
+        if (!key.startsWith("file:")) installed.logo(key) else BitmapFactory.decodeFile(File(pictures, key.removePrefix("file:")).path)?.let(Logo::ofPicture)
+    }
+
+    /** Changes an icon everywhere it is shown. */
+    fun setStyle(key: String, style: IconStyle) {
+        keepStyle(key, style)
+        viewModelScope.launch {
+            val icon = logo(key)?.let { withContext(Dispatchers.Default) { it.at(style, iconSize).also { icon -> icon.shade } } } ?: return@launch
+            if (key in icons) icons[key] = icon
+            apps = apps?.map { if (it.key == key) it.copy(icon = icon) else it }
+        }
+    }
+
+    /** The way a swipe just turned the page: 1 when the next one comes from the right, -1 from the left. */
+    var turn by mutableStateOf<Int?>(null)
+        private set
+
+    /** Turns from the home tab to all apps, or back. */
+    fun swipe(to: Panel, way: Int) {
+        show(to)
+        turn = way
     }
 
     var sort by mutableStateOf(AppSort.entries.find { it.name == prefs.getString("sort", null) } ?: AppSort.Name)
@@ -200,6 +244,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun dropUnusedPictures() {
         val used = iconKeys().map { it.removePrefix("file:") }.toSet() + setOfNotNull(look.picture)
+        for (key in styles.keys.toList()) if (key.startsWith("file:") && key.removePrefix("file:") !in used) keepStyle(key, IconStyle())
         viewModelScope.launch(Dispatchers.IO) { pictures.listFiles()?.forEach { if (it.name !in used) it.delete() } }
     }
 
@@ -208,7 +253,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         loading = viewModelScope.launch {
             loadIcons(refresh = true)
             withContext(Dispatchers.IO) {
-                installed.load { list ->
+                installed.load(::styleOf) { list ->
                     ensureActive()
                     launch(Dispatchers.Main) {
                         // Keep icons already on screen while the new ones load.
@@ -221,24 +266,31 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun loadIcons(refresh: Boolean) {
+        // A widget's photo covers several hexagons, so it stays as it is.
+        val photos = grids.values.flatMap { grid -> grid.widgets.mapNotNull { it.second.data["picture"] } }.toSet()
         for (key in iconKeys()) {
             val file = if (key.startsWith("file:")) key.removePrefix("file:") else null
             if (key in icons && (!refresh || file != null)) continue
             val icon = withContext(Dispatchers.IO) {
                 if (key.startsWith("chat:")) installed.iconOf(ChatApp.named(key.removePrefix("chat:"))?.packages.orEmpty().toList())
-                else if (file == null) installed.largeIcon(key)
-                else BitmapFactory.decodeFile(File(pictures, file).path)?.let { HexIcon(it, mainColor(it)) }
+                else if (file in photos) BitmapFactory.decodeFile(File(pictures, file!!).path)?.let { HexIcon(it, mainColor(it)) }
+                else logo(key)?.at(styleOf(key), iconSize)
             }
             if (icon != null) icons[key] = icon else icons.remove(key)
         }
     }
 
-    /** Saves a picture for good and returns its file name. */
-    private suspend fun keep(icon: HexIcon): String {
+    /** Saves a picture for good and returns its file name. [icon] is what it looks like on a hexagon. */
+    private suspend fun keep(picture: Bitmap, icon: HexIcon): String {
         val name = "${UUID.randomUUID()}.png"
-        withContext(Dispatchers.IO) { File(pictures, name).outputStream().use { icon.bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        withContext(Dispatchers.IO) { File(pictures, name).outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         icons["file:$name"] = icon
         return name
+    }
+
+    private suspend fun keep(picked: Picked): String {
+        val (picture, icon) = withContext(Dispatchers.Default) { Logo.tidy(picked.bitmap).let { it to Logo.ofPicture(it).at(picked.style, iconSize) } }
+        return keep(picture, icon).also { keepStyle("file:$it", picked.style) }
     }
 
     private fun saveHome(home: HomeTiles) {
@@ -279,10 +331,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun workspaceOf(tile: Tile) = workspaces.find { it.tile?.workspaceId == tile.workspaceId }
 
-    /** Names a workspace, making it first if [id] is null, and goes there. */
-    fun nameWorkspace(id: String?, name: String) {
+    /** Names and sizes a workspace, making it first if [id] is null, and goes there. */
+    fun nameWorkspace(id: String?, name: String, side: Int = grid(id.orEmpty()).side) {
         val to = id ?: "own:${UUID.randomUUID()}"
         saveWorkspaces(if (id == null) workspaces + Workspace(name, null, to) else workspaces.map { if (it.id == id) it.copy(name = name) else it })
+        if (grid(to).side != side) saveGrid(to, grid(to).resized(side))
         show(Panel.Grid(to))
     }
 
@@ -315,6 +368,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         choosing = null
         placing = null
         painting = false
+        turn = null
         panel = to
     }
 
@@ -325,6 +379,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         is Panel.EditWidget -> show(tabOf(from.spot))
         is Panel.UseWidget -> show(tabOf(from.spot))
         is Panel.Repository -> show(from.from)
+        is Panel.EditIcon -> show(from.from)
         is Panel.NameWorkspace -> show(from.id?.let { Panel.Grid(it) } ?: Panel.Home)
         else -> show(Panel.Home)
     }
@@ -348,12 +403,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** Places a website or artifact. [picture] replaces its icon; without one, [Tile.Link.icon] is kept. */
-    fun putLink(spot: Spot, link: Tile.Link, picture: Bitmap?) {
+    fun putLink(spot: Spot, link: Tile.Link, picture: Picked?) {
         if (picture == null) return put(spot, link)
-        viewModelScope.launch {
-            val icon = withContext(Dispatchers.Default) { linkIcon(picture, Color(link.color), iconSize) }
-            put(spot, link.copy(icon = keep(icon)))
-        }
+        viewModelScope.launch { put(spot, link.copy(icon = keep(picture))) }
     }
 
     /** Takes a widget's settings from its form. A new one goes on to choose its hexagons. */
@@ -361,7 +413,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val ready = if (photo == null) widget else {
                 val soft = if (photo.config == Bitmap.Config.ARGB_8888) photo else photo.copy(Bitmap.Config.ARGB_8888, false)
-                widget.copy(data = widget.data + ("picture" to keep(HexIcon(soft, mainColor(soft)))))
+                widget.copy(data = widget.data + ("picture" to keep(soft, HexIcon(soft, mainColor(soft)))))
             }
             show(tabOf(spot))
             if (isNew) placing = Placing(spot.id, ready, grid(spot.id).gapFor(ready.shape, spot.cell) ?: setOf(spot.cell), null)
@@ -395,9 +447,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Saves what a widget holds, without leaving it. */
     fun updateWidget(spot: Spot.Grid, widget: FieldItem.Widget) = saveGrid(spot.id, grid(spot.id).updateWidget(spot.cell, widget))
 
-    fun setProject(repo: Repo, project: Project, picture: Bitmap?) {
+    fun setProject(repo: Repo, project: Project, picture: Picked?) {
         viewModelScope.launch {
-            val logo = picture?.let { keep(withContext(Dispatchers.Default) { linkIcon(it, Color(project.color), iconSize) }) }
+            val logo = picture?.let { keep(it) }
             val to = if (logo != null) project.copy(logo = logo) else project
             projects.set(repo.name, to)
             // Hexagons that already show this project change with it.
@@ -446,7 +498,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val steps = undoable[id].orEmpty()
         val last = steps.lastOrNull() ?: return
         undoable[id] = steps.dropLast(1)
-        saveGrid(id, last)
+        // The size isn't part of what is undone, unless the old drawing needs more room.
+        saveGrid(id, last.resized(grid(id).side))
     }
 
     /** Opens something with [start], first bringing its workspace up behind it if it has one. */

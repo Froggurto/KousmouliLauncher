@@ -11,10 +11,20 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,26 +34,32 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** A call waiting for your yes. [run] makes it. */
 private class Calling(val name: String, val address: String, val run: () -> Unit)
 
 @Composable
-fun LauncherTheme(colors: ColorScheme = BlackScheme, content: @Composable () -> Unit) = MaterialTheme(shifting(colors), content = content)
+fun LauncherTheme(colors: ColorScheme = BlackScheme, shine: Boolean = true, content: @Composable () -> Unit) =
+    MaterialTheme(shifting(colors)) { CompositionLocalProvider(LocalShine provides shine, content = content) }
 
 @Composable
 fun LauncherScreen(
@@ -64,7 +80,7 @@ fun LauncherScreen(
     val panel = model.panel
     fun go(to: Panel) {
         model.show(to)
-        scope.launch { drawer.close() }
+        scope.launch { drawer.glide(DrawerValue.Closed) }
     }
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     fun start(intent: Intent, failed: String) {
@@ -126,8 +142,7 @@ fun LauncherScreen(
         if (model.choosing != null || model.painting || model.placing != null) model.show(panel) else model.leave()
     }
     val look = model.look
-    // Pages of text keep a plain background, so only the hexagon screens show the picture.
-    val open = panel == Panel.Home || panel is Panel.Grid || panel == Panel.AllApps
+    val auto = remember(model.backTone, model.light, look.backdrop) { model.backTone?.scheme(model.light, look.backdrop == Backdrop.Black) ?: BlackScheme }.primary
     val backdrop = look.backdrop != Backdrop.Black
 
     ModalNavigationDrawer(
@@ -135,21 +150,27 @@ fun LauncherScreen(
         // Only the menu button opens it, so it never steals a drag meant for the hexagons.
         gesturesEnabled = drawer.isOpen,
         drawerContent = {
-            BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
+            BackHandler(drawer.isOpen) { scope.launch { drawer.glide(DrawerValue.Closed) } }
             SideMenu(panel, model, ::go) { deleting = it }
         },
     ) {
-        Surface(Modifier.fillMaxSize(), color = if (open && look.backdrop == Backdrop.Phone) Color.Transparent else MaterialTheme.colorScheme.background) {
-            val picture = model.wallpaper
-            if (open && look.backdrop == Backdrop.Picture && picture != null) Image(remember(picture) { picture.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            if (open && backdrop) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.dim)))
-            when (panel) {
-                Panel.Home, is Panel.Grid, Panel.Projects, Panel.Settings -> Box(Modifier.fillMaxSize()) {
+        Surface(
+            Modifier.fillMaxSize(), color = if (look.backdrop == Backdrop.Phone) Color.Transparent else MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground,
+        ) {
+            Box {
+            Crossfade(model.wallpaper.takeIf { look.backdrop == Backdrop.Picture }, animationSpec = tween(700), label = "wallpaper") { picture ->
+                if (picture != null) Image(remember(picture) { picture.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            if (backdrop) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.dim)))
+            AnimatedContent(panel, Modifier.fillMaxSize(), { turning(initialState, targetState, model.turn) }, label = "page") { panel ->
+            // Pages of text keep a plain background, so only the hexagon screens show the picture.
+            val open = panel == Panel.Home || panel is Panel.Grid || panel == Panel.AllApps
+            Box(if (open) Modifier.fillMaxSize() else Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { when (panel) {
+                Panel.Home, is Panel.Grid, Panel.Projects, Panel.Settings -> {
                     val grid = panel as? Panel.Grid
-                    val workspace = grid?.let { model.workspaces.find { w -> w.id == it.id } }
                     // The hexagons fill the whole screen. Pages of text start below the menu button.
                     val rest = Modifier.fillMaxSize().then(if (open) Modifier else Modifier.statusBarsPadding().padding(top = TOP_CONTROLS).navigationBarsPadding())
-                    if (grid != null) key(grid.id) {
+                    if (grid != null) {
                         HexField(
                             field = model.grid(grid.id), view = model.view(grid.id), apps = model.apps, icons = model.icons, choosing = model.choosing,
                             placing = model.placing?.takeIf { it.grid == grid.id }, painting = model.painting, backdrop = backdrop, canUndo = model.canUndo(grid.id),
@@ -163,20 +184,14 @@ fun LauncherScreen(
                         tiles = model.tiles, apps = model.apps, icons = model.icons, choosing = model.choosing,
                         slots = if (look.twoRings) ALL_SLOTS else HOME_SLOTS, backdrop = backdrop,
                         onOpen = ::open, onAdd = { model.panel = Panel.Add(Spot.Home(it)) }, onChoose = { model.choose(Spot.Home(it)) },
-                        onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, modifier = rest,
-                    ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, look, onSetHome, model::change, model::useWallpaper) }
+                        onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, onSwipe = { model.swipe(Panel.AllApps, it) }, modifier = rest,
+                    ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, look, auto, model.themeColors, onSetHome, model::change, model::useWallpaper) }
                     else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, { projectMenu = it }, ::openLink) }
-                    TopControls(
-                        backdrop = backdrop, onMenu = { scope.launch { drawer.open() } },
-                        title = workspace?.name, onTitle = { workspace?.let { model.show(Panel.NameWorkspace(it.id)) } },
-                        onOpen = workspace?.tile?.let { tile -> { open(tile) } },
-                        painting = model.painting,
-                        onPaint = if (grid != null) ({ model.choosing = null; model.placing = null; model.painting = !model.painting }) else null,
-                    )
                 }
-                is Panel.NameWorkspace -> NamePage(model.workspaces.find { it.id == panel.id }?.name, { model.nameWorkspace(panel.id, it) }, model::leave)
+                is Panel.NameWorkspace -> WorkspacePage(model.workspaces.find { it.id == panel.id }?.name, model.grid(panel.id.orEmpty()), { name, side -> model.nameWorkspace(panel.id, name, side) }, model::leave)
+                is Panel.EditIcon -> IconPage(panel.name, { model.logo(panel.key) }, model.styleOf(panel.key), { model.setStyle(panel.key, it); model.leave() }, model::leave)
                 Panel.AllApps -> AllApps(
-                    model.apps, model.sort, backdrop, model::genreOf, model::sortBy, { onOpen(Tile.App(it.key)) }, { appMenu = it }, model::leave,
+                    model.apps, model.sort, backdrop, model::genreOf, model::sortBy, { onOpen(Tile.App(it.key)) }, { appMenu = it }, { model.swipe(Panel.Home, it) }, model::leave,
                 )
                 is Panel.Repository -> ProjectPage(
                     panel.repo, model.projects, model.icons, ::openLink, { to, logo -> model.setProject(panel.repo, to, logo) }, model::leave,
@@ -199,6 +214,19 @@ fun LauncherScreen(
                     if (widget.kind == WidgetKind.Search) SearchPage(widget.data["engine"], { model.leave(); openLink(it) }, model::leave)
                     else TaskPage(widget, { model.updateWidget(panel.spot, it) }, model::leave)
                 }
+            } } }
+            // These stay put while the pages change under them.
+            val grid = panel as? Panel.Grid
+            val workspace = grid?.let { model.workspaces.find { w -> w.id == it.id } }
+            AnimatedVisibility(grid != null || panel == Panel.Home || panel == Panel.Projects || panel == Panel.Settings, enter = fadeIn(tween(350)), exit = fadeOut(tween(200))) {
+                TopControls(
+                    backdrop = backdrop, menuOpen = drawer.targetValue == DrawerValue.Open, onMenu = { scope.launch { drawer.glide(DrawerValue.Open) } },
+                    title = workspace?.name, onTitle = { workspace?.let { model.show(Panel.NameWorkspace(it.id)) } },
+                    onOpen = workspace?.tile?.let { tile -> { open(tile) } },
+                    painting = model.painting,
+                    onPaint = if (grid != null) ({ model.choosing = null; model.placing = null; model.painting = !model.painting }) else null,
+                )
+            }
             }
         }
     }
@@ -215,6 +243,7 @@ fun LauncherScreen(
             if (it != null) Action("Go to its workspace") { model.show(Panel.Grid(it.id)) }
             else Action("Give it a workspace") { model.addWorkspace(tileName(tile, model.apps).ifEmpty { "Workspace" }, tile) }
         }
+        tile?.iconKey?.let { key -> Action("Icon color and zoom") { model.show(Panel.EditIcon(key, tileName(tile, model.apps), panel)) } }
         Action("Move") { model.choosing = Choosing(spot) }
         if (tile != null) Action("Replace") { model.panel = Panel.Add(spot) }
         Action("Remove") { model.remove(spot) }
@@ -223,6 +252,7 @@ fun LauncherScreen(
 
     appMenu?.let { app ->
         TileMenu(app.label, { appMenu = null }) {
+            MenuAction("Icon color and zoom") { appMenu = null; model.show(Panel.EditIcon(app.key, app.label, Panel.AllApps)) }
             MenuAction("Change genre (${model.genreOf(app).title})") { appMenu = null; genreFor = app }
             MenuAction("App info and uninstall") { appMenu = null; onInfo(app.key) }
         }
@@ -242,7 +272,7 @@ fun LauncherScreen(
 
     calling?.let { call ->
         AlertDialog(
-            { calling = null },
+            { calling = null }, modifier = Modifier.growIn(),
             icon = { Icon(painterResource(R.drawable.ic_call), null, tint = MaterialTheme.colorScheme.primary) },
             title = { Text("Call ${call.name}?") },
             text = { Text(Uri.decode(call.address.removePrefix("tel:")), Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
@@ -259,7 +289,7 @@ fun LauncherScreen(
 
     deleting?.let { workspace ->
         AlertDialog(
-            { deleting = null },
+            { deleting = null }, modifier = Modifier.growIn(),
             title = { Text("Delete the ${workspace.name} workspace?") },
             text = { Text("Everything arranged and painted in it is lost." + if (workspace.tile != null) " The app itself stays." else "") },
             confirmButton = { TextButton({ model.deleteWorkspace(workspace); deleting = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
@@ -277,12 +307,30 @@ fun tileName(tile: Tile, apps: List<AppEntry>?): String = when (tile) {
     is Tile.App -> if (apps == null) "" else apps.find { it.key == tile.key }?.label ?: "Uninstalled app"
 }
 
+/** Names a workspace and sets how many hexagons it has. */
 @Composable
-private fun NamePage(old: String?, onSave: (String) -> Unit, onBack: () -> Unit) {
+private fun WorkspacePage(old: String?, field: Field, onSave: (String, Int) -> Unit, onBack: () -> Unit) {
     var name by remember { mutableStateOf(old.orEmpty()) }
-    FormPage(if (old == null) "New workspace" else "Rename workspace", onBack) {
+    var side by remember { mutableIntStateOf(field.side) }
+    val least = field.smallest
+    FormPage(if (old == null) "New workspace" else "Edit workspace", onBack) {
         OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
-        Button({ onSave(name.trim()) }, enabled = name.isNotBlank()) { Text(if (old == null) "Create" else "Save") }
+        Text("Size: $side hexagons along each side, ${Cell.all(side).size} in all")
+        val most = FIELD_SIDES.last
+        if (least < most) Slider(side.toFloat(), { side = it.roundToInt() }, Modifier.semantics { contentDescription = "Size" }, valueRange = least.toFloat()..most.toFloat())
+        if (least > FIELD_SIDES.first) Text("It can't get smaller than $least without losing what you placed near the edge.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        val (line, full) = MaterialTheme.colorScheme.run { outline to primary }
+        val shown by animateFloatAsState(side.toFloat(), spring(1f, 260f), label = "size")
+        Canvas(Modifier.fillMaxWidth().height(220.dp)) {
+            val unit = size.height / (3 * shown - 1)
+            val used = field.items.flatMap { (cell, item) -> if (item is FieldItem.Widget) item.cells(cell) else listOf(cell) }.toSet()
+            for (cell in Cell.all(side)) {
+                val at = center + cell.center * unit
+                val shape = Path().apply { corners.forEachIndexed { i, p -> (at + p * unit * .86f).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }; close() }
+                if (cell in used) drawPath(shape, full) else drawPath(shape, line, style = Stroke(1.dp.toPx()))
+            }
+        }
+        Button({ onSave(name.trim(), side) }, enabled = name.isNotBlank()) { Text(if (old == null) "Create" else "Save") }
     }
 }
 
@@ -292,33 +340,37 @@ val TOP_CONTROLS = 60.dp
 /** The menu button and a workspace's controls, floating over the hexagons with nothing behind them but the background. */
 @Composable
 private fun TopControls(
-    backdrop: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, onOpen: (() -> Unit)?, painting: Boolean, onPaint: (() -> Unit)?,
+    backdrop: Boolean, menuOpen: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, onOpen: (() -> Unit)?, painting: Boolean, onPaint: (() -> Unit)?,
 ) = Row(Modifier.statusBarsPadding().fillMaxWidth().height(TOP_CONTROLS).padding(horizontal = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     // Each has its own small backing, so it can be read over any picture.
     val plate = MaterialTheme.colorScheme.bar(backdrop)
-    MenuButton(onMenu)
+    MenuButton(menuOpen, onMenu)
     Box(Modifier.weight(1f)) {
         if (title != null) Surface(shape = CircleShape, color = plate) {
-            TextButton(onTitle, Modifier.semantics { onClick("Rename", null) }) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            TextButton(onTitle, Modifier.semantics { onClick("Change name or size", null) }) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
-    if (onOpen != null) Surface(shape = CircleShape, color = plate) { TextButton(onOpen) { Text("Open") } }
-    if (onPaint != null) FilledIconToggleButton(
-        painting, { onPaint() }, colors = IconButtonDefaults.filledIconToggleButtonColors(
+    Hint(onOpen != null) { if (onOpen != null) Surface(shape = CircleShape, color = plate) { TextButton(onOpen) { Text("Open") } } }
+    Hint(onPaint != null) { FilledIconToggleButton(
+        painting, { onPaint?.invoke() }, colors = IconButtonDefaults.filledIconToggleButtonColors(
             containerColor = plate, contentColor = MaterialTheme.colorScheme.onSurface,
             checkedContainerColor = MaterialTheme.colorScheme.primary, checkedContentColor = MaterialTheme.colorScheme.onPrimary,
         ),
-    ) { Icon(painterResource(R.drawable.ic_brush), "Paint hexagons") }
+    ) { Icon(painterResource(R.drawable.ic_brush), "Paint hexagons") } }
 }
 
 /** A raised hexagon in the strongest colors, so it stands out over any background. */
 @Composable
-private fun MenuButton(onClick: () -> Unit) {
+private fun MenuButton(open: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.size(48.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick), Alignment.Center) {
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val down by animateFloatAsState(if (pressed) 1f else 0f, spring(.5f, 420f), label = "press")
+    val turn by animateFloatAsState(if (open) 90f else 0f, spring(.7f, 160f), label = "turn")
+    Box(Modifier.size(48.dp).clickable(touch, null, role = Role.Button, onClick = onClick), Alignment.Center) {
         Box(Modifier.padding(top = 5.dp).size(44.dp).clip(HexShape).background(lerp(colors.tertiary, Color.Black, .5f)))
-        Box(Modifier.padding(bottom = 2.dp).size(44.dp).clip(HexShape).background(Brush.linearGradient(listOf(colors.primary, colors.tertiary))), Alignment.Center) {
-            Icon(painterResource(R.drawable.ic_menu), "Menu", Modifier.size(22.dp), colors.onPrimary)
+        Box(Modifier.padding(bottom = 2.dp).size(44.dp).offset(y = 3.dp * down).clip(HexShape).background(Brush.linearGradient(listOf(colors.primary, colors.tertiary))), Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_menu), "Menu", Modifier.size(22.dp).rotate(turn), colors.onPrimary)
         }
     }
 }
@@ -343,7 +395,7 @@ private fun SideMenu(
             },
             badge = {
                 Row {
-                    IconButton({ go(Panel.NameWorkspace(workspace.id)) }, Modifier.size(40.dp)) { Icon(painterResource(R.drawable.ic_edit), "Rename ${workspace.name} workspace", Modifier.size(18.dp), quiet) }
+                    IconButton({ go(Panel.NameWorkspace(workspace.id)) }, Modifier.size(40.dp)) { Icon(painterResource(R.drawable.ic_edit), "Edit ${workspace.name} workspace", Modifier.size(18.dp), quiet) }
                     IconButton({ onDelete(workspace) }, Modifier.size(40.dp)) { Icon(painterResource(R.drawable.ic_close), "Delete ${workspace.name} workspace", Modifier.size(18.dp), quiet) }
                 }
             },

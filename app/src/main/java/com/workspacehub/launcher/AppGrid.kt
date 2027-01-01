@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -56,7 +57,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AllApps(
     apps: List<AppEntry>?, sort: AppSort, backdrop: Boolean, genre: (AppEntry) -> Genre, onSort: (AppSort) -> Unit,
-    onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, onClose: () -> Unit,
+    onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, onSwipe: (way: Int) -> Unit, onClose: () -> Unit,
 ) = Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
     var query by remember { mutableStateOf("") }
     val results = searchApps(apps.orEmpty(), query)
@@ -84,12 +85,12 @@ fun AllApps(
     if (results.isEmpty()) Text(
         if (apps == null) "Reading your apps…" else if (query.isBlank()) "No apps found on this phone." else "No app matches “${query.trim()}”.",
         Modifier.padding(24.dp).background(MaterialTheme.colorScheme.bar(backdrop), CircleShape).padding(horizontal = 16.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant,
-    ) else Honeycomb(arrange(results, sort, genre), backdrop, onOpen, onMenu, Modifier.weight(1f).fillMaxWidth())
+    ) else Honeycomb(arrange(results, sort, genre), backdrop, onOpen, onMenu, Modifier.weight(1f).fillMaxWidth(), onSwipe)
 }
 
-/** Slide over the apps to see their names and let go to open one. Pinch to zoom, then drag to move around. */
+/** Slide over the apps to see their names and let go to open one, or swipe sideways to leave. Pinch to zoom, then drag to move around. */
 @Composable
-fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, modifier: Modifier) =
+fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry) -> Unit, modifier: Modifier, onSwipe: ((way: Int) -> Unit)? = null) =
     BoxWithConstraints(modifier.clipToBounds().testTag("honeycomb")) {
         val density = LocalDensity.current
         val haptics = LocalHapticFeedback.current
@@ -130,8 +131,9 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
         var pressed by remember { mutableStateOf<String?>(null) }
         val open by rememberUpdatedState(onOpen)
         val menu by rememberUpdatedState(onMenu)
+        val swipe by rememberUpdatedState(onSwipe)
         val entries by rememberUpdatedState(byKey)
-        fun plate() = HexPlate(radius() * zoom / HexPlate.GAP, lean.value, maxOf(width, height) * 2.6f)
+        fun plate() = HexPlate(radius() * zoom / HexPlate.GAP, lean.value, maxOf(width, height) * 2.6f, lean.value / .3f)
         fun appAt(finger: Offset): String? {
             val at = (plate().unproject(finger - middle) - pan) / zoom
             return shown.places.keys.minByOrNull { (placeOf(it) - at).getDistanceSquared() }?.takeIf { (placeOf(it) - at).getDistance() < radius() }
@@ -152,6 +154,8 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                 val down = awaitFirstDown()
                 var moved = false
                 var two = false
+                var last = down.position
+                val speed = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
                 pressed = appAt(down.position)
                 leanTo(down.position)
                 try {
@@ -181,11 +185,16 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                             continue
                         }
                         if (fingers.isEmpty()) {
-                            if (!two) pressed?.let(entries::get)?.let(open)
+                            event.changes.find { it.id == down.id }?.let { speed.addPosition(it.uptimeMillis, it.position) }
+                            val went = last - down.position
+                            if (swipe != null && !two && zoom <= 1.02f && (if (pressed == null) sideways(went) else flicked(went, speed.calculateVelocity().x))) swipe?.invoke(if (went.x < 0) 1 else -1)
+                            else if (!two) pressed?.let(entries::get)?.let(open)
                             break
                         }
                         val change = event.changes.find { it.id == down.id }
                         if (two || change == null) continue
+                        last = change.position
+                        speed.addPosition(change.uptimeMillis, last)
                         if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                         if (moved) {
                             if (zoom > 1.02f) {
@@ -206,7 +215,8 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
             }
         })
 
-        val painter = remember { HexPainter() }
+        val shine = LocalShine.current
+    val painter = remember(shine) { HexPainter(shine) }
         val colors = MaterialTheme.colorScheme
         val quiet = if (backdrop) colors.onSurface else colors.onSurfaceVariant
         val shade = if (backdrop) Shadow(colors.surface, blurRadius = 8f) else null
@@ -233,7 +243,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                 painter.block(this, plate, at, lift, app.icon?.color ?: Color(0xFF30353B), app.icon, shape, glow = lift > 0)
                 if (names && lift == 0f) label(colors, measurer, app.label, seen + Offset(0f, plate.radius * .62f), plate.radius * 1.3f, 10.dp.toPx())
             }
-            for (key in shown.places.keys) if (key != pressed) app(key, 0f)
+            for (key in shown.places.keys.sortedBy { plate.depth(placeOf(it)) }) if (key != pressed) app(key, 0f)
             pressed?.let { key ->
                 app(key, 1f)
                 byKey[key]?.let { label(colors, measurer, it.label, spot(placeOf(key)) - Offset(0f, plate.radius + 34.dp.toPx()), width * .8f, 16.dp.toPx()) }
