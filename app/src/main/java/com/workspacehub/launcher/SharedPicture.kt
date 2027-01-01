@@ -26,7 +26,7 @@ fun SharedPage(picture: Bitmap, people: List<Person>, screen: Frame, onFace: (Pe
         Text("For a person", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
         if (people.isEmpty()) Text("People you add to a hexagon or widget show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         for (one in people) ListRow(one.name, { person = one }) { HexBadge(null, one.name, Color(ChatApp.WhatsApp.color), 44) }
-        Text("For WorkspaceHub", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+        Text("For Kousmouli", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
         ListRow("Background", { behind = true }) { GlyphBadge("photo") }
     }
     person?.let { to -> CropDialog(picture, Frame.Hexagon, onClose = { person = null }) { cut -> person = null; onFace(to, Picked(cut.of(picture, 640, 640), whole = picture, cut = cut)) } }

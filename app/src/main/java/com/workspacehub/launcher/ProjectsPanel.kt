@@ -8,6 +8,12 @@ import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.clickable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -51,10 +57,14 @@ private fun letterIcon(letter: String, color: Blend, face: Typeface): HexIcon {
     return HexIcon(picture, color.middle)
 }
 
-/** Your repositories as a honeycomb of their logos, favorites in a group of their own. */
+/** Your repositories as hexagons of their logos, laid out and moving like All apps, with favorites nearest to the middle. [onFind] looks for icons they don't have yet. */
 @Composable
-fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -> Unit, onMenu: (Repo, Rect) -> Unit, onLink: (String) -> Unit) {
+fun ProjectsPanel(
+    model: Projects, icons: Map<String, HexIcon>, look: Look, onFind: () -> Unit, onRepo: (Repo) -> Unit, onMenu: (Repo, Rect) -> Unit, onLink: (String) -> Unit,
+    hubName: String = "", onHub: () -> Unit = {}, onHubHold: () -> Unit = {},
+) {
     LaunchedEffect(model.signedIn) { if (model.signedIn && model.repos.isEmpty()) model.refresh() }
+    LaunchedEffect(model.signedIn, model.repos) { onFind() }
     if (!model.signedIn) return SignIn(model, onLink)
     var query by remember { mutableStateOf("") }
     val font = LocalSkin.current.font ?: FontFamily.Default
@@ -82,7 +92,19 @@ fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -
             if (!model.busy) Text(if (query.isBlank()) "No repositories. Check which ones your token can see." else "No match.", Modifier.padding(24.dp), quiet)
         } else {
             val groups = if (favorites.isEmpty()) listOf(null to others) else listOf<Pair<String?, List<AppEntry>>>("Favorites" to favorites, "Other projects" to others).filter { it.second.isNotEmpty() }
-            Honeycomb(groups, false, { onRepo(model.repo(it.key)) }, { app, at -> onMenu(model.repo(app.key), at) }, Modifier.weight(1f).fillMaxWidth())
+            val disk = look.disk
+            val room = Modifier.weight(1f).fillMaxWidth()
+            val keys = (favorites + others).map { it.key }
+            if (disk.view == AppsView.Honeycomb) Honeycomb(groups, false, { onRepo(model.repo(it.key)) }, { app, at -> onMenu(model.repo(app.key), at) }, room, null, look.slideApps, look.swipe, look.snap, look.projectCorner)
+            else DiskView(
+                remember(keys, favorites.size, disk.view, disk.rings) {
+                    if (disk.view == AppsView.Pie && favorites.isNotEmpty() && others.isNotEmpty()) listOf(pie("", groups.map { (title, some) -> Group(title.orEmpty(), some.map { it.key }) }))
+                    else keys.chunked(roomIn(disk.rings)).map { spiral("", it) }
+                },
+                { name -> model.repo(name).tile(model.projects[name]) }, { model.repo(it).short }, icons, if (disk.hub) hubIcon(disk.hubIcon, look.duo) else null, hubName,
+                look.showApps, disk, look.slideApps, look.swipe, false, { onRepo(model.repo(it)) }, { name, at -> onMenu(model.repo(name), at) }, onHub, onHubHold, room,
+                size = look.projectSize, morph = query.isNotBlank(), snap = look.snap, corner = look.projectCorner,
+            )
             if (favorites.isEmpty()) Text("Hold a project to make it a favorite.", Modifier.fillMaxWidth().padding(12.dp), quiet, textAlign = TextAlign.Center)
         }
     }
@@ -114,10 +136,10 @@ private enum class Part(val title: String) { Work("Work"), Activity("Activity"),
 /** One repository: its chats, to-dos and notes, and what is happening on GitHub. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink: (String) -> Unit, onSave: (Project, Picked?) -> Unit, onBack: () -> Unit) {
+fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink: (String) -> Unit, onSave: (Project, Picked?) -> Unit, onBack: () -> Unit, edit: Boolean = false, onFind: () -> Unit = {}) {
     val project = model.projects[repo.name] ?: Project()
-    var editing by remember { mutableStateOf(false) }
-    if (editing) return ProjectForm(repo, project, repo.tile(project).iconKey?.let(icons::get), { to, picture -> editing = false; onSave(to, picture) }) { editing = false }
+    var editing by remember { mutableStateOf(edit) }
+    if (editing) return ProjectForm(repo, project, repo.tile(project).iconKey?.let(icons::get), { model.iconsOf(repo.name, 8) }, { editing = false; onFind() }, { to, picture -> editing = false; onSave(to, picture) }) { if (edit) onBack() else editing = false }
 
     var part by rememberSaveable { mutableStateOf(Part.Work) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -197,14 +219,32 @@ private fun ColumnScope.Entries(title: String, entries: List<Entry>?, none: Stri
     }
 }
 
+private val SLATE_BLEND = Blend(SLATE)
+
 @Composable
-private fun ProjectForm(repo: Repo, old: Project, oldIcon: HexIcon?, onSave: (Project, Picked?) -> Unit, onBack: () -> Unit) {
+private fun ProjectForm(repo: Repo, old: Project, oldIcon: HexIcon?, look: () -> List<FoundIcon>, onFind: () -> Unit, onSave: (Project, Picked?) -> Unit, onBack: () -> Unit) {
     val chats = remember { old.chats.ifEmpty { listOf(Chat("", "")) }.toMutableStateList() }
     val icon = remember { IconChoice(old.color, old.logo, oldIcon) }
+    val first = remember { old.logo }
+    var found by remember { mutableStateOf<List<FoundIcon>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(repo.name) { withContext(Dispatchers.IO) { runCatching(look) }.onSuccess { found = it }.onFailure { failed = true } }
     fun wrong(chat: Chat) = chat.link.isNotBlank() && chatLink(chat.link) == null
     FormPage("Set up ${repo.short}", onBack) {
         Text("Logo", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
         IconPicker(icon, repo.short)
+        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+        Text("In this repository", color = quiet, style = MaterialTheme.typography.labelLarge)
+        val some = found
+        if (some.isNullOrEmpty()) Text(if (failed) "GitHub couldn't be reached." else if (some == null) "Looking…" else "No icons found in it.", color = quiet)
+        else Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+            some.forEachIndexed { i, one ->
+                val badge = remember(one) { Logo.ofPicture(one.bitmap, false).at(IconStyle(), 192) }
+                Box(Modifier.clickable(role = Role.Button) { icon.take(Picked(one.bitmap)) }.semantics { contentDescription = "Icon ${i + 1}, ${one.from.substringAfterLast('/')}" }) { HexBadge(badge, "", SLATE_BLEND, 64) }
+            }
+        }
+        if (old.own) SideButton(onFind) { Text("Find again") }
+        Text(if (old.own) "You chose this one, so it stays. Find again goes back to the icon that is found by itself." else "Found by itself and kept up to date. One that you choose or crop stays.", color = quiet, style = MaterialTheme.typography.bodyMedium)
         Heading("Claude chats")
         chats.forEachIndexed { i, chat ->
             OutlinedTextField(chat.name, { chats[i] = chat.copy(name = it.take(40)) }, Modifier.fillMaxWidth(), label = { Text("Chat ${i + 1} name") }, singleLine = true)
@@ -218,7 +258,7 @@ private fun ProjectForm(repo: Repo, old: Project, oldIcon: HexIcon?, onSave: (Pr
         TextButton({ chats.add(Chat("", "")) }, contentPadding = PaddingValues(0.dp)) { Text("Add another chat") }
         MainButton({
             val kept = chats.filter { it.link.isNotBlank() }.mapIndexed { i, chat -> Chat(chat.name.trim().ifEmpty { "Claude chat" + if (i > 0) " ${i + 1}" else "" }, chatLink(chat.link)!!) }
-            onSave(old.copy(chats = kept, color = icon.color, logo = icon.file), icon.picked)
+            onSave(old.copy(chats = kept, color = icon.color, logo = if (icon.picked == null && icon.file == first) old.logo else icon.file), icon.picked)
         }, enabled = chats.none(::wrong) && !icon.busy) { Text("Save") }
     }
 }

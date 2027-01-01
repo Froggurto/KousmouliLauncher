@@ -272,6 +272,11 @@ fun IconLook(logo: Logo, style: IconStyle, onStyle: (IconStyle) -> Unit) = Colum
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     @Composable fun Heading(text: String) = Text(text, Modifier.padding(top = 8.dp), color = quiet, style = MaterialTheme.typography.labelLarge)
     val presets = remember(logo) { named(logo.colors) }
+    Toggle("Kousmouli style", "The logo in two shades on matte black. Parts with colors of their own stay apart.", style.duo, 0.dp) { onStyle(style.copy(duo = it)) }
+    if (style.duo) {
+        BlendChoice(style.paint, remember(logo) { if (Duo.colorful(logo.brand)) Duo.of(logo.brand) else logo.tone }, presets, title = "Its two shades", autoName = "From the logo") { onStyle(style.painted(it)) }
+        return@Column Measure("Zoom", style.zoom, IconStyle.ZOOM, Steps.zoom) { onStyle(style.copy(zoom = (it * 20).roundToInt() / 20f)) }
+    }
     BlendChoice(style.blend, logo.ground, presets, title = "Background", autoName = "The icon's own") { onStyle(style.with(it)) }
     if (style.fill == null && logo.canCarry) Toggle("Carry its own colors to the edges", "The icon's background goes on past its sides, two colors and gradients included.", style.carry ?: logo.carries, 0.dp) { onStyle(style.copy(carry = it)) }
     if (style.fill != null && logo.canCut) Toggle("Remove its own background", "Leaves only the logo on your color. Turn this off if it takes too much away.", !style.keep, 0.dp) { onStyle(style.copy(keep = !it)) }
@@ -313,7 +318,7 @@ private fun SymbolChoice(selected: String?, full: Boolean, onPicture: () -> Unit
     val now = Symbol.glyph(selected)
     // One from the library that isn't among the basic ones comes first.
     val extra = now?.takeIf { glyph -> Symbol.entries.none { it.glyph == glyph.name } }
-    val kinds = buildList { add(if (full) "As in Settings" else "As it is"); if (full) add("The app's own icon"); add("A picture"); if (now != null) add("One of WorkspaceHub's icons") }
+    val kinds = buildList { add(if (full) "As in Settings" else "As it is"); if (full) add("The app's own icon"); add("A picture"); if (now != null) add("One of Kousmouli's icons") }
     Pick("Shows", kinds, when { now != null -> kinds.last(); selected == null -> kinds[0]; selected == IconStyle.ORIGINAL -> kinds[1]; else -> "A picture" }, { it }) {
         when (it) { "A picture" -> onPicture(); "The app's own icon" -> onPick(IconStyle.ORIGINAL); kinds[0] -> onPick(null) }
     }

@@ -96,7 +96,7 @@ fun PalettePage(store: Swatches, say: (String) -> Unit, onBack: () -> Unit) {
             Band(palette)
         }
         Heading("Add one from someone else")
-        Text("Paste a palette sent from WorkspaceHub, a list of color codes, or a link from a palette site that has the codes in it, such as coolors.co.", color = quiet, style = MaterialTheme.typography.bodyMedium)
+        Text("Paste a palette sent from Kousmouli, a list of color codes, or a link from a palette site that has the codes in it, such as coolors.co.", color = quiet, style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(typed, { typed = it.take(20_000) }, Modifier.fillMaxWidth(), label = { Text("Palette or colors") }, maxLines = 4, isError = typed.isNotBlank() && found == null, supportingText = if (typed.isNotBlank() && found == null) ({ Text("There is no color in this yet.") }) else null)
         found?.let { Band(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

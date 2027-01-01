@@ -22,6 +22,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -64,7 +65,7 @@ sealed interface Panel {
     data object Palettes : Panel
     /** Naming and sizing a workspace: a new one if [id] is null. */
     data class NameWorkspace(val id: String?) : Panel
-    data class Repository(val repo: Repo, val from: Panel = Projects) : Panel
+    data class Repository(val repo: Repo, val from: Panel = Projects, /** Whether it starts with changing its icon and chats. */ val editing: Boolean = false) : Panel
     /** The full app list, for opening apps. */
     data object AllApps : Panel
     /** The app list, for filling one hexagon. */
@@ -268,13 +269,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** Whether its gradient goes on from one hexagon to the next. */
-    private fun flows(key: String) = look.flow && key !in styles && (paintOf(key) != null || glyphOf(key, styleOf(key)) != null && styleOf(key).fill == null)
+    private fun flows(key: String) = look.flow && !styleOf(key).duo && key !in styles && (paintOf(key) != null || glyphOf(key, styleOf(key)) != null && styleOf(key).fill == null)
 
     /** Everything that the icons of apps, and those of WorkspaceHub itself, depend on. */
     val appPaint: Any get() = listOf(
-        blendOf(Area.Apps), look.appsOnly, look.flow, look.weight, look.logos, look.logoBlend, look.shaded, look.logosOnly, theme.takeIf { look.logos == LogoPaint.Theme || look.logos == LogoPaint.Chosen && look.logoBlend == null },
+        blendOf(Area.Apps), look.appsOnly, look.flow, look.weight, look.logos, look.logoBlend, look.shaded, look.logosOnly, theme.takeIf { look.logos == LogoPaint.Theme || look.logos == LogoPaint.Chosen && look.logoBlend == null }, duoPaint,
     )
-    val symbolPaint get() = listOf(blendOf(Area.Symbols), look.symbolLook, theme, scheme.secondaryContainer, look.draw, look.line, look.flow)
+    private val duoPaint get() = listOf(look.duo, look.duoProjects, iconLocks, seed)
+    val symbolPaint get() = listOf(blendOf(Area.Symbols), look.symbolLook, theme, scheme.secondaryContainer, look.draw, look.line, look.flow, duoPaint)
     private var painted: Any? = null
 
     /** Draws app icons again once their color has settled. */
@@ -284,7 +286,73 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         reload()
     }
 
-    fun styleOf(key: String) = styles[key] ?: baseOf(key)
+    fun styleOf(key: String) = if (isDuo(key)) IconStyle(duo = true).let { if (key == tiles.slots[CENTER_SLOT]?.iconKey) it.painted(Duo.OWN) else it } else ownStyle(key)
+    private fun ownStyle(key: String) = styles[key] ?: baseOf(key)
+
+    // The Kousmouli style
+
+    /** Icons that the style leaves alone, by [Tile.iconKey]. */
+    var iconLocks by mutableStateOf(prefs.getStringSet("apps.icons", null).orEmpty().toSet())
+        private set
+    /** What the colors of icons without one of their own are drawn from, and those that were settled so that neighbors differ. */
+    private var seed by mutableIntStateOf(prefs.getInt("tones.seed", 0))
+    private var tones = readTones()
+    private fun readTones() = runCatching { JSONObject(prefs.getString("tones", null)!!).let { all -> all.keys().asSequence().associateWith { all.getInt(it) } } }.getOrDefault(emptyMap())
+    private fun toneOf(key: String) = (tones[key] ?: (key.hashCode() * 31 + seed * 7).mod(Duo.tones.size)).mod(Duo.tones.size)
+
+    /** Whether the style decides how this icon looks. People's pictures and logos of projects stay as they are. */
+    fun isDuo(key: String): Boolean = look.duo && key !in iconLocks && when {
+        isApp(key) -> true
+        key.startsWith("glyph:") -> look.duoProjects || PROJECT_LINK !in key
+        key.startsWith("file:") -> links.filter { it.iconKey == key }.let { all -> all.isNotEmpty() && all.all { it.chat == null && (it.project == null || look.duoProjects) } } || look.duoProjects && projects.projects.values.any { "file:${it.logo}" == key }
+        else -> false
+    }
+    private val links get() = (tiles.slots.filterNotNull() + grids.values.flatMap { grid -> grid.tiles.map { it.second } }).flatMap { it.each }.filterIsInstance<Tile.Link>()
+
+    /** Locks icons as they look now. */
+    fun lockIcons(keys: Set<String>) {
+        for (key in keys - iconLocks) if (isDuo(key)) keepStyle(key, styleOf(key))
+        iconLocks = keys
+        prefs.edit().putStringSet("apps.icons", keys).apply()
+    }
+
+    /** Other colors for every icon that has none of its own. */
+    fun shuffle() {
+        tones = emptyMap()
+        seed++
+        prefs.edit().remove("tones").putInt("tones.seed", seed).apply()
+    }
+
+    /** Settles the colors on the home tab, so that hexagons next to each other differ. Each keeps what it got. */
+    private suspend fun spreadTones() {
+        if (!look.duo) return
+        val before = tones
+        val fresh = LinkedHashSet<String>()
+        for (slot in look.slots) {
+            val key = tiles.slots[slot]?.iconKey ?: continue
+            if (slot == CENTER_SLOT || key in tones || !isDuo(key) || icons[key]?.bland != true) continue
+            val cells = (0 until 6).map { homeCell(slot).neighbor(it) }
+            val near = look.slots.filter { homeCell(it) in cells }.mapNotNull { tiles.slots[it]?.iconKey }.filter { it != key }.mapNotNull { other -> if (other in fresh) Duo.tones[toneOf(other)].middle else icons[other]?.color }
+            val first = toneOf(key)
+            fun gap(tone: Int) = near.minOfOrNull { Duo.turn(it, Duo.tones[tone].middle) } ?: 180f
+            val order = Duo.tones.indices.map { (first + it) % Duo.tones.size }
+            val tone = order.firstOrNull { gap(it) >= 40f } ?: order.maxBy(::gap)
+            tones = tones + (key to tone)
+            if (tone != first) fresh += key
+        }
+        if (tones != before) prefs.edit().putString("tones", JSONObject(tones).toString()).apply()
+        redraw(fresh)
+    }
+
+    /** Draws some icons again wherever they show. */
+    private suspend fun redraw(keys: Set<String>) {
+        for (key in keys) {
+            val style = styleOf(key)
+            val icon = logo(key, style)?.let { withContext(Dispatchers.Default) { it.at(style, iconSize, flows(key)).also { icon -> icon.shade } } } ?: continue
+            if (key in icons) icons[key] = icon
+            apps = apps?.map { if (it.key == key) it.copy(icon = icon) else it }
+        }
+    }
 
     private fun keepStyle(key: String, style: IconStyle) {
         if (style == baseOf(key)) styles.remove(key) else styles[key] = style
@@ -294,15 +362,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** The drawing of WorkspaceHub's own that stands for this icon, if any. */
     private fun glyphOf(key: String, style: IconStyle): Glyph? = when {
         key.startsWith("glyph:") -> Glyphs.find(key.removePrefix("glyph:").substringBefore('#'))
-        style.symbol == null -> if (look.symbols) Symbol.of(key)?.let { Glyphs.find(it.glyph) } else null
+        style.symbol == null -> if (look.symbols || style.duo) Symbol.of(key)?.let { Glyphs.find(it.glyph) } else null
         style.symbol == IconStyle.ORIGINAL || style.symbol.startsWith("file:") -> null
         else -> Symbol.glyph(style.symbol)
     }
 
-    private fun dress(key: String, style: IconStyle, original: () -> Logo?): Logo? = glyphOf(key, style)?.let { glyph ->
+    private fun dress(key: String, style: IconStyle, original: () -> Logo?): Logo? = (glyphOf(key, style)?.let { glyph ->
         val (ground, ink) = symbolColors(glyph, look.symbolLook, scheme, theme, blendOf(Area.Symbols))
         Logo.ofSymbol(drawGlyph(glyph, iconSize, look.draw, look.line), ground, ink)
-    } ?: (style.symbol?.takeIf { it.startsWith("file:") }?.let(::pictureOf) ?: original())
+    } ?: (style.symbol?.takeIf { it.startsWith("file:") }?.let(::pictureOf) ?: original()))?.also { it.tone = Duo.tones[toneOf(key)] }
 
     /** A picture saved as [key], after "file:". */
     private fun pictureOf(key: String): Logo? = key.removePrefix("file:").let { name -> BitmapFactory.decodeFile(File(pictures, name).path)?.let { Logo.ofPicture(it, prefs.contains("cut.$name")) } }
@@ -332,13 +400,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Changes an icon everywhere it is shown. */
     fun setStyle(key: String, style: IconStyle) {
+        if (isDuo(key)) {
+            // An icon you change yourself is yours from then on.
+            if (style == styleOf(key)) return
+            keepStyle(key, style)
+            lockIcons(iconLocks + key)
+        }
         keepStyle(key, style)
         if (key == EVERY_APP) return reload()
-        viewModelScope.launch {
-            val icon = logo(key, style)?.let { withContext(Dispatchers.Default) { it.at(style, iconSize, flows(key)).also { icon -> icon.shade } } } ?: return@launch
-            if (key in icons) icons[key] = icon
-            apps = apps?.map { if (it.key == key) it.copy(icon = icon) else it }
-        }
+        viewModelScope.launch { redraw(setOf(key)) }
     }
 
     /** Gives other apps the same background and zoom. Which drawing each shows stays its own. */
@@ -458,10 +528,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             else logo(key)?.at(styleOf(key), iconSize, flows(key))
         }
         // A few at a time, so that the first ones show soon.
-        for (some in iconKeys().filter { it !in icons || refresh && !it.startsWith("file:") }.chunked(6)) coroutineScope {
+        // Pictures only change when the style comes, goes or leaves one out.
+        val restyled = drawnFor != duoPaint
+        drawnFor = duoPaint
+        for (some in iconKeys().filter { it !in icons || refresh && (restyled || !it.startsWith("file:")) }.chunked(6)) coroutineScope {
             for ((key, drawn) in some.map { it to async(Dispatchers.IO) { read(it) } }) drawn.await().let { if (it != null) icons[key] = it else icons.remove(key) }
         }
+        spreadTones()
     }
+    private var drawnFor: Any? = null
 
     /** Saves a picture for good and returns its file name. [icon] is what it looks like on a hexagon. */
     private suspend fun keep(picture: Bitmap, icon: HexIcon): String {
@@ -557,6 +632,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         sort = AppSort.entries.find { it.name == prefs.getString("sort", null) } ?: AppSort.Name
         hidden = prefs.getStringSet("apps.hidden", null).orEmpty().toSet()
         locked = prefs.getStringSet("apps.locked", null).orEmpty().toSet()
+        iconLocks = prefs.getStringSet("apps.icons", null).orEmpty().toSet()
         swatches.readAgain()
         own = Look.fromPrefs(prefs)
         Feel.now = look.feel
@@ -696,9 +772,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun saveHome(home: HomeTiles) {
+        // The middle one has colors of its own in the Kousmouli style.
+        val turned = if (look.duo) setOfNotNull(tiles.slots[CENTER_SLOT]?.iconKey, home.slots[CENTER_SLOT]?.iconKey).takeIf { it.size > 1 || tiles.slots[CENTER_SLOT] != home.slots[CENTER_SLOT] }.orEmpty() else emptySet()
         tiles = home
         prefs.edit().putString("tiles", home.toJson()).apply()
-        viewModelScope.launch { loadIcons(refresh = false) }
+        viewModelScope.launch { loadIcons(refresh = false); redraw(turned) }
     }
 
     private fun saveGrid(id: String, to: Field) {
@@ -990,12 +1068,61 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val logo = picture?.let { keep(it) }
             val to = if (logo != null) project.copy(logo = logo) else project
-            projects.set(repo.name, to)
-            // Hexagons that already show this project change with it.
-            val fresh = repo.tile(to)
-            renew { if (it is Tile.Link && it.url == fresh.url) fresh else it }
-            loadIcons(refresh = false)
+            // An icon you chose, or a letter in place of one, is never replaced by one that is found.
+            projects.set(repo.name, if (to.logo != project.logo || project.logo != projects.of(repo.name).logo) to.copy(own = true, found = null) else to)
+            show(repo)
         }
+    }
+
+    /** Looks on GitHub for the icons of projects that don't have one from you, and again for those that changed since. */
+    fun findLogos() {
+        if (projects.finding) return
+        projects.finding = true
+        viewModelScope.launch {
+            try {
+                var refused = 0
+                // Asked for anew each time, since the list may be refreshed in the meantime. Each is tried once.
+                val tried = HashSet<Repo>()
+                while (true) {
+                    val some = projects.unseen().filter { it !in tried }.take(3).ifEmpty { return@launch }
+                    tried += some
+                    val found = coroutineScope { some.map { repo -> async(Dispatchers.IO) { repo to runCatching { projects.iconsOf(repo.name, 1).firstOrNull() } } }.awaitAll() }
+                    for ((repo, result) in found) {
+                        // Without a connection, or when GitHub has had enough, the rest waits for the next time.
+                        val problem = result.exceptionOrNull()
+                        if (problem is java.io.IOException && (problem !is HttpError || ++refused > 3)) return@launch
+                        if (problem == null) takeLogo(repo, result.getOrNull())
+                    }
+                }
+            } finally { projects.finding = false }
+        }
+    }
+
+    /** Goes back to the icon that is found by itself. */
+    fun refind(repo: Repo) {
+        viewModelScope.launch {
+            val icon = runCatching { withContext(Dispatchers.IO) { projects.iconsOf(repo.name, 1).firstOrNull() } }.getOrElse { message = "GitHub couldn't be reached. Check the connection and try again."; return@launch }
+            projects.set(repo.name, projects.of(repo.name).copy(own = false))
+            takeLogo(repo, icon)
+            if (icon == null) message = "No icon found in ${repo.short}."
+        }
+    }
+
+    private suspend fun takeLogo(repo: Repo, icon: FoundIcon?) {
+        val old = projects.of(repo.name)
+        // You may have chosen one in the meantime.
+        if (old.own) return
+        val logo = if (icon == null) null else if (icon.id == old.found && old.logo != null) old.logo else keep(Picked(icon.bitmap))
+        if (projects.of(repo.name).own) return
+        projects.set(repo.name, projects.of(repo.name).copy(logo = logo, found = icon?.id, seen = repo.pushed))
+        show(repo)
+    }
+
+    /** Hexagons that already show this project change with it. */
+    private suspend fun show(repo: Repo) {
+        val fresh = repo.tile(projects.of(repo.name))
+        renew { if (it is Tile.Link && it.url == fresh.url) fresh else it }
+        loadIcons(refresh = false)
     }
 
     /** Changes tiles wherever they are. */

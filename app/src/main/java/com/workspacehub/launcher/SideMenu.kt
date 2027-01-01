@@ -3,6 +3,7 @@ package com.workspacehub.launcher
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -98,6 +99,10 @@ fun SideMenu(panel: Panel, model: LauncherViewModel, go: (Panel) -> Unit, onDele
             val pages = listOf(Triple("Home", "home", Panel.Home), Triple("All apps", "layout-grid", Panel.AllApps), Triple("Projects", "stack-2", Panel.Projects), Triple("Settings", "settings", Panel.Settings))
             fun here(to: Panel) = panel == to || to == Panel.Settings && panel is Panel.Part
             Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 16.dp), Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.padding(start = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.ic_kousmouli), null, Modifier.size(52.dp))
+                    Column { Text("Kousmouli", style = MaterialTheme.typography.titleLarge); Text("Launcher", color = quiet, style = MaterialTheme.typography.labelMedium) }
+                }
                 Card("Pages", end = {
                     IconButton({ model.change(look.copy(menuGrid = !look.menuGrid)) }) { Glyphs.find(if (look.menuGrid) "clipboard-list" else "hexagons")?.let { GlyphIcon(it, 20.dp, quiet, Modifier.semantics { contentDescription = if (look.menuGrid) "Show as a list" else "Show as hexagons" }) } }
                 }) {

@@ -68,11 +68,16 @@ fun readIssues(json: String, pulls: Boolean): List<Entry> = JSONArray(json).obje
     Entry("#${issue.optInt("number")} ${issue.text("title")}", issue.optJSONObject("user")?.text("login").orEmpty() + if (issue.optBoolean("draft")) ", draft" else "", issue.text("created_at"), issue.text("html_url"))
 }
 
+/** A file in a repository. [id] is another one whenever its content is. */
+data class RepoFile(val path: String, val id: String, val size: Int)
+
+fun readFiles(json: String): List<RepoFile> = JSONObject(json).getJSONArray("tree").objects().filter { it.text("type") == "blob" }.map { RepoFile(it.getString("path"), it.getString("sha"), it.optInt("size")) }
+
 /** Reads GitHub with a personal access token. The token is only ever sent to api.github.com. */
 class GitHub(private val get: (path: String) -> String) {
     constructor(token: String) : this({ path: String ->
         httpGet(
-            "https://api.github.com/$path",
+            "https://api.github.com/$path", 12_000_000,
             headers = mapOf("Authorization" to "Bearer $token", "Accept" to "application/vnd.github+json", "X-GitHub-Api-Version" to "2022-11-28"),
         ).text
     })
@@ -99,9 +104,14 @@ class GitHub(private val get: (path: String) -> String) {
     fun pulls(repo: String) = part("repos/$repo/pulls?state=open&per_page=30") { readIssues(it, true) }
     fun issues(repo: String) = part("repos/$repo/issues?state=open&per_page=50") { readIssues(it, false) }
 
+    /** Every file in a repository, or none for an empty one or one the token may not read. */
+    fun files(repo: String): List<RepoFile> = try { readFiles(get("repos/$repo/git/trees/HEAD?recursive=1")) } catch (e: HttpError) { if (e.code == 404 || e.code == 409) emptyList() else throw e }
+
+    fun file(repo: String, file: RepoFile): ByteArray = Base64.decode(JSONObject(get("repos/$repo/git/blobs/${file.id}")).getString("content"), Base64.DEFAULT)
+
     companion object {
         /** GitHub's form for a new token, already filled in to only read. */
-        const val NEW_TOKEN = "https://github.com/settings/personal-access-tokens/new?name=WorkspaceHub&description=Lets+the+WorkspaceHub+launcher+show+your+repositories&contents=read&actions=read&issues=read&pull_requests=read"
+        const val NEW_TOKEN = "https://github.com/settings/personal-access-tokens/new?name=Kousmouli&description=Lets+the+Kousmouli+launcher+show+your+repositories&contents=read&actions=read&issues=read&pull_requests=read"
         /** Where a token you already have can be allowed to see more. */
         const val MY_TOKENS = "https://github.com/settings/personal-access-tokens"
     }

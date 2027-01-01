@@ -121,7 +121,7 @@ fun FontPage(look: Look, onLook: (Look) -> Unit, onBack: () -> Unit) {
         for (choice in phone) Choice(choice)
         Heading("Your own")
         if (look.font?.startsWith("file:${context.filesDir}") == true) Choice(FontChoice("The font file you added", look.font))
-        if (broken) Text("That file isn't a font WorkspaceHub can use.", color = MaterialTheme.colorScheme.error)
+        if (broken) Text("That file isn't a font Kousmouli can use.", color = MaterialTheme.colorScheme.error)
         SideButton({ picker.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream")) }) { Text("Add a font file") }
         Text("Fonts from a phone maker's theme store are locked to its own apps. If you choose one in the phone's settings, \"The phone's own font\" follows it.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }

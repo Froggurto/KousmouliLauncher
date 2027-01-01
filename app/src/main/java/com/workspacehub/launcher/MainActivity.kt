@@ -51,6 +51,8 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         super.onCreate(savedInstanceState)
+        // The logo there is only for the moment before this.
+        window.setBackgroundDrawableResource(android.R.color.black)
         receive(intent)
         if (intent?.getBooleanExtra(SAFE_MODE, false) == true) { intent.removeExtra(SAFE_MODE); model.beSafe(true) }
         setContent {
@@ -76,7 +78,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { withFrameNanos { }; Watchdog.pulse.page = SystemClock.uptimeMillis(); delay(1_000) } }
             }
-            LauncherTheme(scheme, look.shine, skin, model.swatches, rememberGlass(look, model.wallpaper)) {
+            LauncherTheme(scheme, look.rim, skin, model.swatches, rememberGlass(look, model.wallpaper)) {
                 CompositionLocalProvider(LocalPhoneWidgets provides model.widgets.takeIf { !model.safe }, LocalWhole provides model::wholeOf, LocalFaces provides model.icons) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
             }
         }

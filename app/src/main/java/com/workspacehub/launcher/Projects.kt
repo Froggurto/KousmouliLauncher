@@ -23,9 +23,12 @@ data class Chat(val name: String, val link: String)
 data class Project(
     val chats: List<Chat> = emptyList(), val color: Blend = Blend(SLATE), val logo: String? = null,
     val favorite: Boolean = false, val tasks: String? = null, val notes: String? = null,
+    /** Whether you chose the logo, or that there is none. Otherwise [found] says which one on GitHub it is, and [seen] how new the repository was then. */
+    val own: Boolean = false, val found: String? = null, val seen: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().put("chats", JSONArray(chats.map { JSONObject().put("name", it.name).put("link", it.link) }))
         .put("color", color.toJson()).putOpt("logo", logo).put("favorite", favorite).putOpt("tasks", tasks).putOpt("notes", notes)
+        .put("own", own).putOpt("found", found).putOpt("seen", seen)
 
     companion object {
         fun fromJson(json: JSONObject): Project {
@@ -33,7 +36,9 @@ data class Project(
             val list = json.optJSONArray("chats") ?: JSONArray()
             // Before 0.6 a project had one chat without a name.
             val chats = List(list.length()) { i -> list.getJSONObject(i).let { Chat(it.getString("name"), it.getString("link")) } } + listOfNotNull(text("chat")?.let { Chat("Claude chat", it) })
-            return Project(chats, Blend.of(json.opt("color")) ?: Blend(SLATE), text("logo"), json.optBoolean("favorite"), text("tasks"), text("notes"))
+            return Project(chats, Blend.of(json.opt("color")) ?: Blend(SLATE), text("logo"), json.optBoolean("favorite"), text("tasks"), text("notes"),
+                // Before 1.0 every logo was one you chose.
+                json.optBoolean("own", text("logo") != null), text("found"), text("seen"))
         }
     }
 }
@@ -139,6 +144,18 @@ class Projects(application: Application, private val scope: CoroutineScope) {
             explain(e)
         }
     }
+
+    fun of(repo: String) = projects[repo] ?: Project()
+
+    /** Whether icons are being looked for. */
+    var finding by mutableStateOf(false)
+        internal set
+
+    /** Repositories whose icon should be looked for. */
+    fun unseen(): List<Repo> = if (token == null) emptyList() else repos.filter { repo -> of(repo.name).let { !it.own && it.seen != repo.pushed } }
+
+    /** Up to [most] icons in a repository, the likeliest first. For a background thread. */
+    fun iconsOf(repo: String, most: Int): List<FoundIcon> = token?.let { IconFinder(connect(it), repo).find(most) } ?: throw java.io.IOException("Not signed in")
 
     fun repo(name: String) = repos.find { it.name == name } ?: Repo(name, "", false, "", "")
 

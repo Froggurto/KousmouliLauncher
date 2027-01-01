@@ -123,7 +123,7 @@ fun AllApps(
             }
         }
         DiskView(
-            disks, { folders[it] ?: byKey[it]?.let { app -> Tile.App(app.key) } }, { folders[it]?.name ?: byKey[it]?.label.orEmpty() }, own, if (disk.hub) hubIcon(disk.hubIcon) else null, hubName,
+            disks, { folders[it] ?: byKey[it]?.let { app -> Tile.App(app.key) } }, { folders[it]?.name ?: byKey[it]?.label.orEmpty() }, own, if (disk.hub) hubIcon(disk.hubIcon, look.duo) else null, hubName,
             look.showApps, if (disk.view == AppsView.Folders && !asked) disk.copy(names = true) else disk, look.slideApps, look.swipe, backdrop,
             { key -> folders[key]?.let { opened = it } ?: byKey[key]?.let(onOpen) }, { key, at -> byKey[key]?.let { onMenu(it, at) } ?: folders[key]?.let { opened = it } },
             onHub, onHubHold, room, morph = asked, onSwipe = onSwipe, snap = look.snap,
@@ -134,13 +134,13 @@ fun AllApps(
 
 /** A drawing from the library as the middle hexagon, in the color chosen for that. */
 @Composable
-private fun hubIcon(name: String): HexIcon? {
+internal fun hubIcon(name: String, duo: Boolean): HexIcon? {
     val skin = LocalSkin.current
     val scheme = MaterialTheme.colorScheme
-    return remember(name, skin.hub, skin.symbols, skin.symbolLook, skin.theme, skin.draw, skin.line, scheme.primary, scheme.surface) {
+    return remember(name, duo, skin.hub, skin.symbols, skin.symbolLook, skin.theme, skin.draw, skin.line, scheme.primary, scheme.surface) {
         val glyph = Glyphs.find(name) ?: return@remember null
         val (ground, ink) = symbolColors(glyph, skin.symbolLook, scheme, skin.theme, skin.hub ?: skin.symbols)
-        Logo.ofSymbol(drawGlyph(glyph, 192, skin.draw, skin.line), ground, ink).at(IconStyle(), 192)
+        Logo.ofSymbol(drawGlyph(glyph, 192, skin.draw, skin.line), ground, ink).at(if (duo) IconStyle(duo = true).painted(Duo.OWN) else IconStyle(), 192)
     }
 }
 
@@ -149,7 +149,7 @@ private fun hubIcon(name: String): HexIcon? {
  * With [snap] the app under a resting finger comes to the middle.
  */
 @Composable
-fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry, Rect) -> Unit, modifier: Modifier, onSwipe: ((way: Int) -> Unit)? = null, slide: Boolean = true, ease: Float = 1f, snap: Boolean = false) =
+fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry, Rect) -> Unit, modifier: Modifier, onSwipe: ((way: Int) -> Unit)? = null, slide: Boolean = true, ease: Float = 1f, snap: Boolean = false, corner: Float? = null) =
     BoxWithConstraints(modifier.clipToBounds().testTag("honeycomb")) {
         val density = LocalDensity.current
         val haptics = LocalHapticFeedback.current
@@ -296,7 +296,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
             }
         })
 
-        val painter = rememberPainter()
+        val painter = rememberPainter(corner)
         val font = LocalSkin.current.font
         val colors = MaterialTheme.colorScheme
         val quiet = if (backdrop) colors.onSurface else colors.onSurfaceVariant
@@ -305,7 +305,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
             val plate = plate()
             val top = plate.radius * BLOCK_HEIGHT
             // Small hexagons get simpler corners, which look the same and keep a full screen smooth.
-            val shape = if (plate.radius < 34.dp.toPx()) HexPlate.simpleOutline else HexPlate.outline
+            val shape = if (plate.radius < 34.dp.toPx()) painter.simpleOutline else painter.outline
             fun spot(p: Offset) = middle + (p * zoom + pan).let { plate.project(it.x, it.y, top) }
             for (title in shown.titles) {
                 val text = measurer.measure(

@@ -288,14 +288,14 @@ class LookTest : PhoneTest() {
     }
 
 
-    @Test fun `WorkspaceHub's own icons can be used for all basic apps or one`() {
+    @Test fun `Kousmouli's own icons can be used for all basic apps or one`() {
         fill()
         val (phone, music) = model().tiles.slots[0]!!.iconKey!! to model().tiles.slots[3]!!.iconKey!!
         val before = model().icons[phone]!!
         val brand = model().icons[music]!!.bitmap
         compose.runOnUiThread { model().show(Panel.Part(SettingsPart.Icons)) }
         compose.waitForIdle()
-        flip("WorkspaceHub's own icons")
+        flip("Kousmouli's own icons")
         choose("Colors", "A color each")
         shot("settings-icons")
         compose.waitUntil(5_000) { model().icons[phone]!!.bitmap.getPixel(20, 180) == Symbol.Phone.color.toInt() }

@@ -169,7 +169,7 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
         fun within(p: Offset) = own!!.at((p.x - left) / (right - left), (p.y - high) / (low - high), Size(right - left, low - high))
 
         // A faint pool of the block's own color on the black around it.
-        if (glow && !clear) {
+        if (glow && !clear && picture?.duo != true) {
             val foot = c + plate.project(at.x + (left + right) / 2, at.y + (high + low) / 2 + r * .35f, 0f)
             val pool = (if (flow != null) across(rim[0]) else color).copy(alpha = .22f + .12f * lift.coerceIn(0f, 1f))
             val reach = Offset((right - left) / 2 + r * .6f, (low - high) / 2 + r * .45f)
@@ -183,7 +183,7 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
         // Sides: one thin strip per outline step, lit from the upper left. Very dark icons get
         // lighter sides, or the height would vanish against the black.
         fun sideOf(edge: Color) = if (edge.red + edge.green + edge.blue < .6f) lerp(edge, Color(0xFF9AA3AD), .3f) else edge
-        val plain = sideOf(picture?.edge ?: color)
+        val plain = if (picture?.duo == true) Duo.SIDE else sideOf(picture?.edge ?: color)
         // A single block's sides carry on the color that meets them, such as each end of a gradient.
         val rims = picture?.rims?.takeIf { single && it.isNotEmpty() }
         for (i in rim.indices) {
