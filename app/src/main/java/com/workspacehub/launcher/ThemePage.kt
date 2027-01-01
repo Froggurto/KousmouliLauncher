@@ -21,11 +21,11 @@ import kotlin.math.roundToInt
 @Composable
 fun ThemePage(look: Look, auto: Blend, presets: List<Pair<String, Int>>, apps: List<AppEntry>, onLook: (Look) -> Unit, onBack: () -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    var open by remember { mutableStateOf<Area?>(null) }
+    var open by kept<Area?>("open area", null)
     var choosing by remember { mutableStateOf(false) }
     val theme = (look.theme ?: auto).vivid(look.vibrancy)
     @Composable fun Heading(text: String) = Text(text, Modifier.padding(top = 12.dp), MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-    FormPage("Theme and colors", onBack) {
+    FormPage("Theme and colors", onBack, keep = true) {
         Heading("Your theme")
         Text("A follows the background, and the rainbow mixes any color.${if (presets === Paints) "" else " “Suggested” are your wallpaper's main colors."}", color = quiet, style = MaterialTheme.typography.bodyMedium)
         BlendChoice(look.theme, auto, presets) { onLook(look.copy(theme = it)) }
@@ -60,6 +60,14 @@ fun ThemePage(look: Look, auto: Blend, presets: List<Pair<String, Int>>, apps: L
                     if (fill.from == From.Own && fill.own != black) BlendChoice(fill.own, theme, presets, "${area.title}: ") { set(fill.copy(own = it)) }
                     if (area.soft && fill.from != From.Standard && !(fill.from == From.Own && fill.own == black)) {
                         Measure("Strength", fill.strength, .1f..1f, Steps.strength) { set(fill.copy(strength = (it * 20).roundToInt() / 20f)) }
+                    }
+                    fun twentieths(value: Float) = (value * 20).roundToInt() / 20f
+                    if (area == Area.Pages) Measure("How solid", look.pageSolid, 0f..1f, Steps.solid, "How solid pages are") { onLook(look.copy(pageSolid = twentieths(it))) }
+                    if (area == Area.Cards) {
+                        Measure("How solid", look.cardSolid, 0f..1f, Steps.solid, "How solid settings tabs are") { onLook(look.copy(cardSolid = twentieths(it))) }
+                        Measure("Roundness", look.cardRound, Look.CARD_ROUND, Steps.round, "Roundness of settings tabs", { "${it.roundToInt()} dp" }) { onLook(look.copy(cardRound = it.roundToInt().toFloat())) }
+                        Measure("Edge", look.cardEdge, Look.CARD_EDGE, Steps.edge, "Edge of settings tabs", { "${(it * 2).roundToInt() / 2f} dp" }) { onLook(look.copy(cardEdge = (it * 2).roundToInt() / 2f)) }
+                        if (look.blendOf(Area.Cards, theme) == null) Toggle("A hint of color on each", "On the front page of Settings.", look.cardTint, 0.dp) { onLook(look.copy(cardTint = it)) }
                     }
                     if (area == Area.Apps && fill.from != From.Standard) {
                         val only = look.appsOnly

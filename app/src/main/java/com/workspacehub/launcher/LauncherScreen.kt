@@ -59,6 +59,11 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -195,14 +200,16 @@ fun LauncherScreen(
     }
 
     // As the home screen there is nowhere to go back to, so Back only closes what is open.
-    BackHandler(panel != Panel.Home || model.choosing != null || isDefaultHome) {
-        if (model.choosing != null || model.painting || model.placing != null) model.show(panel) else model.leave()
+    BackHandler(panel != Panel.Home || model.choosing != null || model.hiding || isDefaultHome) {
+        if (model.hiding) model.hiding = false
+        else if (model.choosing != null || model.painting || model.placing != null) model.show(panel) else model.leave()
     }
-    /** Does what a gesture is set to. */
-    fun perform(gesture: Gesture) {
-        val deed = model.look.deed(gesture)
+    /** Does what a gesture or a hexagon is set to. [way] is the way a swipe went, for what comes in with it. */
+    fun perform(deed: String, way: Int? = null) {
         when {
-            deed == "apps" || deed == "search" -> { model.searching = deed == "search"; if (gesture == Gesture.Left || gesture == Gesture.Right) model.swipe(Panel.AllApps, if (gesture == Gesture.Left) 1 else -1) else model.visit(Panel.AllApps) }
+            deed == "apps" || deed == "search" -> { model.searching = deed == "search"; if (model.panel == Panel.AllApps) Unit else if (way != null) model.swipe(Panel.AllApps, way) else model.visit(Panel.AllApps) }
+            deed == "home" -> if (model.panel != Panel.Home) model.visit(Panel.Home)
+            deed == "hide" -> if (model.panel == Panel.Home) model.hiding = !model.hiding else { model.visit(Panel.Home); model.hiding = true }
             deed == "notifications" || deed == "controls" -> if (!pullDown(context, deed == "controls")) say("This phone doesn't let home screens open that.")
             deed == "menu" -> scope.launch { drawer.glide(DrawerValue.Open) }
             deed == "projects" -> model.goTo("projects")
@@ -212,8 +219,12 @@ fun LauncherScreen(
             deed.startsWith("app:") -> open(Tile.App(deed.removePrefix("app:")))
         }
     }
+    fun perform(gesture: Gesture) = perform(model.look.deed(gesture), when (gesture) { Gesture.Up -> 2; Gesture.Down -> -2; Gesture.Left -> 1; Gesture.Right -> -1; Gesture.Twice -> null })
+    fun nameOf(deed: String) = Deed.all.find { it.id == deed }?.title ?: model.workspaces.find { deed == "grid/${it.id}" }?.name ?: model.apps?.find { deed == "app:${it.key}" }?.label ?: "Middle hexagon"
     val look = model.look
-    val pages = LocalSkin.current.pages
+    val skin = LocalSkin.current
+    /** Where you last touched the screen, for what grows out of there. */
+    val touched = remember { arrayOf(TransformOrigin.Center) }
     val backdrop = look.backdrop != Backdrop.Black
 
     @Composable fun SettingsPart(part: SettingsPart?) = SettingsPanel(
@@ -225,12 +236,13 @@ fun LauncherScreen(
         ), model::change, { model.show(Panel.Part(it)) }, model::leave,
     )
 
+    CompositionLocalProvider(LocalKept provides model.kept) {
     ModalNavigationDrawer(
+        modifier = Modifier.pointerInput(Unit) { awaitEachGesture { awaitFirstDown(false, PointerEventPass.Initial).position.let { touched[0] = TransformOrigin(it.x / size.width, it.y / size.height) } } },
         drawerState = drawer,
         // Only the menu button opens it, so it never steals a drag meant for the hexagons.
         gesturesEnabled = drawer.isOpen,
         drawerContent = {
-            BackHandler(drawer.isOpen) { scope.launch { drawer.glide(DrawerValue.Closed) } }
             SideMenu(panel, model, ::go) { deleting = it }
         },
     ) {
@@ -242,10 +254,13 @@ fun LauncherScreen(
                 if (picture != null) Image(remember(picture) { picture.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
             if (backdrop) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.dim)))
-            AnimatedContent(panel, Modifier.fillMaxSize(), { turning(initialState, targetState, model.turn, model.instant) }, label = "page") { panel ->
+            AnimatedContent(panel, Modifier.fillMaxSize(), { turning(initialState, targetState, model.turn, model.instant, touched[0]) }, label = "page") { panel ->
             // Pages of text keep a plain background, so only the hexagon screens show the picture.
             val open = panel.isOpen
-            Over(pages.takeIf { !open }) { Box(if (open) Modifier.fillMaxSize() else Modifier.fillMaxSize().background((pages ?: Blend(MaterialTheme.colorScheme.background)).brush)) { when (panel) {
+            val page = skin.pages ?: Blend(MaterialTheme.colorScheme.background)
+            // What shows through changes what can be read on it.
+            val ground = if (skin.pageSolid < 1f) page.map { lerp(skin.behind, it, skin.pageSolid) } else skin.pages
+            Over(ground.takeIf { !open }, skin.words.takeIf { !open }) { Box(if (open) Modifier.fillMaxSize() else Modifier.fillMaxSize().background(page.brush, alpha = skin.pageSolid)) { when (panel) {
                 is Panel.Part -> SettingsPart(panel.part)
                 Panel.Shared -> model.shared?.let { picture ->
                     val window = LocalWindowInfo.current.containerSize
@@ -266,20 +281,21 @@ fun LauncherScreen(
                             onMenu = { cell, at -> menu(Spot.Grid(grid.id, cell), at) }, onDrag = { model.menuFor = null }, onMove = { from, to, into -> model.move(Spot.Grid(grid.id, from), Spot.Grid(grid.id, to), into) }, onAdd = { model.panel = Panel.Add(Spot.Grid(grid.id, it)) },
                             onSelect = model::select, onPlace = model::place, onWidget = { cell, across -> use(Spot.Grid(grid.id, cell), across) },
                             onStroke = { model.stroke(grid.id, it) }, onStrokeEnd = { model.endStroke(grid.id, it) },
-                            onUndo = { model.undo(grid.id) }, onDonePainting = { model.painting = false }, modifier = rest,
+                            onUndo = { model.undo(grid.id) }, onDonePainting = { model.painting = false }, modifier = rest, corner = model.workspaces.find { it.id == grid.id }?.corner,
                         )
                     } else if (panel == Panel.Home) HexHome(
                         tiles = model.tiles, apps = model.apps, icons = model.icons, choosing = model.choosing,
-                        slots = if (look.twoRings) ALL_SLOTS else HOME_SLOTS, backdrop = backdrop,
+                        look = look, backdrop = backdrop,
                         onOpen = ::open, onAdd = { model.panel = Panel.Add(Spot.Home(it)) }, onChoose = { model.choose(Spot.Home(it)) },
                         onCancel = { model.choosing = null; model.placing = null }, onMenu = { slot, at -> menu(Spot.Home(slot), at) }, onGesture = ::perform, onDrag = { model.menuFor = null },
                         onMove = { from, to, into -> slotOf(to)?.let { slot -> model.move(slotOf(from)?.takeIf { model.tiles.slots[it] != null }?.let { Spot.Home(it) } ?: Spot.Grid(HOME_GRID, from), Spot.Home(slot), into) } }, modifier = rest,
                         widgets = model.grid(HOME_GRID), placing = model.placing?.takeIf { it.grid == HOME_GRID }, onSelect = model::select, onPlace = model::place,
-                        onWidget = { cell, across -> use(Spot.Grid(HOME_GRID, cell), across) }, onWidgetMenu = { cell, at -> menu(Spot.Grid(HOME_GRID, cell), at) }, onMiddle = { model.panel = Panel.Add(Spot.Grid(HOME_GRID, Cell(0, 0))) },
+                        onWidget = { cell, across -> use(Spot.Grid(HOME_GRID, cell), across) }, onWidgetMenu = { cell, at -> menu(Spot.Grid(HOME_GRID, cell), at) },
+                        here = model.panel == Panel.Home, hidden = model.hiding, onHide = { model.hiding = it },
                     ) else if (panel == Panel.Settings) Box(rest) { SettingsPart(null) }
                     else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, { repo, at -> projectMenu = repo to at }, ::openLink) }
                 }
-                is Panel.NameWorkspace -> WorkspacePage(model.workspaces.find { it.id == panel.id }, model.grid(panel.id.orEmpty()), { name, side, icon -> model.nameWorkspace(panel.id, name, side, icon) }, model::leave)
+                is Panel.NameWorkspace -> WorkspacePage(model.workspaces.find { it.id == panel.id }, model.grid(panel.id.orEmpty()), look.feel.corner, { name, side, icon, corner -> model.nameWorkspace(panel.id, name, side, icon, corner) }, model::leave)
                 is Panel.EditIcon -> IconPage(
                     panel.name, { model.logo(panel.key, it) }, model.styleOf(panel.key), model.baseOf(panel.key), hasSymbols = panel.key != EVERY_APP && !panel.key.startsWith("file:") && !panel.key.startsWith("glyph:"),
                     savePicture = if (panel.key == EVERY_APP || panel.key.startsWith("glyph:")) null else model::savePicture, person = panel.person,
@@ -293,6 +309,7 @@ fun LauncherScreen(
                 Panel.Troubles -> CrashLogPage(model.log, model::leave)
                 Panel.AllApps -> AllApps(
                     model.apps?.filter { it.key !in model.hidden }, model.sort, backdrop, model::genreOf, model::sortBy, { open(Tile.App(it.key)) }, { app, at -> appMenu = app to at }, { model.swipe(Panel.Home, it) }, model::leave, model.searching,
+                    look, model.icons, nameOf(look.disk.hubTap), { perform(look.disk.hubTap) }, { perform(look.disk.hubHold) },
                 )
                 is Panel.Repository -> ProjectPage(
                     panel.repo, model.projects, model.icons, ::openLink, { to, logo -> model.setProject(panel.repo, to, logo) }, model::leave,
@@ -301,7 +318,6 @@ fun LauncherScreen(
                     "Add to hexagon", model.apps, onPick = { model.put(panel.spot, Tile.App(it.key)) },
                     onLink = { link, picture -> model.putLink(panel.spot, link, picture) },
                     onWidget = { kind -> model.panel = Panel.EditWidget(panel.spot.gridded, FieldItem.Widget(kind), true) }, onPhoneWidget = { addPhoneWidget(panel.spot.gridded, it) },
-                    onlyWidgets = panel.spot == Spot.Grid(HOME_GRID, Cell(0, 0)),
                     installed = model.installedPackages, projects = model.projects.repos.map { it.tile(model.projects.projects[it.name]) }, icons = model.icons, workspaces = model.workspaces,
                     onClose = model::leave,
                 )
@@ -336,6 +352,7 @@ fun LauncherScreen(
             }
             }
         }
+    }
     }
 
     val spot = model.menuFor
@@ -387,9 +404,12 @@ fun LauncherScreen(
     }
     folder?.let { at ->
         val opened = model.tileAt(at) as? Tile.Folder ?: return@let
-        FolderView(opened, model.apps, model.icons, { folder = null }, { folder = null; open(it) }, { model.takeOut(at, it) }, { folder = null; naming = at }, { folder = null; model.panel = Panel.Add(at, inFolder = true) })
+        FolderView(opened, model.apps, model.icons, look, { folder = null }, { folder = null; open(it) }, null, { model.takeOut(at, it) }, { folder = null; naming = at }, { folder = null; model.panel = Panel.Add(at, inFolder = true) })
     }
     naming?.let { at -> (model.tileAt(at) as? Tile.Folder)?.let { old -> FolderForm(old, { naming = null }) { model.set(at, it); naming = null } } }
+
+    // Last, so that Back closes the side menu before anything under it, even one that is still gliding in.
+    if (drawer.targetValue == DrawerValue.Open || drawer.isOpen) BackHandler { scope.launch { drawer.glide(DrawerValue.Closed) } }
 
     calling?.let { call ->
         AlertDialog(
@@ -431,11 +451,12 @@ fun tileName(tile: Tile, apps: List<AppEntry>?): String = when (tile) {
 
 /** Names a workspace and sets how many hexagons it has. */
 @Composable
-private fun WorkspacePage(old: Workspace?, field: Field, onSave: (String, Int, String?) -> Unit, onBack: () -> Unit) {
+private fun WorkspacePage(old: Workspace?, field: Field, usual: Float, onSave: (String, Int, String?, Float?) -> Unit, onBack: () -> Unit) {
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
     var icon by remember { mutableStateOf(old?.icon) }
     var picking by remember { mutableStateOf(false) }
     var side by remember { mutableIntStateOf(field.side) }
+    var corner by remember { mutableStateOf(old?.corner) }
     val least = field.smallest
     FormPage(if (old == null) "New workspace" else "Edit workspace", onBack) {
         OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
@@ -448,18 +469,21 @@ private fun WorkspacePage(old: Workspace?, field: Field, onSave: (String, Int, S
         val most = FIELD_SIDES.last
         if (least < most) Slide(side.toFloat(), { side = it.roundToInt() }, "Size", least.toFloat()..most.toFloat())
         if (least > FIELD_SIDES.first) Text("It can't get smaller than $least without losing what you placed near the edge.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        Toggle("Its own shape", "Otherwise its hexagons are as round as Settings says.", corner != null, 0.dp) { corner = if (it) usual else null }
+        corner?.let { now -> Measure("Roundness", now, Feel.CORNER, Steps.corner, "Roundness in this workspace") { corner = it } }
         val (line, full) = MaterialTheme.colorScheme.run { outline to primary }
         val shown by animateFloatAsState(side.toFloat(), spring(1f, 260f), label = "size")
         Canvas(Modifier.fillMaxWidth().height(220.dp)) {
             val unit = size.height / (3 * shown - 1)
+            val around = HexPlate.simpleOutline(corner ?: usual)
             val used = field.items.flatMap { (cell, item) -> if (item is FieldItem.Widget) item.cells(cell) else listOf(cell) }.toSet()
             for (cell in Cell.all(side)) {
                 val at = center + cell.center * unit
-                val shape = Path().apply { corners.forEachIndexed { i, p -> (at + p * unit * .86f).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }; close() }
+                val shape = Path().apply { around.forEachIndexed { i, p -> (at + p * unit * .92f).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }; close() }
                 if (cell in used) drawPath(shape, full) else drawPath(shape, line, style = Stroke(1.dp.toPx()))
             }
         }
-        MainButton({ onSave(name.trim(), side, icon) }, enabled = name.isNotBlank()) { Text(if (old == null) "Create" else "Save") }
+        MainButton({ onSave(name.trim(), side, icon, corner) }, enabled = name.isNotBlank()) { Text(if (old == null) "Create" else "Save") }
     }
 }
 

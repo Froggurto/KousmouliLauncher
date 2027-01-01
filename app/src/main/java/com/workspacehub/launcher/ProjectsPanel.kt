@@ -130,7 +130,7 @@ fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink
     }
     val found = model.details[repo.name]
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    FormPage(repo.short, onBack) {
+    FormPage(repo.short, onBack, keep = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             RepoLogo(repo, project, icons, 84)
             Column(Modifier.padding(start = 16.dp)) {

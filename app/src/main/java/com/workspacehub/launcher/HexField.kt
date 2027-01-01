@@ -71,25 +71,8 @@ val Paints: List<Pair<String, Int>> = listOf(
 
 private enum class Tool { Brush, Erase }
 
-/** One line of the grid, in units of the radius. [quiet] lines show only while you are editing. */
-private class GridLine(val a: Offset, val b: Offset, val rim: Boolean, val quiet: Boolean)
-
-private val madeLines = HashMap<Int, List<GridLine>>()
-
-private fun gridLines(side: Int): List<GridLine> = madeLines.getOrPut(side) {
-    // Neighbor across the side between corner i and corner i + 1.
-    val across = listOf(1 to -1, 1 to 0, 0 to 1, -1 to 1, -1 to 0, 0 to -1)
-    Cell.all(side).flatMap { cell ->
-        (0 until 6).mapNotNull { i ->
-            val other = Cell(cell.q + across[i].first, cell.r + across[i].second)
-            // Shared sides are drawn once, by the hexagon on their left or top.
-            if (other.ring < side && i > 2) return@mapNotNull null
-            // A fixed scatter: the same few lines show every time, like a worn pattern.
-            val scatter = ((cell.q * 73_856_093) xor (cell.r * 19_349_663) xor (i * 83_492_791)).mod(100)
-            GridLine(cell.center + corners[i], cell.center + corners[(i + 1) % 6], other.ring >= side, scatter >= 38)
-        }
-    }
-}
+/** Whether an empty hexagon shows only while you are editing. A fixed scatter: the same ones show every time, like a worn pattern. */
+private val Cell.quiet get() = ((q * 73_856_093) xor (r * 19_349_663)).mod(100) >= 55
 
 /** The big hexagon of hexagons: drag to move around, pinch to zoom, tap to open, hold to add or change. */
 @Composable
@@ -120,6 +103,8 @@ fun HexField(
     /** The held thing is being dragged, so its menu should go. */
     onDrag: () -> Unit = {},
     onMove: (from: Cell, to: Cell, into: Boolean) -> Unit = { _, _, _ -> },
+    /** How round the hexagons are here, or null for the same as everywhere. */
+    corner: Float? = null,
 ) = BoxWithConstraints(modifier.clipToBounds()) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -207,7 +192,8 @@ fun HexField(
 
     fun use(on: Field, at: Offset): Field = Cell.at(at, on.side)?.let { on.paint(it, if (tool == Tool.Brush) color else null) } ?: on
 
-    val painter = rememberPainter()
+    val painter = rememberPainter(corner)
+    val round = corner ?: Feel.now.corner
     val skin = LocalSkin.current
     val outlines = skin.outlines ?: MaterialTheme.colorScheme.run { Blend(primary.toArgb(), tertiary.toArgb()) }
     val ink = Color(outlines.first)
@@ -233,11 +219,13 @@ fun HexField(
 
         val quiet = ArrayList<Offset>()
         val rim = ArrayList<Offset>()
-        for (line in gridLines(field.side)) {
-            if (line.quiet && !line.rim && !editing && glow.value == 0f) continue
-            val a = place(line.a)
-            if (!visible(a)) continue
-            (if (line.rim) rim else quiet).run { add(a); add(place(line.b)) }
+        // Each hexagon has an outline of its own, in the shape chosen in Settings.
+        val around = painter.simpleOutline
+        for (cell in Cell.all(field.side)) {
+            val edge = cell.ring == field.side - 1
+            if (cell.quiet && !edge && !editing && glow.value == 0f || !visible(place(cell.center)) || field.solid(cell)) continue
+            val points = around.map { place(cell.center + it * (1.01f / HexPlate.GAP)) }
+            (if (edge) rim else quiet).let { lines -> for (i in points.indices) { lines.add(points[i]); lines.add(points[(i + 1) % points.size]) } }
         }
         val thin = 1.dp.toPx()
         val bright = if (choosing != null || placing != null) .42f else if (painting) .24f else .11f + .31f * glow.value
@@ -252,7 +240,7 @@ fun HexField(
 
         /** A flat hexagon lying on the grid. */
         fun flat(cell: Cell) = Path().apply {
-            HexPlate.simpleOutline.forEachIndexed { i, p -> place(cell.center + p * .95f).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+            around.forEachIndexed { i, p -> place(cell.center + p * .95f).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
             close()
         }
         for ((cell, item) in field.items) if (item is FieldItem.Painted && visible(place(cell.center))) {
@@ -275,7 +263,7 @@ fun HexField(
             if (item is FieldItem.Widget && item.cells(cell).any { visible(place(it.center)) }) {
                 if (cell == placing?.from) continue
                 val picture = art[cell] ?: item.data["picture"]?.let { icons["file:$it"] }
-                painter.block(this, plate, at, lift, picture?.color ?: Color(groundOf(item, hosted)), picture, joinedOutline(item.cells(cell), cell), scale)
+                painter.block(this, plate, at, lift, picture?.color ?: Color(groundOf(item, hosted)), picture, joinedOutline(item.cells(cell), cell, round), scale)
             }
         }
         carried?.let { held ->
@@ -284,7 +272,7 @@ fun HexField(
             if (held.tile != null) painter.tile(this, plate, at, 1.3f, held.tile, icons, measurer)
             if (held.widget != null) {
                 val picture = art[held.from] ?: held.widget.data["picture"]?.let { icons["file:$it"] }
-                painter.block(this, plate, at, 1f, picture?.color ?: Color(groundOf(held.widget, hosted)), picture, joinedOutline(held.widget.shape, Cell(0, 0)), scale)
+                painter.block(this, plate, at, 1f, picture?.color ?: Color(groundOf(held.widget, hosted)), picture, joinedOutline(held.widget.shape, Cell(0, 0), round), scale)
             }
         }
         for (cell in placing?.cells.orEmpty()) flat(cell).let {
@@ -294,7 +282,7 @@ fun HexField(
     }
 
     WidgetLayer(
-        field.widgets.filter { it.first != placing?.from && it.first != carried?.from }, minute, { GridView(middle, unit, view.zoom, view.pan, plate()) }, { lean.value },
+        field.widgets.filter { it.first != placing?.from && it.first != carried?.from }, minute, { GridView(middle, unit, view.zoom, view.pan, plate()) }, { lean.value }, corner = round,
         onPress = { if (choosing != null) onChoose(it) else onWidget(it, .5f) }, onMenu = { onMenu(it, boxAt(it)) },
     )
 

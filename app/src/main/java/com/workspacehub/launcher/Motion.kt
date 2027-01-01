@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -43,14 +44,23 @@ suspend fun DrawerState.glide(to: DrawerValue) = animateTo(to, tween(Feel.ms(TUR
 /** Whether it is one of the places in the side menu, rather than a page opened from one. */
 private val Panel.isTab get() = this == Panel.Home || this is Panel.Grid || this == Panel.AllApps || this == Panel.Projects || this == Panel.Settings
 
-/** How one page gives way to another. [way] is 1 when a swipe brings the next page from the right, -1 from the left. */
-fun turning(from: Panel, to: Panel, way: Int?, instant: Boolean = false): ContentTransform = when {
+/**
+ * How one page gives way to another. [way] is where a swipe brings the next page from: 1 is the right, -1 the left, 2 below and -2 above.
+ * Without one, All apps grows out of the point you [touched] and shrinks back into it.
+ */
+fun turning(from: Panel, to: Panel, way: Int?, instant: Boolean = false, touched: TransformOrigin = TransformOrigin.Center): ContentTransform = when {
     // An app is about to cover it, and an animation would stop halfway behind it.
     instant -> EnterTransition.None togetherWith ExitTransition.None
-    // All apps lies beside the other tabs.
     from.isTab && to.isTab && (from == Panel.AllApps || to == Panel.AllApps) -> {
-        val side = way ?: if (to == Panel.AllApps) 1 else -1
-        slideInHorizontally(tween(Feel.ms(TURN), easing = Settle)) { it * side } + fadeIn(tween(Feel.ms(TURN))) togetherWith slideOutHorizontally(tween(Feel.ms(TURN), easing = Settle)) { -it * side } + fadeOut(tween(Feel.ms(TURN)))
+        val side = way?.let { if (it > 0) 1 else -1 } ?: 0
+        // The page that leaves moves less than the one that comes, as if it were farther away.
+        fun <T> ease(ms: Int = TURN) = tween<T>(Feel.ms(ms), easing = Settle)
+        when {
+            way == null && to == Panel.AllApps -> scaleIn(ease(), .12f, touched) + fadeIn(ease(260)) togetherWith scaleOut(ease(), 1.12f, touched) + fadeOut(ease(260))
+            way == null -> (fadeIn(ease()) + scaleIn(ease(), 1.12f, touched) togetherWith scaleOut(ease(), .12f, touched) + fadeOut(ease(380))).apply { targetContentZIndex = -1f }
+            kotlin.math.abs(way) == 2 -> slideInVertically(ease()) { if (to == Panel.AllApps) it * side else it * side / 3 } + fadeIn(ease()) togetherWith slideOutVertically(ease()) { if (to == Panel.AllApps) -it * side / 3 else -it * side } + fadeOut(ease(320))
+            else -> slideInHorizontally(ease()) { it * side } + fadeIn(ease()) togetherWith slideOutHorizontally(ease()) { -it * side * 2 / 3 } + fadeOut(ease())
+        }
     }
     from.isTab && to.isTab -> fadeIn(tween(Feel.ms(340), Feel.ms(90))) + scaleIn(tween(Feel.ms(TURN), easing = Settle), .9f) togetherWith fadeOut(tween(Feel.ms(200))) + scaleOut(tween(Feel.ms(TURN), easing = Settle), 1.06f)
     // Pages rise over the tab they belong to and sink back.
@@ -82,11 +92,18 @@ fun <T : Any> RisingBar(value: T?, modifier: Modifier, content: @Composable (T) 
 fun Hint(on: Boolean, content: @Composable () -> Unit) =
     AnimatedVisibility(on, enter = fadeIn(tween(Feel.ms(240))) + scaleIn(tween(Feel.ms(320), easing = Settle), .85f), exit = fadeOut(tween(Feel.ms(220))) + scaleOut(tween(Feel.ms(220)), .92f)) { content() }
 
-/** Whether a finger that went by [moved] swiped sideways, rather than wandered. */
-fun Density.sideways(moved: Offset) = abs(moved.x) > 72.dp.toPx() && abs(moved.x) > abs(moved.y) * 1.6f
+/** How long a finger may rest, in milliseconds, before moving it means sliding over the hexagons rather than swiping. */
+const val REST = 160L
 
-/** The same for up and down. */
-fun Density.upright(moved: Offset) = abs(moved.y) > 90.dp.toPx() && abs(moved.y) > abs(moved.x) * 1.8f
+/** Whether a finger that went by [moved] swiped sideways, rather than wandered. More [ease] takes less of a move. */
+fun Density.sideways(moved: Offset, ease: Float = 1f) = abs(moved.x) > 72.dp.toPx() / ease && abs(moved.x) > abs(moved.y) * 1.6f
 
-/** Whether it was still moving sideways fast when it let go, at [speed] pixels a second. */
-fun Density.flicked(moved: Offset, speed: Float) = sideways(moved) && speed * moved.x > 0 && abs(speed) > 650.dp.toPx()
+/** Whether a swipe that went [moved] along its way and left at [speed] pixels a second should be carried out. A short quick one counts as much as a long slow one. */
+fun Density.carried(moved: Float, speed: Float, ease: Float = 1f): Boolean {
+    // Going back at the end is a change of mind.
+    if (speed * moved < 0 && abs(speed) > 200.dp.toPx()) return false
+    return abs(moved) > 84.dp.toPx() / ease || abs(moved) > 18.dp.toPx() && abs(speed) > 520.dp.toPx() / ease
+}
+
+/** How far a page follows a finger that went [moved]: closely at first, then less, so that it never runs away. */
+fun Density.follow(moved: Float, far: Float): Float = far * kotlin.math.tanh(moved / far)

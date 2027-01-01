@@ -77,7 +77,7 @@ class FeelTest : PhoneTest() {
         shot("home-folder")
         tap("Folder")
         shot("folder-open")
-        press("Phone")
+        tap("Phone")
         assertEquals("sample.phone", started().component!!.packageName)
         tap("Folder")
         hexagon("Camera").performSemanticsAction(SemanticsActions.OnLongClick)
@@ -262,14 +262,14 @@ class FeelTest : PhoneTest() {
         val day = model().look
         compose.runOnUiThread { model().setDusk(Dusk.Hours, 21, 7); model().turnNight(true) }
         assertTrue(model().look.dim > day.dim)
-        compose.runOnUiThread { model().change(model().look.copy(theme = Blend(Color.RED), twoRings = true)); model().turnNight(false) }
+        compose.runOnUiThread { model().change(model().look.copy(theme = Blend(Color.RED), rings = setOf(0, 1, 2))); model().turnNight(false) }
         // The ring isn't about looks, so it counts for both.
-        assertEquals(day.copy(twoRings = true), model().look)
+        assertEquals(day.copy(rings = setOf(0, 1, 2)), model().look)
         compose.runOnUiThread { model().turnNight(true) }
         assertEquals(Blend(Color.RED), model().look.theme)
         assertEquals(listOf(true, true, false, false), listOf(23, 3, 7, 12).map { model().isNight(it, false) })
         compose.runOnUiThread { model().setDusk(Dusk.Never) }
-        assertEquals(day.copy(twoRings = true), model().look)
+        assertEquals(day.copy(rings = setOf(0, 1, 2)), model().look)
     }
 
     @Test fun `apps can be hidden and locked`() {

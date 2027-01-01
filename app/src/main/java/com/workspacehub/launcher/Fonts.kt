@@ -104,7 +104,7 @@ fun FontPage(look: Look, onLook: (Look) -> Unit, onBack: () -> Unit) {
     val picker = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) scope.launch { withContext(Dispatchers.IO) { Fonts.import(context, uri) }.let { broken = it == null; if (it != null) onLook(look.copy(font = it)) } }
     }
-    FormPage("Font", onBack) {
+    FormPage("Font", onBack, keep = true) {
         Measure("Text size", look.textSize, .8f..1.4f, Steps.text) { onLook(look.copy(textSize = (it * 20).roundToInt() / 20f)) }
         @Composable fun Heading(text: String) = Text(text, Modifier.padding(top = 12.dp), MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
         @Composable fun Choice(choice: FontChoice) {

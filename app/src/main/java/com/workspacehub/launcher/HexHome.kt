@@ -7,6 +7,14 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -47,14 +55,14 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** The blank center hexagon with one or two rings around it, which lean and wobble toward your finger. */
+/** The hexagons of the home tab in rings around a middle one, which lean and wobble toward your finger. */
 @Composable
 fun HexHome(
     tiles: HomeTiles,
     apps: List<AppEntry>?,
     icons: Map<String, HexIcon>,
     choosing: Choosing?,
-    slots: Int,
+    look: Look,
     backdrop: Boolean,
     onOpen: (Tile) -> Unit,
     onAdd: (Int) -> Unit,
@@ -75,7 +83,11 @@ fun HexHome(
     onDrag: () -> Unit = {},
     /** Something was dragged from one place to another, [into] what is there if it was held over it. */
     onMove: (from: Cell, to: Cell, into: Boolean) -> Unit = { _, _, _ -> },
-    onMiddle: () -> Unit = {},
+    /** Whether this is the page on show, rather than one that is leaving. */
+    here: Boolean = true,
+    /** Whether the hexagons are hidden, and what to do when that should change. */
+    hidden: Boolean = false,
+    onHide: (Boolean) -> Unit = {},
 ) = BoxWithConstraints(modifier) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -84,10 +96,21 @@ fun HexHome(
     val width = constraints.maxWidth.toFloat()
     val height = constraints.maxHeight.toFloat()
     val middle = Offset(width / 2, height / 2)
-    // The plate is about 5.7 radii wide; the rest is room to lean.
-    val two = slots > HOME_SLOTS
-    val radius = minOf(width / if (two) 9.9f else 6.3f, height / if (two) 10.5f else 7.4f, with(density) { 84.dp.toPx() }) * Feel.now.size * 1.09f / HexPlate.GAP
-    fun plate(lean: Offset = Offset.Zero) = HexPlate(radius, lean, radius * if (two) 15 else 9)
+    val slots = remember(look.rings) { look.slots }
+    val outer = look.outer
+    // Widgets cover hexagons of several rings, so as long as there are any the rings line up evenly.
+    val even = widgets.widgets.isNotEmpty() || placing != null
+    fun gapOf(ring: Int) = if (even) 1f else look.gapOf(ring)
+    fun sizeOf(ring: Int) = if (even) 1f else look.sizeOf(ring)
+    /** How far the hexagons reach from the middle, in steps from one to the next. */
+    val reach = look.rings.maxOf { it * gapOf(it) }.coerceAtLeast(.3f)
+    // The plate with one ring is about 5.7 radii wide; the rest is room to lean.
+    val radius = minOf(width / maxOf(3.6f * reach + 2.7f, 3.85f * reach + 2.2f), height / (3.1f * reach + 4.3f), with(density) { 84.dp.toPx() }) * Feel.now.size * 1.09f / HexPlate.GAP
+    val eye = radius * (3 + 6 * reach.coerceAtLeast(1f))
+    fun plate(lean: Offset = Offset.Zero) = HexPlate(radius, lean, eye)
+    /** Where a hexagon is on the plate. */
+    fun placeOf(slot: Int) = homeCell(slot).let { it.center * (radius * HexPlate.GAP * gapOf(it.ring)) }
+    fun ringOf(slot: Int) = homeCell(slot).ring
     val lean = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     var target by remember { mutableStateOf<Int?>(null) }
 
@@ -102,7 +125,30 @@ fun HexHome(
     val gesture by rememberUpdatedState(onGesture)
     val startDrag by rememberUpdatedState(onDrag)
     val move by rememberUpdatedState(onMove)
+    val setting by rememberUpdatedState(look)
+    val onPage by rememberUpdatedState(here)
+    val gone by rememberUpdatedState(hidden)
+    val hide by rememberUpdatedState(onHide)
+    /** How far a swipe has pulled the page along, and how much of it a pull down has faded, from 0 to 1. */
+    val travel = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val veil = remember { Animatable(if (hidden) 1f else 0f) }
+    LaunchedEffect(hidden) { veil.animateTo(if (hidden) 1f else 0f, tween(Feel.ms(260))) }
+    LaunchedEffect(here) { if (here) travel.animateTo(Offset.Zero, spring(.8f, 300f)) }
+    /** Lets go of the page again, unless a swipe led away from it. */
+    fun release() = scope.launch {
+        withFrameNanos { }
+        if (onPage) { launch { travel.animateTo(Offset.Zero, spring(.72f, 320f)) }; veil.animateTo(if (gone) 1f else 0f, tween(Feel.ms(220))) }
+    }
     fun swipe(way: Int) = gesture(if (way > 0) Gesture.Left else Gesture.Right)
+    // The hexagons come in when the page does, and again when you are back from an app.
+    val cue = remember(slots, look.showHome) { Cue(look.showHome, slots.map { homeCell(it).center }) }
+    val reel = remember { Animatable(0f) }
+    var coming by remember { mutableStateOf<Job?>(null) }
+    suspend fun comeIn() { reel.snapTo(0f); reel.animateTo(1f, tween(Feel.ms(cue.total.toInt()), easing = LinearEasing)) }
+    LaunchedEffect(look.showHome) { coming = scope.launch { comeIn() } }
+    val away = remember { booleanArrayOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { away[0] = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { if (away[0] && setting.showAgain) coming = scope.launch { comeIn() }; away[0] = false }
     /** What is being dragged, and when an empty place was last tapped. */
     var carried by remember { mutableStateOf<Carried?>(null) }
     val into = rememberInto(carried?.takeIf { it.widget == null && it.tile !is Tile.Folder }?.over?.takeIf { it != carried?.from && slotOf(it)?.let { slot -> tiles.slots[slot] } != null })
@@ -118,22 +164,23 @@ fun HexHome(
     }
 
     fun leanTo(finger: Offset) {
-        val raw = (finger - middle) / (radius * if (two) 4f else 2.2f)
+        val raw = (finger - middle) / (radius * (.4f + 1.8f * reach))
         val far = raw.getDistance()
         scope.launch { lean.animateTo((if (far > 1) raw / far else raw) * Feel.now.lean, spring(.55f, 260f)) }
     }
 
-    fun slotAt(finger: Offset) = plate(lean.value).slotAt(finger - middle, radius * BLOCK_HEIGHT, slots)
+    fun slotAt(finger: Offset) = plate(lean.value).let { plate -> slots.find { plate.sized(sizeOf(ringOf(it))).covers(finger - middle, placeOf(it)) } }
+    fun boxOfSlot(slot: Int) = boxAround(listOf(origin + middle + placeOf(slot).let { plate().project(it.x, it.y, radius * BLOCK_HEIGHT) }), radius * sizeOf(ringOf(slot)))
 
     /** The room a hexagon takes in the window. */
     fun boxOf(cells: List<Cell>) = boxAround(cells.map { origin + middle + plate().project(it.center.x * radius * HexPlate.GAP, it.center.y * radius * HexPlate.GAP, radius * BLOCK_HEIGHT) }, radius)
 
     /** A cell's radius, which is a little more than a block's. */
     val cell = radius * HexPlate.GAP
-    val side = if (two) 3 else 2
+    val side = outer + 1
     val dp = with(density) { CELL_DP.dp.toPx() }
     fun toGrid(finger: Offset) = plate(lean.value).unproject(finger - middle) / cell
-    val shown = widgets.widgets.filter { (at, widget) -> at != placing?.from && widget.cells(at).all { it.ring < side } }
+    val shown = widgets.widgets.filter { (at, widget) -> at != placing?.from && widget.cells(at).all { it.ring in look.rings } }
     val covered = shown.flatMap { (at, widget) -> widget.cells(at) }.toSet()
     val field by rememberUpdatedState(widgets)
     val there by rememberUpdatedState(covered)
@@ -141,19 +188,18 @@ fun HexHome(
     val select by rememberUpdatedState(onSelect)
     val useWidget by rememberUpdatedState(onWidget)
     val widgetMenu by rememberUpdatedState(onWidgetMenu)
-    val center by rememberUpdatedState(onMiddle)
     val hosted = LocalPhoneWidgets.current
     val minute = currentMinute()
 
-    val lifts = List(slots) { slot ->
+    val lifts = slots.associateWith { slot -> key(slot) {
         animateFloatAsState(if (target == slot) 1f else 0f, spring(.45f, Spring.StiffnessMediumLow), label = "lift")
-    }
-    // Each block rises out of the plate when it arrives.
-    val rises = List(slots) { slot -> key(slot, tiles.slots[slot]) { remember { Animatable(if (dropped[0]) 1f else 0f) }.also { LaunchedEffect(Unit) { kotlinx.coroutines.delay(60L + slot * 35); it.animateTo(1f, spring(.55f, 170f)) } } } }
+    } }
+    // What is put there later rises out of the plate.
+    val rises = slots.associateWith { slot -> key(slot, tiles.slots[slot]) { remember { Animatable(if (dropped[0] || reel.value < 1f) 1f else 0f) }.also { LaunchedEffect(Unit) { it.animateTo(1f, spring(.55f, 170f)) } } } }
     val painter = rememberPainter()
     // The outlines shift from one of the wallpaper's colors to the other down the screen.
     val outlines = LocalSkin.current.outlines ?: MaterialTheme.colorScheme.run { Blend(primary.toArgb(), tertiary.toArgb(), 180) }
-    val spread = (radius * if (two) 8 else 5).let { Size(it, it) }
+    val spread = (radius * (2 + 3 * reach)).let { Size(it, it) }
     fun ink(at: Offset) = outlines.at(.5f + at.x / spread.width, .5f + at.y / spread.height, spread)
     val behind = if (backdrop) MaterialTheme.colorScheme.surface.copy(alpha = .28f) else Color.Transparent
     val skin = LocalSkin.current
@@ -162,23 +208,35 @@ fun HexHome(
         else widgetArt(if (skin.widgets == null || widget.color != SLATE) widget else widget.copy(color = skin.widgets.at(.5f + at.center.x / 7, .5f + at.center.y / 7, Size(1f, 1f)).toArgb()), minute, cell * 1.1f)
     } }
     val grown by animateFloatAsState(if (shown.isEmpty()) 0f else 1f, spring(.55f, 170f), label = "widgets")
-    Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+    val ghost = remember { Paint() }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.graphicsLayer { translationX = travel.value.x; translationY = travel.value.y; alpha = 1 - veil.value.coerceIn(0f, 1f) }) {
+    Canvas(Modifier.fillMaxSize()) {
         val plate = plate(lean.value)
-        if (Cell(0, 0) !in covered) painter.outline(this, plate, Offset.Zero, ink(Offset.Zero).copy(alpha = if (backdrop) .5f else .16f), behind)
+        val far = maxOf(width, height) / 2 + radius
         for ((at, widget) in shown.sortedBy { plate.depth(it.first.center) }) {
             val picture = art[at] ?: widget.data["picture"]?.let { icons["file:$it"] }
             painter.block(this, plate, at.center * cell, (grown - 1) * 1.8f, picture?.color ?: Color(groundOf(widget, hosted)), picture, joinedOutline(widget.cells(at), at), cell)
         }
         // Farthest first, so a nearer block covers the side of the one behind it.
-        for (slot in (0 until slots).sortedBy { plate.depth(plate.center(it)) }) {
+        for (i in slots.indices.sortedWith(compareBy({ cue.of(it, reel.value) < 1f }, { plate.depth(placeOf(slots[it])) }))) {
+            val slot = slots[i]
             if (homeCell(slot) in covered) continue
-            val at = plate.center(slot)
-            val lift = lifts[slot].value - (1 - rises[slot].value) * 1.8f
+            val t = cue.of(i, reel.value)
+            if (t <= 0f) continue
+            val now = look.showHome.style.at(t, placeOf(slot), far)
+            if (now.scale <= .02f) continue
+            val own = plate.sized(sizeOf(ringOf(slot)) * now.scale)
+            val lift = lifts.getValue(slot).value - (1 - rises.getValue(slot).value) * 1.8f + now.lift
             val tile = tiles.slots[slot].takeIf { carried?.let { it.from == homeCell(slot) && it.widget == null } != true }
-            if (tile != null) painter.tile(this, plate, at, lift, tile, icons, measurer) else {
-                val ink = ink(at)
+            fun paint() = if (tile != null) painter.tile(this, own, now.at, lift, tile, icons, measurer) else {
+                val ink = ink(now.at)
                 val faint = ink.copy(alpha = if (choosing != null) (if (backdrop) .95f else .6f) else if (backdrop) .75f else .28f)
-                painter.outline(this, plate, at, lerp(faint, ink, lift.coerceIn(0f, 1f) * .4f), behind)
+                painter.outline(this, own, now.at, lerp(faint, ink, lift.coerceIn(0f, 1f) * .4f), behind)
+            }
+            if (now.alpha >= 1f) paint() else {
+                ghost.alpha = now.alpha.coerceIn(0f, 1f)
+                val at = middle + plate.project(now.at.x, now.at.y, radius * BLOCK_HEIGHT)
+                drawIntoCanvas { canvas -> canvas.saveLayer(Rect(at - Offset(own.radius * 1.6f, own.radius * 1.6f), at + Offset(own.radius * 1.6f, own.radius * 2.2f)), ghost); paint(); canvas.restore() }
             }
         }
         carried?.let { held ->
@@ -194,12 +252,21 @@ fun HexHome(
         }
     }
     WidgetLayer(shown, minute, { GridView(middle, dp, cell / dp, Offset.Zero, plate(lean.value)) }, { lean.value }, { onWidget(it, .5f) }, { onWidgetMenu(it, boxOf(widgets.items[it].let { one -> (one as FieldItem.Widget).cells(Cell(0, 0)) }.map { c -> c + it })) })
+    }
 
     Box(
-        Modifier.fillMaxSize().pointerInput(radius, middle, slots) {
+        Modifier.fillMaxSize().pointerInput(radius, middle, slots, even) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 dropped[0] = false
+                if (reel.isRunning) { coming?.cancel(); scope.launch { reel.snapTo(1f) } }
+                val pull = setting.deed(Gesture.Down)
+                if (gone) {
+                    // Any touch brings them back, and does nothing else.
+                    while (true) { val change = awaitPointerEvent().changes.find { it.id == down.id } ?: break; change.consume(); if (!change.pressed) break }
+                    hide(false)
+                    return@awaitEachGesture
+                }
                 fun cellAt(finger: Offset) = Cell.at(toGrid(finger), side)
                 val first = cellAt(down.position)
                 val shaping = area
@@ -211,7 +278,7 @@ fun HexHome(
                     while (true) {
                         cellAt(at)?.let { c ->
                             if (!adding) chosen = chosen - c
-                            else if ((c !in there || field.owner(c) == shaping.from) && slotOf(c).let { it == null || current.slots[it] == null }) chosen = chosen + c
+                            else if (c.ring in setting.rings && (c !in there || field.owner(c) == shaping.from) && slotOf(c).let { it == null || current.slots[it] == null }) chosen = chosen + c
                         }
                         select(chosen)
                         val change = awaitPointerEvent().changes.find { it.id == down.id } ?: break
@@ -257,7 +324,7 @@ fun HexHome(
                                 val box = contentBox(widget.shape)
                                 if (passing) relay?.end(change.position)
                                 else if (waiting != null) Unit
-                                else if (sideways(moved)) swipe(if (moved.x < 0) 1 else -1)
+                                else if (sideways(moved, setting.swipe)) swipe(if (moved.x < 0) 1 else -1)
                                 else if (!far) { if (relay != null) relay.tap(down.position) else useWidget(owner, ((toGrid(down.position).x - owner.center.x - box.left) / box.width).coerceIn(0f, 1f)) }
                                 break
                             }
@@ -272,9 +339,11 @@ fun HexHome(
                 var held = false
                 val speed = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
                 // From the middle, a quick move onto an app means that app.
-                val fromMiddle = (down.position - middle).getDistance() < radius
+                val fromMiddle = (down.position - middle).getDistance() < radius && setting.slideHome && 0 in setting.rings
+                /** Whether this is a swipe, which takes the page along, and if so whether a sideways one. Null until that is clear. */
+                var swiping: Boolean? = null
+                var across = false
                 target = slotAt(last)
-                val fromApp = target?.let { current.slots[it] } != null
                 leanTo(last)
                 try {
                     while (true) {
@@ -291,17 +360,12 @@ fun HexHome(
                                 val tile = current.slots[slot]
                                 if (tile == null) { add(slot); break }
                                 val from = homeCell(slot)
-                                menu(slot, boxOf(listOf(from)))
+                                menu(slot, boxOfSlot(slot))
                                 carry(down, { startDrag(); haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }) { finger ->
                                     leanTo(finger)
                                     target = slotAt(finger)?.takeIf { it != slot }
                                     carried = Carried(from, tile, null, finger, slotAt(finger)?.let(::homeCell))
                                 }?.let { carried?.over?.let { to -> if (to != from && to !in there) { dropped[0] = true; haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); move(from, to, inside) } } }
-                                break
-                            }
-                            if (first == Cell(0, 0) && waiting == null) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                center()
                                 break
                             }
                             continue
@@ -310,9 +374,25 @@ fun HexHome(
                         if (change.positionChanged()) {
                             last = change.position
                             speed.addPosition(change.uptimeMillis, last)
-                            if ((last - down.position).getDistance() > viewConfiguration.touchSlop) dragged = true
+                            val went = last - down.position
+                            if (!dragged && went.getDistance() > viewConfiguration.touchSlop) {
+                                dragged = true
+                                // A finger that rests first wants to look around. One that is off at once wants to go somewhere.
+                                swiping = waiting == null && !held && !fromMiddle && (!setting.slideHome || slots.isEmpty() || change.uptimeMillis - down.uptimeMillis <= REST || target == null)
+                                across = kotlin.math.abs(went.x) > kotlin.math.abs(went.y)
+                            }
                             leanTo(last)
-                            val over = slotAt(last)
+                            if (swiping == true) {
+                                target = null
+                                val to = setting.deed(if (across) (if (went.x < 0) Gesture.Left else Gesture.Right) else if (went.y < 0) Gesture.Up else Gesture.Down)
+                                val give = if (to == "none") .25f else 1f
+                                scope.launch { travel.snapTo(if (across) Offset(follow(went.x * give, width), 0f) else Offset(0f, follow(went.y * give, height * .35f))) }
+                                // Pulling down lets them fade as far as you pull.
+                                if (!across && pull != "none") scope.launch { veil.snapTo((went.y / (150.dp.toPx() / setting.swipe)).coerceIn(0f, 1f)) }
+                                change.consume()
+                                if (change.pressed) continue
+                            }
+                            val over = if (swiping == true || dragged && !setting.slideHome) null else slotAt(last)
                             if (over != target) {
                                 target = over
                                 if (over != null && current.slots[over] != null) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -325,13 +405,10 @@ fun HexHome(
                             speed.addPosition(change.uptimeMillis, change.position)
                             val moved = last - down.position
                             val onApp = slot != null && current.slots[slot] != null
-                            if (waiting == null && !held && sideways(moved) && (!onApp || !fromMiddle && flicked(moved, speed.calculateVelocity().x))) {
-                                swipe(if (moved.x < 0) 1 else -1)
-                                break
-                            }
-                            val rises = speed.calculateVelocity().y
-                            if (waiting == null && !held && upright(moved) && (!onApp && !fromApp || !fromMiddle && flicked(Offset(moved.y, 0f), rises))) {
-                                gesture(if (moved.y < 0) Gesture.Up else Gesture.Down)
+                            if (swiping == true || waiting == null && !held && dragged && !onApp && fromMiddle) {
+                                val fast = speed.calculateVelocity()
+                                if (across && carried(moved.x, fast.x, setting.swipe)) swipe(if (moved.x < 0) 1 else -1)
+                                else if (!across && carried(moved.y, fast.y, setting.swipe)) gesture(if (moved.y < 0) Gesture.Up else Gesture.Down)
                                 break
                             }
                             if (waiting == null && !held && !dragged && !onApp) {
@@ -348,6 +425,7 @@ fun HexHome(
                 } finally {
                     target = null
                     carried = null
+                    if (swiping == true) release()
                     // Loosely sprung, so it rocks a few times before it settles.
                     scope.launch { lean.animateTo(Offset.Zero, spring(Feel.now.calm, 190f)) }
                 }
@@ -370,29 +448,33 @@ fun HexHome(
     }
 
     // Invisible, for screen readers: the drawing itself means nothing to them.
-    val rest = plate()
     val box = with(density) { (radius * 1.6f).toDp() }
-    tiles.slots.take(slots).forEachIndexed { slot, tile ->
-        if (homeCell(slot) in covered) return@forEachIndexed
-        val at = middle + rest.center(slot) - Offset(radius * .8f, radius * .8f)
+    if (hidden) Box(Modifier.size(box).semantics { contentDescription = "Show the hexagons"; role = Role.Button; onClick { onHide(false); true } })
+    else for (slot in slots) {
+        val tile = tiles.slots[slot]
+        if (homeCell(slot) in covered) continue
+        val at = middle + placeOf(slot) - Offset(radius * .8f, radius * .8f)
         Box(
             Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }.size(box).semantics {
-                contentDescription = tile?.let { tileName(it, apps) } ?: "Empty hexagon ${slot + 1}"
+                contentDescription = tile?.let { tileName(it, apps) } ?: if (slot == CENTER_SLOT) "Empty middle hexagon" else "Empty hexagon ${slot + 1}"
                 role = Role.Button
                 onClick { if (tile == null && waiting == null) onAdd(slot) else choose(slot); true }
-                onLongClick(if (tile != null) "Options" else "Add") { if (tile != null) onMenu(slot, boxOf(listOf(homeCell(slot)))) else onAdd(slot); true }
+                onLongClick(if (tile != null) "Options" else "Add") { if (tile != null) onMenu(slot, boxOfSlot(slot)) else onAdd(slot); true }
             }
         )
     }
     PlacingBar(placing, Modifier.align(Alignment.BottomCenter), onCancel, onPlace)
 }
 
-/** The place of a home hexagon on a grid around the middle one: the inner six clockwise from the upper right, then the outer twelve from the top. */
+/** The place of a home hexagon on a grid around the middle one: the inner six clockwise from the upper right, then each further ring from the top, and last the middle one itself. */
 fun homeCell(slot: Int): Cell = homeCells[slot]
-/** The home hexagon at a place, or null for the middle one. */
+/** The home hexagon at a place, or null outside the rings. */
 fun slotOf(cell: Cell): Int? = homeCells.indexOf(cell).takeIf { it >= 0 }
 
-private val homeCells = listOf(1 to -1, 1 to 0, 0 to 1, -1 to 1, -1 to 0, 0 to -1, 1 to -2, 2 to -2, 2 to -1, 2 to 0, 1 to 1, 0 to 2, -1 to 2, -2 to 2, -2 to 1, -2 to 0, -1 to -1, 0 to -2).map { Cell(it.first, it.second) }
+/** The home hexagons on these rings, from the inside out and the middle one last. */
+fun slotsOf(rings: Set<Int>): List<Int> = homeCells.indices.filter { homeCells[it].ring in rings }
+
+private val homeCells = (1..HOME_RINGS).flatMap(::ring) + Cell(0, 0)
 
 @Composable
 fun ChoosingHint(onCancel: () -> Unit) =

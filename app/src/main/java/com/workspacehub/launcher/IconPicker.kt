@@ -100,14 +100,14 @@ fun IconPicker(choice: IconChoice, letter: String, offersSite: Boolean = false, 
     if (picking) GlyphPicker(choice.glyph, { picking = false }) { choice.glyph = it.key; choice.picture = null; picking = false }
 }
 
-/** A titled page with a back arrow and a scrolling column of fields. */
+/** A titled page with a back arrow and a scrolling column of fields. With [keep] it is still scrolled as far when you come back to it. */
 @Composable
-fun FormPage(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun FormPage(title: String, onBack: () -> Unit, keep: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TitleRow(title, "Back", onBack)
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp), content = content,
+            Modifier.verticalScroll(keptScroll(title.takeIf { keep })).padding(horizontal = 24.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp), content = content,
         )
     }
 }

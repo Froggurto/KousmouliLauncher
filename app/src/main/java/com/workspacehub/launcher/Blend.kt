@@ -109,12 +109,16 @@ fun partner(color: Color): Color {
 enum class Area(val title: String, val about: String, val soft: Boolean = false) {
     Menu("Side menu", "The panel that slides in from the left.", true),
     Pages("Pages", "Behind Settings, Projects and forms.", true),
+    Cards("Settings tabs", "The large tabs that settings are on. Standard matches the page behind them.", true),
+    Badges("Icons on settings tabs", "The small squares with a drawing."),
+    Words("Text on pages", "Everything written in Settings, Projects and forms. Standard picks light or dark by itself, so that it can always be read."),
     MenuButton("Menu button", "The hexagon at the top left."),
     Buttons("Buttons", "Save, Add and the like, and the words that act as buttons."),
     Switches("Switches and sliders", "Also the small choices like these."),
     Outlines("Empty hexagons", "Their outlines, and the lines in workspaces."),
     Symbols("WorkspaceHub's own icons", "Basic apps and shortcut buttons."),
     Apps("App icons", "Behind every app's logo, or only the ones you choose."),
+    Hub("Middle of All apps", "The hexagon that the others roll out of."),
     Widgets("Widgets", "Those without a color of their own."),
 }
 
@@ -151,12 +155,12 @@ enum class Mix(val title: String, val apply: (Look, auto: Blend) -> Look) {
         look.copy(areas = (listOf(Area.Menu, Area.Pages).associateWith { Fill(From.Own, Blend(Color.Black)) } + listOf(Area.MenuButton, Area.Buttons, Area.Switches, Area.Outlines, Area.Symbols).associateWith { Fill(From.Theme) }), flow = false)
     }),
     Tint("Soft tint", { look, _ ->
-        look.copy(areas = (listOf(Area.Menu, Area.Pages).associateWith { Fill(From.Theme, strength = .4f) } + (Area.entries - Area.Menu - Area.Pages - Area.Apps).associateWith { Fill(From.Theme) }), flow = false)
+        look.copy(areas = (listOf(Area.Menu, Area.Pages).associateWith { Fill(From.Theme, strength = .4f) } + (Area.entries - Area.Menu - Area.Pages - Area.Apps - Area.Cards - Area.Badges - Area.Words).associateWith { Fill(From.Theme) }), flow = false)
     }),
-    One("All one color", { look, auto -> look.copy(theme = (look.theme ?: auto).copy(second = null), areas = Area.entries.associateWith { Fill(From.Theme, strength = if (it == Area.Pages) .6f else 1f) }, flow = false) }),
+    One("All one color", { look, auto -> look.copy(theme = (look.theme ?: auto).copy(second = null), areas = (Area.entries - Area.Cards - Area.Badges - Area.Words).associateWith { Fill(From.Theme, strength = if (it == Area.Pages) .6f else 1f) }, flow = false) }),
     Full("Full gradient", { look, auto ->
         val theme = look.theme ?: auto
-        look.copy(theme = if (theme.second != null) theme else theme.copy(second = partner(Color(theme.first)).toArgb()), areas = Area.entries.associateWith { Fill(From.Theme, strength = if (it == Area.Pages) .6f else 1f) }, flow = true)
+        look.copy(theme = if (theme.second != null) theme else theme.copy(second = partner(Color(theme.first)).toArgb()), areas = (Area.entries - Area.Cards - Area.Badges - Area.Words).associateWith { Fill(From.Theme, strength = if (it == Area.Pages) .6f else 1f) }, flow = true)
     }),
 }
 

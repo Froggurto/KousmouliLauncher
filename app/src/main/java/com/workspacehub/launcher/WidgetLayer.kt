@@ -60,7 +60,7 @@ fun relayTo(widgets: PhoneWidgets?, cell: Cell, widget: FieldItem.Widget, cellPi
 @Composable
 fun WidgetLayer(
     widgets: List<Pair<Cell, FieldItem.Widget>>, minute: State<LocalDateTime>, view: () -> GridView, lean: () -> Offset,
-    onPress: (Cell) -> Unit, onMenu: (Cell) -> Unit,
+    onPress: (Cell) -> Unit, onMenu: (Cell) -> Unit, corner: Float = Feel.now.corner,
 ) {
     for ((cell, widget) in widgets) key(cell) {
         val phone = widget.kind == WidgetKind.Phone
@@ -68,7 +68,7 @@ fun WidgetLayer(
         val shrink = if (phone) widget.shrink() else 1f
         val (wide, high) = box.width * CELL_DP / shrink to box.height * CELL_DP / shrink
         val at = cell.center + box.center
-        val outline = remember(widget.shape) { joinedOutline(widget.shape, Cell(0, 0)) }
+        val outline = remember(widget.shape, corner) { joinedOutline(widget.shape, Cell(0, 0), corner) }
         val round = widget.data["round"]?.toFloatOrNull() ?: 16f
         val modifier = Modifier.graphicsLayer {
             val now = view()

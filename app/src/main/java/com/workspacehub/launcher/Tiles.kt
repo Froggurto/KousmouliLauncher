@@ -67,11 +67,13 @@ sealed interface Tile {
     }
 }
 
-/** Hexagons in the first ring around the center, and in both rings together. */
+/** Hexagons in the first ring around the center, and in all rings together with the one in the middle, which is the last. */
 const val HOME_SLOTS = 6
-const val ALL_SLOTS = 18
+const val HOME_RINGS = 5
+const val CENTER_SLOT = 90
+const val ALL_SLOTS = 91
 
-/** The hexagons around the center: six clockwise from the upper right, then twelve outside them from the top. Null means empty. */
+/** The home hexagons: six clockwise from the upper right, then each further ring from the top, and last the one in the middle. Null means empty. */
 data class HomeTiles(val slots: List<Tile?> = List(ALL_SLOTS) { null }) {
     fun put(slot: Int, tile: Tile?) = HomeTiles(slots.mapIndexed { i, old -> if (i == slot) tile else old })
     fun swap(a: Int, b: Int) = put(a, slots[b]).put(b, slots[a])

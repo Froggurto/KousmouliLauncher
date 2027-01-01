@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <!-- Asked for only when you press a button to use someone's contact picture. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Lets a swipe on the home tab pull down the notifications or quick settings. Android grants it without asking. -->
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- Lets us see every app that has a launcher icon, without the broad QUERY_ALL_PACKAGES. -->
