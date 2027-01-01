@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -77,12 +78,24 @@ class CrashLog(private val folder: File) {
     }
 }
 
+/** Where reports go. */
+private const val ISSUES = "https://github.com/Froggurto/KousmouliLauncher/issues/new"
+
+/** The address of a new issue on GitHub with [trouble] filled in, short enough for a browser to take. Nothing is sent before you press the button there. */
+fun issueFor(trouble: Trouble): String {
+    fun link(details: String) = "$ISSUES?title=${Uri.encode(trouble.title.take(120))}&body=${Uri.encode("What I was doing:\n\n\n```\n$details\n```")}"
+    var details = trouble.details.trim().take(5_000)
+    while (link(details).length > 6_500) details = details.take(details.length * 4 / 5)
+    return link(details)
+}
+
 /** Lists what went wrong, to read, copy or share. */
 @Composable
 fun CrashLogPage(log: CrashLog, onBack: () -> Unit) {
     val context = LocalContext.current
     var troubles by remember { mutableStateOf(log.all()) }
     var open by remember { mutableStateOf<Long?>(null) }
+    var reporting by remember { mutableStateOf<Trouble?>(null) }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     fun text() = troubles.joinToString("\n\n--------\n\n") { it.whole }.take(100_000)
     FormPage("Crash log", onBack, keep = true) {
@@ -98,9 +111,13 @@ fun CrashLogPage(log: CrashLog, onBack: () -> Unit) {
         for (trouble in troubles) Column(Modifier.fillMaxWidth().clickable { open = if (open == trouble.at) null else trouble.at }.padding(vertical = 8.dp)) {
             Text(trouble.title)
             Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(trouble.at)), color = quiet, style = MaterialTheme.typography.bodySmall)
+            if (open == trouble.at) SideButton({ reporting = trouble }) { Text("Report this") }
             if (open == trouble.at) SelectionContainer {
                 Text(trouble.details.take(12_000), Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 14.sp, softWrap = false)
             }
         }
     }
+    reporting?.let { trouble -> Ask(
+        "Report this on GitHub?", "It opens as a new issue in your browser, where you can read and change it before you send it. Everyone can see issues there.", "Open GitHub", { reporting = null }, "Cancel", danger = false,
+    ) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issueFor(trouble)))) }.onFailure { Say.show("This phone has no browser for that.") } } }
 }

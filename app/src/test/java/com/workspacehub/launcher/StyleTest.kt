@@ -92,4 +92,10 @@ class StyleTest {
         assertEquals(0f, (lightWay(0f) - Offset(0f, -1f)).getDistance(), .001f)
         assertEquals(0f, (lightWay(90f) - Offset(1f, 0f)).getDistance(), .001f)
     }
+
+    @Test fun `a report fits into a link`() {
+        val link = issueFor(Trouble(0, "The launcher crashed: Oops & more", "at some.Place(Line.kt:1)\n".repeat(3_000)))
+        assertTrue(link.length <= 6_500)
+        assertTrue("Oops%20%26%20more" in link)
+    }
 }
