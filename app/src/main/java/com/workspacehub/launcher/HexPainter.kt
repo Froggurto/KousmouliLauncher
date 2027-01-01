@@ -8,13 +8,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -39,13 +42,18 @@ val LocalShine = staticCompositionLocalOf { true }
 fun rememberPainter(corner: Float? = null): HexPainter {
     val shine = LocalShine.current
     val font = LocalSkin.current.font
-    return remember(shine, font, corner) { HexPainter(shine, font, corner) }
+    val glass = LocalGlass.current
+    return remember(shine, font, glass, corner) { HexPainter(shine, font, glass, corner) }
 }
 
 /** Draws hexagons, reusing its objects so that animation doesn't churn memory. [corner] is how round they are, or null for the usual. */
-class HexPainter(private val shine: Boolean = true, private val font: FontFamily? = null, private val corner: Float? = null) {
+class HexPainter(private val shine: Boolean = true, private val font: FontFamily? = null, private val glass: Glass = Glass(), private val corner: Float? = null) {
     val outline get() = if (corner == null) HexPlate.outline else HexPlate.outline(corner)
     val simpleOutline get() = if (corner == null) HexPlate.simpleOutline else HexPlate.simpleOutline(corner)
+    private val through = glass.picture?.let { BitmapShader(it, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR) }
+    private val inner = Path()
+    /** All that shows of a block of glass, its top and sides as one. */
+    private val body = Path()
     private val path = Path()
     private val wall = Path()
     private val matrix = Matrix()
@@ -79,19 +87,20 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
     /** Whatever [tile] is, as a block. */
     fun tile(scope: DrawScope, plate: HexPlate, at: Offset, lift: Float, tile: Tile, icons: Map<String, HexIcon>, measurer: TextMeasurer, shape: List<Offset> = outline, glow: Boolean = true) {
         val icon = tile.iconKey?.let(icons::get)
-        val color = icon?.color ?: when (tile) { is Tile.Link -> Color(tile.color); is Tile.Folder -> Color(tile.color); is Tile.App -> Color(0xFF30353B) }
-        block(scope, plate, at, lift, color, icon, shape, glow = glow)
+        val fill = when (tile) { is Tile.Link -> tile.color; is Tile.Folder -> tile.color; is Tile.App -> Blend(0xFF30353B.toInt()) }
+        val color = icon?.color ?: fill.middle
+        block(scope, plate, at, lift, color, icon, shape, glow = glow, fill = fill.takeIf { icon == null })
         if (tile is Tile.Folder) {
             // One in the middle and six around it, as on the home tab, and fewer are moved to the middle together.
             val held = tile.tiles.take(7)
             val places = held.indices.map { i -> if (i == 0) Offset.Zero else ((60 * i - 30) * (Math.PI / 180)).let { Offset(kotlin.math.sin(it).toFloat(), -kotlin.math.cos(it).toFloat()) } * (plate.radius * .5f) }
             val center = places.fold(Offset.Zero) { sum, it -> sum + it } / maxOf(1, held.size).toFloat()
-            return held.forEachIndexed { i, held -> small(scope, plate, at + places[i] - center, topOf(plate, lift), plate.radius * .255f, held.iconKey?.let(icons::get), if (held is Tile.Link) Color(held.color) else Color(0xFF30353B), (held as? Tile.Link)?.name.orEmpty(), measurer) }
+            return held.forEachIndexed { i, held -> small(scope, plate, at + places[i] - center, topOf(plate, lift), plate.radius * .255f, held.iconKey?.let(icons::get), if (held is Tile.Link) held.color.middle else Color(0xFF30353B), (held as? Tile.Link)?.name.orEmpty(), measurer) }
         }
         // An app that came with a preset but isn't on this phone shows its first letter, in gray.
         val name = if (tile is Tile.Link) tile.name else (tile as? Tile.App)?.label
         if (icon == null && name != null) with(scope) {
-            val ink = if (color.luminance() > .6f) Color.Black else Color.White
+            val ink = fill.on(glass.tone).let { if (it.middle.luminance() > .6f) Color.Black else Color.White }
             val drawn = measurer.measure(name.take(1).uppercase(), TextStyle(ink, (plate.radius * .8f / density / fontScale).sp, FontWeight.Medium, fontFamily = font))
             val middle = size.center + plate.project(at.x, at.y, topOf(plate, lift))
             drawText(drawn, topLeft = middle - Offset(drawn.size.width / 2f, drawn.size.height / 2f))
@@ -135,6 +144,8 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
     fun block(
         scope: DrawScope, plate: HexPlate, at: Offset, lift: Float, color: Color, picture: HexIcon?,
         shape: List<Offset> = outline, scale: Float = plate.radius, glow: Boolean = true,
+        /** A color or gradient to use in place of [color] when there is no picture. */
+        fill: Blend? = null,
     ) = with(scope) {
         val single = HexPlate.isSingle(shape)
         val r = plate.radius
@@ -152,8 +163,13 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
         val high = shape.minOf { it.y } * scale
         val low = shape.maxOf { it.y } * scale
 
+        val clear = flow?.isClear ?: ((picture?.edge ?: fill?.middle ?: color).alpha < .98f)
+        // A gradient of its own goes from corner to corner.
+        val own = fill?.takeIf { picture == null }
+        fun within(p: Offset) = own!!.at((p.x - left) / (right - left), (p.y - high) / (low - high), Size(right - left, low - high))
+
         // A faint pool of the block's own color on the black around it.
-        if (glow) {
+        if (glow && !clear) {
             val foot = c + plate.project(at.x + (left + right) / 2, at.y + (high + low) / 2 + r * .35f, 0f)
             val pool = (if (flow != null) across(rim[0]) else color).copy(alpha = .22f + .12f * lift.coerceIn(0f, 1f))
             val reach = Offset((right - left) / 2 + r * .6f, (low - high) / 2 + r * .45f)
@@ -162,6 +178,8 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
             }
         }
 
+        if (clear) glassy(plate, at, top, base, rim, shape, scale, flow?.middle ?: picture?.edge ?: own?.middle ?: color)
+        else {
         // Sides: one thin strip per outline step, lit from the upper left. Very dark icons get
         // lighter sides, or the height would vanish against the black.
         fun sideOf(edge: Color) = if (edge.red + edge.green + edge.blue < .6f) lerp(edge, Color(0xFF9AA3AD), .3f) else edge
@@ -176,8 +194,9 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
             val spill = edge / edge.getDistance() * 1.5f // Overlap the next strip so no hairline shows between them.
             wall.trace(listOf(rim[i], rim[next] + spill, base[next] + spill, base[i]), c)
             val step = (shape[next] - shape[i]).let { it / it.getDistance() }
-            val side = if (flow != null) sideOf(across(rim[i])) else if (rims == null) plain else sideOf(rims[i * rims.size / rim.size])
+            val side = if (flow != null) sideOf(across(rim[i])) else if (own?.second != null) sideOf(within(shape[i] * scale)) else if (rims == null) plain else sideOf(rims[i * rims.size / rim.size])
             drawPath(wall, lerp(Color.Black, side, .61f - step.y * .17f + step.x * .15f))
+        }
         }
 
         path.trace(rim, c)
@@ -199,14 +218,101 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
             shader.setLocalMatrix(matrix)
             face.shader = shader
             canvas.nativeCanvas.drawPath(path.asAndroidPath(), face)
-        } else drawPath(path, color)
+        } else if (own?.second != null) drawPath(path, own.brushIn(c + plate.project(at.x + left, at.y + high, top), c + plate.project(at.x + right, at.y + low, top)))
+        else drawPath(path, own?.middle ?: color)
 
+        if (clear) return@with gleam(base, rim)
         if (!shine) return@with
         // Light catching the upper edge.
         val y = c.y + plate.project(at.x, at.y, top).y
         val light = listOf(Color.White.copy(alpha = .55f), Color.White.copy(alpha = .08f))
         drawPath(path, Brush.verticalGradient(light, y + high, y + low * .7f), style = Stroke(1.2.dp.toPx()))
     }
+
+    /** Draws the background seen through [shape], [zoom] times smaller around [center]. */
+    private fun DrawScope.look(shape: Path, zoom: Float, center: Offset) {
+        val shader = through ?: return
+        matrix.cover(glass.picture!!, size, zoom, center)
+        shader.setLocalMatrix(matrix)
+        face.shader = shader
+        drawIntoCanvas { it.nativeCanvas.drawPath(shape.asAndroidPath(), face) }
+    }
+
+    /**
+     * A block of liquid glass: the blurred background seen through one rounded piece, larger through the middle and squeezed together toward the edge.
+     * It rises in thin layers from the foot to the top, so there is no line where the top meets the sides. [tint] colors the sides as the top will be.
+     */
+    private fun DrawScope.glassy(plate: HexPlate, at: Offset, top: Float, base: List<Offset>, rim: List<Offset>, shape: List<Offset>, scale: Float, tint: Color) {
+        val c = size.center
+        val middle = shape.fold(Offset.Zero) { sum, p -> sum + p } / shape.size.toFloat() * scale
+        val center = c + plate.project(at.x + middle.x, at.y + middle.y, top)
+        fun seen(i: Int): Boolean { val edge = rim[(i + 1) % rim.size] - rim[i]; val drop = base[i] - rim[i]; return edge.x * drop.y - edge.y * drop.x < 0 }
+        wall.rewind()
+        body.rewind()
+        fun reach(p: Offset) = (c + p).let { if (body.isEmpty) body.moveTo(it.x, it.y) else body.lineTo(it.x, it.y) }
+        var before = seen(rim.size - 1)
+        for (i in rim.indices) {
+            val next = (i + 1) % rim.size
+            val side = seen(i)
+            // All around the whole block: along its foot where a side shows, and along its top where none does.
+            if (side != before) reach(if (before) base[i] else rim[i])
+            reach(if (side) base[i] else rim[i])
+            before = side
+            if (!side) continue
+            (c + rim[i]).let { wall.moveTo(it.x, it.y) }
+            for (p in listOf(rim[next], base[next], base[i])) (c + p).let { wall.lineTo(it.x, it.y) }
+            wall.close()
+        }
+        body.close()
+        path.trace(rim, c)
+        if (through != null) {
+            if (glass.bend == 0f) look(body, 1f, center) else {
+                look(body, 1 + 1.3f * glass.bend, center)
+                // A tall block takes more layers, or they would show as steps.
+                val steps = (top / 2).toInt().coerceIn(STEPS, 2 * STEPS)
+                for (step in 1..steps) {
+                    val up = step / steps.toFloat()
+                    val left = 1 - up
+                    val near = 1 - .45f * up * up
+                    inner.trace(shape.map { p -> (middle + (p * scale - middle) * near).let { plate.project(at.x + it.x, at.y + it.y, top * (1 - left * left * left)) } }, c)
+                    look(inner, 1 + glass.bend * (-.25f + 1.55f * left * left * left), center)
+                }
+            }
+        }
+        drawPath(wall, tint)
+    }
+
+    /** Light in liquid glass: it gathers softly along the outline of the whole block, most at the upper left and again across from there, and never inside it. */
+    private fun DrawScope.gleam(base: List<Offset>, rim: List<Offset>) {
+        val c = size.center
+        val from = c + Offset(rim.minOf { it.x }, rim.minOf { it.y })
+        val to = c + Offset(rim.maxOf { it.x }, base.maxOf { it.y })
+        val wide = minOf(to.x - from.x, to.y - from.y)
+        fun across(vararg stops: Pair<Float, Color>) = Brush.linearGradient(*stops, start = from, end = to)
+        fun white(alpha: Float) = Color.White.copy(alpha = alpha)
+        drawPath(body, across(0f to white(.16f), .45f to white(.02f), 1f to white(.07f)))
+        clipPath(body) {
+            // Wide and faint to narrow and bright, which reads as a rounded edge. Half of each falls outside and is cut off.
+            // Many faint ones, so that they blend into one soft edge instead of showing as bands.
+            val glow = across(0f to white(.042f), .5f to white(.006f), 1f to white(.03f))
+            val shade = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .026f)), from.y + (to.y - from.y) * .5f, to.y)
+            for (i in 1..SOFT) {
+                val width = i / SOFT.toFloat()
+                drawPath(body, shade, style = Stroke(wide * .2f * width))
+                drawPath(body, glow, style = Stroke(wide * .16f * width * width))
+            }
+            drawPath(body, across(0f to white(.85f), .35f to white(.18f), .6f to white(.08f), 1f to white(.6f)), style = Stroke(2.2.dp.toPx()))
+        }
+    }
+
+    /** Something flat in [fill], around [center], with the blurred background behind it if that is see-through. */
+    fun flat(scope: DrawScope, shape: Path, fill: Blend, from: Offset, to: Offset) = with(scope) {
+        if (fill.isClear) look(shape, 1f, center)
+        drawPath(shape, fill.brushIn(from, to))
+        if (fill.isClear) drawPath(shape, Color.White.copy(alpha = .22f), style = Stroke(1.dp.toPx()))
+    }
+
+    private companion object { const val STEPS = 15; const val SOFT = 8 }
 }
 
 /** The outline of several joined hexagons as one rounded shape, clockwise, in units of the cell radius. */

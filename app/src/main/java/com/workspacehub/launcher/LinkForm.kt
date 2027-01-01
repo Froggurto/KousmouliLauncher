@@ -14,7 +14,7 @@ const val WebsiteBlue = 0xFF3E8EF0.toInt()
 fun LinkForm(artifact: Boolean, old: Tile.Link?, oldIcon: HexIcon?, onSave: (Tile.Link, Picked?) -> Unit, onBack: () -> Unit) {
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
     var link by remember { mutableStateOf(old?.url.orEmpty()) }
-    val icon = remember { IconChoice(old?.color ?: if (artifact) CLAY else WebsiteBlue, old?.icon, oldIcon) }
+    val icon = remember { IconChoice(old?.color ?: Blend(if (artifact) CLAY else WebsiteBlue), old?.icon, oldIcon) }
     val url = if (artifact) claudeLink(link) else webLink(link)
 
     FormPage((if (old == null) "Add a " else "Edit ") + if (artifact) "Claude artifact" else "website", onBack) {

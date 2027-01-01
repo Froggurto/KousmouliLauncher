@@ -62,10 +62,10 @@ class LogicTest {
     @Test fun `painting leaves apps alone and can be rubbed out`() {
         val here = Cell(0, 0)
         val app = Field().put(here, Tile.App("a"))
-        assertEquals(app, app.paint(here, 5))
+        assertEquals(app, app.paint(here, Blend(5)))
         assertEquals(Field(), Field().paint(here, null))
-        val painted = Field().paint(here, 5)
-        assertEquals(FieldItem.Painted(5), painted.items[here])
+        val painted = Field().paint(here, Blend(5))
+        assertEquals(FieldItem.Painted(Blend(5)), painted.items[here])
         assertEquals(Field(), painted.paint(here, null))
         val moved = painted.put(Cell(1, 0), Tile.App("a")).swap(here, Cell(1, 0))
         assertEquals(Tile.App("a"), moved.tile(here))
@@ -76,15 +76,15 @@ class LogicTest {
         val old = """[{"q":0,"r":0,"triangles":[7,7,9,0,0,0]},{"q":1,"r":0,"triangles":[0,0,0,0,0,0]},{"q":-3,"r":2,"widget":"Search","width":4,"tall":false,"color":3,"data":{"engine":"Bing"}},{"q":2,"r":3,"app":"a"}]"""
         assertTrue(Field.hasTriangles(old))
         val field = Field.fromJson(old)
-        assertEquals(FieldItem.Painted(7), field.items[Cell(0, 0)])
+        assertEquals(FieldItem.Painted(Blend(7)), field.items[Cell(0, 0)])
         assertNull(field.items[Cell(1, 0)])
-        assertEquals(FieldItem.Widget(WidgetKind.Search, footprint(4, false), 3, mapOf("engine" to "Bing")), field.items[Cell(-3, 2)])
+        assertEquals(FieldItem.Widget(WidgetKind.Search, footprint(4, false), Blend(3), mapOf("engine" to "Bing")), field.items[Cell(-3, 2)])
         assertEquals(Tile.App("a"), field.tile(Cell(2, 3)))
         assertFalse(Field.hasTriangles(field.toJson()))
     }
 
     @Test fun `a saved grid survives a round trip and one bad entry doesn't lose the rest`() {
-        val field = Field().put(Cell(-9, 0), Tile.App("a")).put(Cell(0, 9), Tile.Link("n", "https://a.com", 1, "i.png")).paint(Cell(2, 2), Paints[2].second)
+        val field = Field().put(Cell(-9, 0), Tile.App("a")).put(Cell(0, 9), Tile.Link("n", "https://a.com", 1, "i.png")).paint(Cell(2, 2), Blend(Paints[2].second))
         assertEquals(field, Field.fromJson(field.toJson()))
         assertEquals(Field(), Field.fromJson("nope"))
         assertEquals(setOf(Cell(1, 1)), Field.fromJson("""[{"q":0},{"q":99,"r":0,"app":"a"},{"q":1,"r":1,"app":"a"}]""").items.keys)
@@ -146,7 +146,7 @@ class LogicTest {
         assertEquals(2, small.side)
         assertEquals(7, Cell.all(2).size)
         assertEquals(small, Field.fromJson(small.toJson()))
-        val large = Field().resized(99).put(Cell(13, 0), Tile.App("a")).paint(Cell(0, 2), 5)
+        val large = Field().resized(99).put(Cell(13, 0), Tile.App("a")).paint(Cell(0, 2), Blend(5))
         assertEquals(FIELD_SIDES.last, large.side)
         assertEquals(large, Field.fromJson(large.toJson()))
         assertEquals(14, large.resized(3).side)
@@ -173,13 +173,13 @@ class LogicTest {
 
     @Test fun `a widget covers exactly its hexagons, in any solid shape`() {
         val bar = FieldItem.Widget(WidgetKind.Search)
-        val field = Field().put(Cell(0, 0), Tile.App("a")).paint(Cell(3, 0), 5)
+        val field = Field().put(Cell(0, 0), Tile.App("a")).paint(Cell(3, 0), Blend(5))
         val bend = setOf(Cell(1, 0), Cell(2, 0), Cell(3, 0), Cell(3, -1), Cell(3, -2))
         val placed = field.placeWidget(bend, bar)!!
         val (at, widget) = placed.widgets.single()
         assertEquals(bend, widget.cells(at).toSet())
         for (cell in bend) assertEquals(at, placed.owner(cell))
-        assertEquals(placed, placed.paint(Cell(2, 0), 5))
+        assertEquals(placed, placed.paint(Cell(2, 0), Blend(5)))
         assertEquals(placed, Field.fromJson(placed.toJson()))
         // Moving keeps the shape.
         assertEquals(widget.shape, placed.swap(Cell(2, 0), Cell(-3, 5)).widgets.single().second.shape)
@@ -322,9 +322,9 @@ class LogicTest {
     }
 
     @Test fun `projects keep their chats, and the one from before`() {
-        val project = Project(listOf(Chat("Art", "https://claude.ai/chat/1"), Chat("Code", "claude://code/2")), 5, "l.png", true, "- Fix", "Idea")
+        val project = Project(listOf(Chat("Art", "https://claude.ai/chat/1"), Chat("Code", "claude://code/2")), Blend(5), "l.png", true, "- Fix", "Idea")
         assertEquals(project, Project.fromJson(org.json.JSONObject(project.toJson().toString())))
-        assertEquals(Project(listOf(Chat("Claude chat", "https://claude.ai/chat/1")), 5), Project.fromJson(org.json.JSONObject("""{"chat":"https://claude.ai/chat/1","color":5}""")))
+        assertEquals(Project(listOf(Chat("Claude chat", "https://claude.ai/chat/1")), Blend(5)), Project.fromJson(org.json.JSONObject("""{"chat":"https://claude.ai/chat/1","color":5}""")))
     }
 
     @Test fun `each app finds a person its own way`() {
@@ -433,5 +433,36 @@ class LogicTest {
         log.clear()
         assertTrue(log.all().isEmpty())
         folder.deleteRecursively()
+    }
+
+    @Test fun `see-through colors and gradients are kept, and plain ones stay readable for older versions`() {
+        val glass = Blend(0xFF3366CC.toInt(), 0xFFCC3366.toInt(), 90).clear(.4f)
+        assertEquals(glass, Blend.read(glass.toString()))
+        assertEquals(.4f, glass.alpha, .01f)
+        assertEquals(Blend(0xFF3366CC.toInt(), 0xFFCC3366.toInt(), 90), glass.solid)
+        // Changing its colors, as vibrancy does, keeps it see-through.
+        assertEquals(.4f, glass.vivid(1.4f).alpha, .01f)
+        val folder = Tile.Folder("F", listOf(Tile.App("a")), glass)
+        val field = Field().put(Cell(0, 0), folder).put(Cell(1, 0), Tile.Link("n", "https://a.com", glass)).paint(Cell(0, 2), glass).paint(Cell(0, 3), Blend(5))
+            .placeWidget(setOf(Cell(-3, 0)), FieldItem.Widget(WidgetKind.Clock, listOf(Cell(0, 0)), glass, mapOf("plain" to "true")))!!.placeWidget(setOf(Cell(-3, 2)), FieldItem.Widget(WidgetKind.Clock, listOf(Cell(0, 0))))!!
+        assertEquals(field, Field.fromJson(field.toJson()))
+        assertEquals(5, Tile.Link("n", "https://a.com", 5).toJson().getInt("color"))
+        assertEquals(Tile.Folder("F", emptyList(), Blend(7), "x"), Tile.fromJson(org.json.JSONObject("""{"folder":"F","tiles":[],"color":7,"id":"x"}""")))
+    }
+
+    @Test fun `palettes can be sent as text and found in lists and links`() {
+        val own = Palette.of("My own", listOf(Blend(0xFF112233.toInt()), Blend(0xFF3366CC.toInt(), 0xFFCC3366.toInt(), 90), Blend(0xFFFFFFFF.toInt()).clear(.2f)))
+        assertEquals(own, Palette.fromText("Look at this! " + own.toText()))
+        for (palette in Palette.all) assertEquals(palette.name, palette.colors.map { it.second.toString() }, Palette.fromText(palette.toText())!!.colors.map { it.second.toString() })
+        assertEquals(listOf(0xFF264653, 0xFF2A9D8F, 0xFFE9C46A).map { it.toInt() }, Palette.fromText("https://coolors.co/264653-2a9d8f-e9c46a")!!.colors.map { it.second.first })
+        assertEquals(listOf(0xFF1A2B3C, 0xFFFFEE00).map { it.toInt() }, Palette.fromText("#1A2B3C, #ffee00")!!.colors.map { it.second.first })
+        val gimp = Palette.fromText("GIMP Palette\nName: Dusk\nColumns: 2\n#\n 10  20 30\tDeep\n200 100  0\tRust\n")!!
+        assertEquals("Dusk" to listOf(0xFF0A141E.toInt(), 0xFFC86400.toInt()), gimp.name to gimp.colors.map { it.second.first })
+        for (none in listOf("", "hello there", "decade 1234567")) assertNull(none, Palette.fromText(none))
+    }
+
+    @Test fun `a folder is as many rings as it needs`() {
+        assertEquals(listOf(1, 1, 2, 2, 3), listOf(0, 6, 7, 18, 19).map(::ringsFor))
+        assertEquals(listOf(6, 12), listOf(1, 2).map { ring(it).size })
     }
 }

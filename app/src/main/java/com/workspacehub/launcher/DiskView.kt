@@ -87,6 +87,8 @@ fun DiskView(
     hubTile: Tile? = null,
     /** Rolls everything up and then says so. */
     leaving: Boolean = false, onGone: () -> Unit = {},
+    /** Whether what a sliding finger rests on comes to the middle. Without [slide] it stays there until it is tapped. */
+    snap: Boolean = false,
 ) = BoxWithConstraints(modifier.clipToBounds().testTag("disk")) {
     if (disks.isEmpty()) return@BoxWithConstraints
     val density = LocalDensity.current
@@ -143,7 +145,9 @@ fun DiskView(
     val holdHub by rememberUpdatedState(onHubHold)
     val swipe by rememberUpdatedState(onSwipe)
     val outside by rememberUpdatedState(onOutside)
-    val sliding by rememberUpdatedState(slide)
+    val opens by rememberUpdatedState(slide)
+    val centers by rememberUpdatedState(snap)
+    val centering = remember { Centering(scope, { pan }, { scope.launch { lean.animateTo(Offset.Zero, spring(.7f, 200f)) } }) { pan = it } }
     val light by rememberUpdatedState(ease)
     val set by rememberUpdatedState(look)
     val how by rememberUpdatedState(show)
@@ -162,8 +166,8 @@ fun DiskView(
     fun limit() = Offset(maxOf(0f, across * unit * zoom - width / 2), maxOf(0f, down * unit * zoom - height / 2))
     fun moveTo(to: Offset) { limit().let { pan = Offset(to.x.coerceIn(-it.x, it.x), to.y.coerceIn(-it.y, it.y)) } }
 
-    fun keyAt(finger: Offset): String? {
-        val at = (plate().unproject(finger - middle) - pan) / scale()
+    fun keyAt(finger: Offset, pan: Offset): String? {
+        val at = (plate().unproject(centering.at(finger) - middle) - pan) / scale()
         if (middleHolds && at.getDistance() < unit) return HUB
         return act.disk.seats.minByOrNull { (placeOf(act.disk, it) - at).getDistanceSquared() }?.takeIf { (placeOf(act.disk, it) - at).getDistance() < unit }?.key
     }
@@ -180,6 +184,7 @@ fun DiskView(
     /** Rolls up what is there and rolls out [to]. */
     fun turnTo(to: Int, list: List<Disk> = all) {
         turning?.cancel()
+        centering.reset()
         val next = list.getOrNull(to) ?: return
         val way = sign((to - page).toFloat())
         turning = scope.launch {
@@ -218,6 +223,7 @@ fun DiskView(
         if (disks == all) return@LaunchedEffect
         if (!morph) return@LaunchedEffect turnTo(0, disks)
         turning?.cancel()
+        centering.reset()
         val places = act.disk.seats.associate { it.key to placeOf(act.disk, it) }
         past = null
         moving.snapTo(0f)
@@ -240,7 +246,9 @@ fun DiskView(
             var went = Offset.Zero
             var toward = Offset.Zero
             val speed = VelocityTracker().apply { addPosition(first.uptimeMillis, first.position) }
-            pressed = keyAt(first.position)
+            var stay = false
+            centering.begin(first.position)
+            pressed = keyAt(first.position, pan)
             leanTo(first.position)
             try {
                 while (true) {
@@ -256,8 +264,9 @@ fun DiskView(
                     }
                     val fingers = event.changes.filter { it.pressed }
                     // The phone took the finger over, for its own back gesture for example.
-                    if (fingers.isEmpty() && event.changes.all { it.isConsumed }) break
+                    if (event.changes.all { it.isConsumed }) break
                     if (fingers.size > 1) {
+                        if (hand != Hand.Pinching) centering.reset()
                         hand = Hand.Pinching
                         pressed = null
                         scope.launch { pull.snapTo(Offset.Zero) }
@@ -282,11 +291,11 @@ fun DiskView(
                                 else {
                                     glide = scope.launch {
                                         launch { pull.animateTo(Offset.Zero, spring(.75f, 320f)) }
-                                        if (toward == Offset.Zero) AnimationState(Offset.VectorConverter, pan, Offset(fast.x, fast.y)).animateDecay(exponentialDecay(1.6f)) { moveTo(value) }
+                                        if (toward == Offset.Zero && limit() != Offset.Zero) AnimationState(Offset.VectorConverter, pan, Offset(fast.x, fast.y)).animateDecay(exponentialDecay(1.6f)) { moveTo(value) }
                                     }
                                 }
                             }
-                            else -> { val key = pressed; if (held && key == null) Unit else if (key == null) { if (hand == Hand.Waiting) outside() } else if (key == HUB) { if (hand == Hand.Waiting) press() } else open(key) }
+                            else -> { val key = pressed; if (held && key == null) Unit else if (key == null) { if (hand == Hand.Waiting) outside() } else if (key == HUB) { if (hand == Hand.Waiting) press() } else if (hand == Hand.Sliding && !opens) { stay = true; act.disk.seats.find { it.key == key }?.let { centering.center(restOf(act.disk, it) * scale()) } } else open(key) }
                         }
                         break
                     }
@@ -294,29 +303,34 @@ fun DiskView(
                     speed.addPosition(change.uptimeMillis, change.position)
                     went = change.position - first.position
                     if (hand == Hand.Waiting && went.getDistance() > viewConfiguration.touchSlop) {
-                        hand = if (sliding && change.uptimeMillis - first.uptimeMillis > REST && limit() == Offset.Zero) Hand.Sliding else Hand.Dragging
+                        hand = if ((opens || centers) && change.uptimeMillis - first.uptimeMillis > REST && limit() == Offset.Zero) Hand.Sliding else Hand.Dragging
                         sideways = abs(went.x) > abs(went.y)
                         if (hand == Hand.Dragging) pressed = null
                     }
-                    if (hand == Hand.Sliding) keyAt(change.position).let {
-                        if (it != null && it != pressed) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        pressed = it
+                    if (hand == Hand.Sliding) {
+                        keyAt(change.position, centering.goal).let {
+                            if (it != null && it != pressed) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            pressed = it
+                        }
+                        if (centers) centering.rest(change.position, viewConfiguration.touchSlop, middle) { pressed?.let { key -> act.disk.seats.find { it.key == key } }?.let { restOf(act.disk, it) * scale() } }
                     }
                     if (hand == Hand.Dragging) {
                         // First it moves around a disk that is larger than the screen. What is left at its edge goes toward the next.
                         val by = change.position - change.previousPosition
                         val from = pan
-                        if (toward == Offset.Zero) moveTo(pan + by)
+                        if (toward == Offset.Zero && limit() != Offset.Zero) moveTo(pan + by)
                         val rest = by - (pan - from)
                         toward += if (sideways) Offset(if (swipe == null) 0f else rest.x, 0f) else Offset(0f, if (all.size > 1) rest.y else 0f)
                         val shown = Offset(follow(toward.x, width), if (set.turn == DiskTurn.Slide) toward.y else follow(toward.y, height))
                         scope.launch { pull.snapTo(shown) }
                     }
-                    leanTo(change.position)
+                    leanTo(centering.at(change.position))
                     change.consume()
                 }
             } finally {
                 pressed = null
+                // A disk larger than the screen stays where you dragged it.
+                centering.end(stay || limit() != Offset.Zero || hand == Hand.Pinching)
                 scope.launch { lean.animateTo(Offset.Zero, spring((Feel.now.calm + .07f).coerceAtMost(1f), 160f)) }
             }
         }

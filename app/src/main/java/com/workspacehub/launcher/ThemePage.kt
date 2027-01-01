@@ -28,8 +28,15 @@ fun ThemePage(look: Look, auto: Blend, presets: List<Pair<String, Int>>, apps: L
     FormPage("Theme and colors", onBack, keep = true) {
         Heading("Your theme")
         Text("A follows the background, and the rainbow mixes any color.${if (presets === Paints) "" else " “Suggested” are your wallpaper's main colors."}", color = quiet, style = MaterialTheme.typography.bodyMedium)
-        BlendChoice(look.theme, auto, presets) { onLook(look.copy(theme = it)) }
+        BlendChoice(look.theme, auto, presets, title = "Theme", autoName = "Follows the background") { onLook(look.copy(theme = it)) }
         Measure("Vibrancy", look.vibrancy, 0f..2f, Steps.vibrancy) { onLook(look.copy(vibrancy = (it * 20).roundToInt() / 20f)) }
+
+        Heading("Glass")
+        Text(if (look.backdrop == Backdrop.Picture) "How colors with transparency show the background picture." else "Colors with transparency turn into glass over a background picture. Choose one in Settings, Look.", color = quiet, style = MaterialTheme.typography.bodyMedium)
+        if (look.backdrop == Backdrop.Picture) {
+            Measure("Blur", look.glassBlur, 0f..1f, Steps.glass) { onLook(look.copy(glassBlur = (it * 20).roundToInt() / 20f)) }
+            Measure("Bend", look.glassBend, 0f..1f, Steps.glass) { onLook(look.copy(glassBend = (it * 20).roundToInt() / 20f)) }
+        }
 
         Heading("Ready-made")
         Pick("Mix", Mix.entries, Mix.entries.find { it.apply(look, auto) == look }, { it.title }) { onLook(it.apply(look, auto)) }
@@ -57,7 +64,7 @@ fun ThemePage(look: Look, auto: Blend, presets: List<Pair<String, Int>>, apps: L
                         2 -> set(Fill(From.Own, black))
                         else -> set(fill.copy(from = From.Own, own = theme))
                     } }
-                    if (fill.from == From.Own && fill.own != black) BlendChoice(fill.own, theme, presets, "${area.title}: ") { set(fill.copy(own = it)) }
+                    if (fill.from == From.Own && fill.own != black) BlendChoice(fill.own, theme, presets, "${area.title}: ", "Its color", "Your theme", start = true) { set(fill.copy(own = it)) }
                     if (area.soft && fill.from != From.Standard && !(fill.from == From.Own && fill.own == black)) {
                         Measure("Strength", fill.strength, .1f..1f, Steps.strength) { set(fill.copy(strength = (it * 20).roundToInt() / 20f)) }
                     }

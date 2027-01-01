@@ -98,8 +98,11 @@ private fun freeSpace() = refreshed<Pair<Long, Long>?>(null, wait = { 300_000 })
 fun WidgetContent(widget: FieldItem.Widget, minute: State<LocalDateTime>, width: Float, height: Float, modifier: Modifier = Modifier) {
     val room = Room(width, height)
     val paper = widget.kind == WidgetKind.Note || widget.kind == WidgetKind.Torch && Torch.on
-    val shade = if (paper) null else Shadow(Color.Black.copy(alpha = .55f), Offset(0f, 2f), 7f)
-    CompositionLocalProvider(LocalContentColor provides if (paper) Color(0xFF33260F) else Color.White) {
+    // On a color you chose, the words are black or white, whichever can be read.
+    val ground = widget.color ?: LocalSkin.current.widgets
+    val ink = ground?.on(LocalGlass.current.tone)?.ink ?: if (paper) Color(0xFF33260F) else Color.White
+    val shade = if (ground != null && (widget.plain || ink != Color.White) || paper) null else Shadow(Color.Black.copy(alpha = if (ground == null) .55f else .3f), Offset(0f, 2f), 7f)
+    CompositionLocalProvider(LocalContentColor provides ink) {
         ProvideTextStyle(LocalTextStyle.current.copy(shadow = shade)) {
             Box(modifier, Alignment.Center) { Face(widget, minute.value, room) }
         }
@@ -149,7 +152,7 @@ private fun Face(widget: FieldItem.Widget, now: LocalDateTime, room: Room) = whe
         val name = widget.data["name"] ?: "Pick someone"
         Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             val face = widget.data["face"]?.let { LocalFaces.current["file:$it"] }
-            Box(Modifier.size((room.height * .9f).coerceIn(30f, 96f).dp).background(Color.White.copy(alpha = .24f), HexShape), Alignment.Center) {
+            Box(Modifier.size((room.height * .9f).coerceIn(30f, 96f).dp).background(LocalContentColor.current.copy(alpha = .24f), HexShape), Alignment.Center) {
                 if (face != null) androidx.compose.foundation.Image(remember(face) { face.bitmap.asImageBitmap() }, null, Modifier.fillMaxSize().clipHex(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 else if (widget.data["name"] == null) Icon(painterResource(R.drawable.ic_call), null, Modifier.size(18.dp)) else Line(name.take(1).uppercase(), 18f, weight = FontWeight.SemiBold)
             }
@@ -199,21 +202,21 @@ private fun ClockFace(widget: FieldItem.Widget, now: LocalDateTime, room: Room) 
 fun cityName(zone: String) = zone.substringAfterLast('/').replace('_', ' ')
 
 @Composable
-private fun AnalogFace(now: LocalDateTime, room: Room) = Canvas(Modifier.size(minOf(room.width, room.height * 1.12f).dp)) {
+private fun AnalogFace(now: LocalDateTime, room: Room, ink: Color = LocalContentColor.current) = Canvas(Modifier.size(minOf(room.width, room.height * 1.12f).dp)) {
     val reach = size.minDimension / 2
-    fun hand(turn: Float, from: Float, to: Float, width: Float, color: Color = Color.White) {
+    fun hand(turn: Float, from: Float, to: Float, width: Float, color: Color = ink) {
         val a = (turn * 2 * PI).toFloat()
         val way = Offset(sin(a), -cos(a)) * reach
         drawLine(color, size.center + way * from, size.center + way * to, width * reach, StrokeCap.Round)
     }
     // A dim hexagonal dial, with its corners at the even hours.
     val dial = Path().apply { corners.forEachIndexed { i, p -> (size.center + p * reach).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }; close() }
-    drawPath(dial, Color.Black.copy(alpha = .3f))
-    drawPath(dial, Color.White.copy(alpha = .5f), style = Stroke(.025f * reach))
-    for (i in 0 until 12) hand(i / 12f, if (i % 2 == 0) .78f else .74f, if (i % 2 == 0) .88f else .78f, if (i % 2 == 0) .05f else .025f, Color.White.copy(alpha = .8f))
+    drawPath(dial, (if (ink == Color.White) Color.Black else Color.White).copy(alpha = .3f))
+    drawPath(dial, ink.copy(alpha = .5f), style = Stroke(.025f * reach))
+    for (i in 0 until 12) hand(i / 12f, if (i % 2 == 0) .78f else .74f, if (i % 2 == 0) .88f else .78f, if (i % 2 == 0) .05f else .025f, ink.copy(alpha = .8f))
     hand((now.hour % 12 + now.minute / 60f) / 12, 0f, .42f, .085f)
     hand(now.minute / 60f, 0f, .68f, .055f)
-    drawCircle(Color(0xFFFFC25C), .075f * reach)
+    drawCircle(if (ink == Color.White) Color(0xFFFFC25C) else ink, .075f * reach)
 }
 
 @Composable
@@ -222,13 +225,14 @@ private fun MonthFace(now: LocalDateTime, room: Room) {
     val high = ((room.height - 20) / rows.size).coerceIn(12f, 34f)
     val wide = (room.width / 7).coerceIn(14f, 44f)
     val letters = minOf(high * .62f, wide * .5f)
+    val ink = LocalContentColor.current
     Stack {
         Line(now.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()), 15f, weight = FontWeight.SemiBold)
         for (week in rows) Row {
             for (day in week) Box(Modifier.size(wide.dp, high.dp), Alignment.Center) {
                 val today = day == now.dayOfMonth
-                if (today) Box(Modifier.size(minOf(high * 1.12f, wide).dp).background(Color.White, HexShape))
-                if (day != null) Text("$day", color = if (today) Color.Black else Color.White, style = lettering(letters).copy(shadow = if (today) null else LocalTextStyle.current.shadow), softWrap = false)
+                if (today) Box(Modifier.size(minOf(high * 1.12f, wide).dp).background(ink, HexShape))
+                if (day != null) Text("$day", color = if (!today) ink else if (ink == Color.White) Color.Black else Color.White, style = lettering(letters).copy(shadow = if (today) null else LocalTextStyle.current.shadow), softWrap = false)
             }
         }
     }
@@ -272,15 +276,19 @@ private fun EventsFace(now: LocalDateTime, room: Room) {
         for (event in list) Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(4.dp, 28.dp).background(Color(0xFFFFC25C), CircleShape))
             Column(Modifier.padding(start = 8.dp)) {
-                // All-day events are stored at midnight UTC, whatever the phone's time zone.
-                val start = Instant.ofEpochMilli(event.start).atZone(if (event.allDay) ZoneId.of("UTC") else ZoneId.systemDefault())
-                val day = if (start.toLocalDate() == now.toLocalDate()) "Today" else start.format(DateTimeFormatter.ofPattern("EEE"))
-                val time = if (event.allDay) "" else start.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) " HH:mm" else " h:mm a"))
                 Line(event.title, 14f, weight = FontWeight.Medium)
-                Line(day + time, 12f, faint = true)
+                Line(event.at(now, context), 12f, faint = true)
             }
         }
     }
+}
+
+/** When it starts, such as "Today 14:30". */
+fun Event.at(now: LocalDateTime, context: android.content.Context): String {
+    // All-day events are stored at midnight UTC, whatever the phone's time zone.
+    val from = Instant.ofEpochMilli(start).atZone(if (allDay) ZoneId.of("UTC") else ZoneId.systemDefault())
+    val day = if (from.toLocalDate() == now.toLocalDate()) "Today" else from.format(DateTimeFormatter.ofPattern("EEE"))
+    return day + if (allDay) "" else from.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) " HH:mm" else " h:mm a"))
 }
 
 /** Counts up when calendar permission is answered, so that widgets look again. */
@@ -296,7 +304,7 @@ private fun TodoFace(widget: FieldItem.Widget, room: Room) {
     val more = tasks.size > fits && fits > 1
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(2.dp)) {
         for (task in tasks.take(if (more) fits - 1 else fits)) Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(11.dp).then(if (task.done) Modifier.background(Color.White.copy(alpha = .7f), HexShape) else Modifier.border(1.5.dp, Color.White, HexShape)))
+            Box(Modifier.size(11.dp).then(if (task.done) Modifier.background(LocalContentColor.current.copy(alpha = .7f), HexShape) else Modifier.border(1.5.dp, LocalContentColor.current, HexShape)))
             Line(task.text, 14.5f, faint = task.done, modifier = Modifier.padding(start = 8.dp), struck = task.done)
         }
         if (more) Line("${tasks.size - fits + 1} more", 12f, faint = true, modifier = Modifier.padding(start = 19.dp))
@@ -306,6 +314,7 @@ private fun TodoFace(widget: FieldItem.Widget, room: Room) {
 @Composable
 private fun MusicFace(room: Room) {
     val context = LocalContext.current
+    val ink = LocalContentColor.current
     val playing by refreshed(false, wait = { 1_500 }) { context.getSystemService(AudioManager::class.java).isMusicActive }
     Box(contentAlignment = Alignment.Center) {
         if (playing) {
@@ -316,7 +325,7 @@ private fun MusicFace(room: Room) {
                     // Whole-number speeds, so that the loop has no jump in it.
                     val tall = size.height * (.12f + .3f * (1 + sin(beat * (1 + i % 3) + i * 1.7f)) / 2)
                     val x = (i + .5f) * size.width / bars
-                    drawLine(Color.White.copy(alpha = .35f), Offset(x, size.height), Offset(x, size.height - tall), 4.dp.toPx(), StrokeCap.Round)
+                    drawLine(ink.copy(alpha = .35f), Offset(x, size.height), Offset(x, size.height - tall), 4.dp.toPx(), StrokeCap.Round)
                 }
             }
         }

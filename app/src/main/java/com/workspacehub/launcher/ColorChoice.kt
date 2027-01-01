@@ -5,6 +5,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import android.graphics.Bitmap
 import android.graphics.Color as Rgb
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +14,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,12 +31,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
@@ -43,6 +45,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -51,28 +54,107 @@ private val rainbow = List(7) { Color.hsv(it * 60f % 360, .85f, .95f) }
 /** Names for colors taken from a picture. */
 fun named(colors: List<Color>): List<Pair<String, Int>> = colors.mapIndexed { i, color -> "${shadeOf(color.toArgb()).name}, color ${i + 1}" to color.toArgb() }
 
+/** The color choice that is unfolded. There is never more than one, so that they don't push each other off the screen. */
+private var unfolded by mutableStateOf<Any?>(null)
+
+/** Folds it again, such as when painting begins. */
+fun foldColors() { unfolded = null }
+
+/** How a color is called, such as "Blue to Purple, 40% clear". */
+fun describe(blend: Blend): String {
+    val (first, second) = shadeOf(blend.first).name to blend.second?.let { shadeOf(it).name }
+    return (if (second == null) first else if (second == first) "$first gradient" else "$first to $second") + if (blend.isClear) ", ${((1 - blend.alpha) * 100).roundToInt()}% see-through" else ""
+}
+
 /**
- * Chooses a color: [auto]matic (null), one of the open palette's, or any other with sliders. [presets] are colors that suit what is being colored.
- * Without [whole] it is one of several colors and the palette is chosen elsewhere. [onBlend] takes a gradient from a palette that has them.
+ * The one way to choose a color, used for everything: a line that shows the color and unfolds into palettes, mixing, gradients and transparency.
+ * Null means [auto], or can't be chosen without one. [presets] are colors that suit what is being colored. Without [gradients] it is one solid color.
  */
 @Composable
-fun ColorChoice(selected: Int?, auto: Color, presets: List<Pair<String, Int>>, label: String = "", whole: Boolean = true, now: Blend? = selected?.let { Blend(it) }, onBlend: ((Blend) -> Unit)? = null, onPick: (Int?) -> Unit) = Column {
-    val palettes = palettesFor(presets, gradients = onBlend != null)
-    val open = openPalette(palettes)
-    if (whole) { Remember(now); PalettePick(palettes, open) }
-    var mixing by remember { mutableStateOf(now != null && palettes.none { palette -> palette.colors.any { it.second == now || it.second.first == selected && it.second.second == null } }) }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        ColorHexagon("${label}Automatic color", selected == null, Brush.linearGradient(listOf(auto, auto)), { mixing = false; onPick(null) }) {
-            Text("A", color = if (auto.luminance() > .4f) Color.Black else Color.White, fontWeight = FontWeight.Medium)
+fun BlendChoice(
+    selected: Blend?, auto: Blend?, presets: List<Pair<String, Int>>?, label: String = "", title: String = label.removeSuffix(": ").ifEmpty { "Color" }, autoName: String = "Automatic",
+    gradients: Boolean = true, start: Boolean = false, onPick: (Blend?) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val me = remember { Any() }
+    val open = unfolded === me
+    DisposableEffect(me) { if (start) unfolded = me; onDispose { if (unfolded === me) unfolded = null } }
+    Remember(selected)
+    // Left alone, it shows what automatic gives.
+    val shown = selected ?: auto ?: Blend(Color.Black)
+    val turn by animateFloatAsState(if (open) 180f else 0f, label = "fold")
+    Column(Modifier.fillMaxWidth().clip(CardShape).background(colors.onSurface.copy(alpha = .055f))) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Fold" else "Unfold", role = Role.Button) { unfolded = if (open) null else me }.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+            Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+        ) {
+            Swatch(shown, 36.dp)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(if (selected == null) autoName else describe(selected), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            }
+            Text("▾", Modifier.rotate(turn), colors.onSurfaceVariant)
         }
-        ColorHexagon("${label}Any color", mixing, Brush.sweepGradient(rainbow), { mixing = !mixing; if (selected == null) onPick(auto.toArgb()) })
-        for ((name, color) in open.colors) {
-            val on = !mixing && if (color.second == null) selected == color.first else now == color
-            ColorHexagon(label + name, on, color.brush, { mixing = false; if (onBlend != null && (color.second != null || name.startsWith("Recent ") || name.startsWith("Saved "))) onBlend(color) else onPick(color.first) }, if (name.startsWith("Saved ")) ({ removing.value = name.removePrefix("Saved ") to color }) else null)
+        AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) { Choosing(selected, auto, shown, presets, label, gradients, onPick) }
         }
     }
-    AnimatedVisibility(mixing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { ColorMixer(selected ?: auto.toArgb(), label, onPick) }
-    if (whole) SaveColor(now)
+}
+
+/** A hexagon in a color. What is see-through shows a light and a dark half behind it. */
+@Composable
+fun Swatch(blend: Blend, size: Dp) = Box(Modifier.size(size).clip(HexShape).then(if (blend.isClear) Modifier.background(Brush.linearGradient(.5f to Color(0xFFE2E5E9), .5f to Color(0xFF40454B))) else Modifier).background(blend.brush).border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .6f), HexShape))
+
+@Composable
+private fun Choosing(selected: Blend?, auto: Blend?, shown: Blend, presets: List<Pair<String, Int>>?, label: String, gradients: Boolean, onPick: (Blend?) -> Unit) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    @Composable fun Heading(text: String) = Text(text, color = quiet, style = MaterialTheme.typography.labelLarge)
+    // Only a gradient you chose yourself goes on when you pick another color.
+    val second = selected?.second
+    fun put(to: Blend) = onPick(to.clear(shown.alpha))
+    val palettes = palettesFor(presets, gradients, gradients)
+    PalettePick(palettes, openPalette(palettes))
+    if (gradients) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        Pick("${label}Fill", listOf("One color", "Gradient"), if (shown.second == null) "One color" else "Gradient", { it }, Modifier.weight(1f)) {
+            if (it == "One color") { if (shown.second != null) onPick(shown.copy(second = null)) } else if (shown.second == null) onPick(shown.copy(second = partner(Color(shown.first)).toArgb()))
+        }
+        if (second != null) Pick("${label}Goes", ways, ways.find { it.second == shown.angle }, { it.first }, Modifier.weight(1f), none = "${shown.angle}°") { onPick(shown.copy(angle = it.second)) }
+    }
+    Hexagons(selected, auto, shown.solid.first, palettes, label, { onPick(null) }, { onPick(it) }) { put(Blend(it, second, shown.angle)) }
+    if (second != null) {
+        Heading("Second color")
+        val suited = Blend(partner(Color(shown.solid.first)))
+        val now = Blend(shown.solid.second!!)
+        Hexagons(now.takeIf { it != suited }, suited, now.first, palettes, "${label}Second: ", { put(shown.copy(second = suited.first)) }, null) { put(shown.copy(second = it)) }
+        TextButton({ onPick(shown.copy(first = second, second = shown.first)) }, contentPadding = PaddingValues(0.dp)) { Text("Swap the two colors") }
+        Heading("Direction, ${shown.angle}°")
+        Slide(shown.angle.toFloat(), { onPick(shown.copy(angle = it.roundToInt() % 360)) }, "${label}Direction", 0f..359f)
+    }
+    if (gradients) Measure("Transparency", 1 - shown.alpha, 0f..1f, Steps.clear, "${label}Transparency") { onPick(shown.clear(1 - (it * 20).roundToInt() / 20f)) }
+    SaveColor(selected)
+}
+
+/** The colors of the open palette, after "automatic" and one that mixes any color. [onWhole] takes those that come with a gradient or transparency of their own. */
+@Composable
+private fun Hexagons(selected: Blend?, auto: Blend?, color: Int, palettes: List<Palette>, label: String, onAuto: () -> Unit, onWhole: ((Blend) -> Unit)?, onPick: (Int) -> Unit) = Column {
+    val open = openPalette(palettes)
+    val first = selected?.solid?.first
+    fun same(one: Blend) = if (one.second == null && !one.isClear) first == one.first else selected == one
+    val custom = selected != null && palettes.none { palette -> palette.colors.any { same(it.second) } }
+    var mixing by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        if (auto != null) ColorHexagon("${label}Automatic color", selected == null, auto.brush, { mixing = false; onAuto() }) { Text("A", color = auto.ink, fontWeight = FontWeight.Medium) }
+        ColorHexagon("${label}Any color", mixing || custom, Brush.sweepGradient(rainbow), { mixing = !mixing; if (selected == null) onPick(color) })
+        for ((name, one) in open.colors) {
+            val kept = name.startsWith("Recent ") || name.startsWith("Saved ")
+            if (onWhole == null && one.second != null) continue
+            ColorHexagon(
+                label + name, !mixing && same(one), one.brush, { mixing = false; if (onWhole != null && (one.second != null || one.isClear || kept)) onWhole(one) else onPick(one.solid.first) },
+                if (name.startsWith("Saved ")) ({ removing.value = name.removePrefix("Saved ") to one }) else null,
+            )
+        }
+    }
+    AnimatedVisibility(mixing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { ColorMixer(color, label, onPick) }
 }
 
 /** A saved color that is about to be removed. */
@@ -107,35 +189,6 @@ private fun SaveColor(now: Blend?) {
             dismissButton = { TextButton({ removing.value = null }) { Text("Keep") } },
         )
     }
-}
-
-/** Chooses one color or a gradient. Null means [auto]. */
-@Composable
-fun BlendChoice(selected: Blend?, auto: Blend, presets: List<Pair<String, Int>>, label: String = "", onPick: (Blend?) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    @Composable fun Heading(text: String) = Text(text, color = quiet, style = MaterialTheme.typography.labelLarge)
-    Remember(selected)
-    val second = selected?.second
-    // Left alone, it shows what automatic gives.
-    val shown = selected ?: auto
-    val palettes = palettesFor(presets, gradients = true)
-    PalettePick(palettes, openPalette(palettes))
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-        Pick("${label}Fill", listOf("One color", "Gradient"), if (shown.second == null) "One color" else "Gradient", { it }, Modifier.weight(1f)) {
-            if (it == "One color") { if (shown.second != null) onPick(shown.copy(second = null)) } else if (shown.second == null) onPick(shown.copy(second = partner(Color(shown.first)).toArgb()))
-        }
-        if (second != null) Pick("${label}Goes", ways, ways.find { it.second == selected.angle }, { it.first }, Modifier.weight(1f), none = "${selected.angle}°") { onPick(selected.copy(angle = it.second)) }
-    }
-    ColorChoice(selected?.first, Color(auto.first), presets, label, whole = false, now = selected, onBlend = onPick) { onPick(if (it == null) null else Blend(it, second, selected?.angle ?: auto.angle)) }
-    if (second != null) {
-        Heading("Second color")
-        val suited = partner(Color(selected.first))
-        ColorChoice(second.takeIf { it != suited.toArgb() }, suited, presets, "${label}Second: ", whole = false) { onPick(selected.copy(second = it ?: suited.toArgb())) }
-        TextButton({ onPick(selected.copy(first = second, second = selected.first)) }, contentPadding = PaddingValues(0.dp)) { Text("Swap the two colors") }
-        Heading("Direction, ${selected.angle}°")
-        Slide(selected.angle.toFloat(), { onPick(selected.copy(angle = it.roundToInt() % 360)) }, "${label}Direction", 0f..359f)
-    }
-    SaveColor(selected)
 }
 
 @Composable
@@ -219,9 +272,7 @@ fun IconLook(logo: Logo, style: IconStyle, onStyle: (IconStyle) -> Unit) = Colum
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     @Composable fun Heading(text: String) = Text(text, Modifier.padding(top = 8.dp), color = quiet, style = MaterialTheme.typography.labelLarge)
     val presets = remember(logo) { named(logo.colors) }
-    Heading("Background")
-    // Automatic means the icon's own background.
-    BlendChoice(style.blend, logo.ground, presets) { onStyle(style.with(it)) }
+    BlendChoice(style.blend, logo.ground, presets, title = "Background", autoName = "The icon's own") { onStyle(style.with(it)) }
     if (style.fill == null && logo.canCarry) Toggle("Carry its own colors to the edges", "The icon's background goes on past its sides, two colors and gradients included.", style.carry ?: logo.carries, 0.dp) { onStyle(style.copy(carry = it)) }
     if (style.fill != null && logo.canCut) Toggle("Remove its own background", "Leaves only the logo on your color. Turn this off if it takes too much away.", !style.keep, 0.dp) { onStyle(style.copy(keep = !it)) }
 
@@ -235,13 +286,12 @@ fun IconLook(logo: Logo, style: IconStyle, onStyle: (IconStyle) -> Unit) = Colum
         coloring = it == LogoPaint.Theme || it == LogoPaint.Chosen
         onStyle(style.painted(when (it) { LogoPaint.Theme -> theme; LogoPaint.Chosen -> Blend(logo.brand); else -> null }).copy(brand = it == LogoPaint.Brand, shaded = it != LogoPaint.Own))
     }
-    if (coloring) BlendChoice(style.paint, Blend(logo.ground.ink), presets, "Logo: ") { if (it == null) { coloring = false; onStyle(style.painted(null)) } else onStyle(style.painted(it)) }
+    if (coloring) BlendChoice(style.paint, Blend(logo.ground.ink), presets, "Logo: ", "Logo color") { if (it == null) { coloring = false; onStyle(style.painted(null)) } else onStyle(style.painted(it)) }
     if (coloring || style.brand) Toggle("Keep its light and dark places", "For logos with details, which would turn into one flat shape.", style.shaded, 0.dp) { onStyle(style.copy(shaded = it)) }
     if (inside) {
         Toggle("Background shows through the middle", "Joins what is inside the shape, like the three lines in Spotify's circle, with the background. Off keeps it in a color of its own.", style.joined, 0.dp) { onStyle(style.copy(joined = it)) }
         if (!style.joined) {
-            Heading("Color inside the shape")
-            ColorChoice(style.inner, logo.innerColor, presets, "Inside: ") { onStyle(style.copy(inner = it)) }
+            BlendChoice(style.inner?.let { Blend(it) }, Blend(logo.innerColor), presets, "Inside: ", "Color inside the shape", gradients = false) { onStyle(style.copy(inner = it?.first)) }
         }
     }
     if (logo.canWeigh) {

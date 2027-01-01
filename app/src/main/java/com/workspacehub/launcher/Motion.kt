@@ -42,7 +42,7 @@ private const val TURN = 460
 suspend fun DrawerState.glide(to: DrawerValue) = animateTo(to, tween(Feel.ms(TURN), easing = Settle))
 
 /** Whether it is one of the places in the side menu, rather than a page opened from one. */
-private val Panel.isTab get() = this == Panel.Home || this is Panel.Grid || this == Panel.AllApps || this == Panel.Projects || this == Panel.Settings
+val Panel.isTab get() = this == Panel.Home || this is Panel.Grid || this == Panel.AllApps || this == Panel.Projects || this == Panel.Settings
 
 /**
  * How one page gives way to another. [way] is where a swipe brings the next page from: 1 is the right, -1 the left, 2 below and -2 above.

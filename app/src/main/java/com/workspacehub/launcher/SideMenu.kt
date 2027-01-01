@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -70,13 +71,15 @@ fun SideMenu(panel: Panel, model: LauncherViewModel, go: (Panel) -> Unit, onDele
     val look = model.look
     Over(ground) {
         ModalDrawerSheet(
-            Modifier.width(304.dp).then(if (ground != null) Modifier.clip(DrawerDefaults.shape).background(ground.brush) else Modifier),
+            Modifier.width(304.dp).then(if (ground != null) Modifier.clip(DrawerDefaults.shape).pane(ground) else Modifier),
             drawerContainerColor = if (ground != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow, drawerContentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             val quiet = MaterialTheme.colorScheme.onSurfaceVariant
             @Composable fun Face(workspace: Workspace, tint: Color, size: Int) {
                 val tile = workspace.tile
-                if (workspace.icon == null && tile != null) HexBadge(tile.iconKey?.let(model.icons::get), workspace.name, Color(if (tile is Tile.Link) tile.color else SLATE), size)
+                val face = workspace.face
+                if (face != null) HexBadge(model.icons[face], workspace.name, Blend(SLATE), size)
+                else if (workspace.icon == null && tile != null) HexBadge(tile.iconKey?.let(model.icons::get), workspace.name, (tile as? Tile.Link)?.color ?: Blend(SLATE), size)
                 else Glyphs.find(Place.of(workspace).glyph)?.let { GlyphIcon(it, (size * .86f).dp, tint) }
             }
             /** A card with a heading that folds it away. */
@@ -106,7 +109,7 @@ fun SideMenu(panel: Panel, model: LauncherViewModel, go: (Panel) -> Unit, onDele
                         if (workspace == null) Hexagon("New workspace", false, { go(Panel.NameWorkspace(null)) }) { tint -> Glyphs.find("plus")?.let { GlyphIcon(it, 30.dp, tint) } }
                         else Box {
                             var menu by remember { mutableStateOf(false) }
-                            Hexagon(workspace.name, panel == Panel.Grid(workspace.id), { go(Panel.Grid(workspace.id)) }, { menu = true }) { Face(workspace, it, if (workspace.icon == null && workspace.tile != null) 66 else 36) }
+                            Hexagon(workspace.name, panel == Panel.Grid(workspace.id), { go(Panel.Grid(workspace.id)) }, { menu = true }, model.colorOf(workspace)) { Face(workspace, it, if (workspace.face != null || workspace.icon == null && workspace.tile != null) 66 else 36) }
                             val at = model.workspaces.indexOf(workspace)
                             DropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem({ Text("Edit") }, { menu = false; go(Panel.NameWorkspace(workspace.id)) })
@@ -117,7 +120,7 @@ fun SideMenu(panel: Panel, model: LauncherViewModel, go: (Panel) -> Unit, onDele
                         }
                     } else {
                         Reorderable(model.workspaces, { it.id }, model::moveWorkspace) { workspace, handle ->
-                            MenuRow(workspace.name, panel == Panel.Grid(workspace.id), { go(Panel.Grid(workspace.id)) }, { Face(workspace, it, 28) }) { tint ->
+                            MenuRow(workspace.name, panel == Panel.Grid(workspace.id), { go(Panel.Grid(workspace.id)) }, { Face(workspace, it, 28) }, model.colorOf(workspace)) { tint ->
                                 IconButton({ go(Panel.NameWorkspace(workspace.id)) }, Modifier.size(36.dp)) { Icon(painterResource(R.drawable.ic_edit), "Edit ${workspace.name} workspace", Modifier.size(18.dp), tint ?: quiet) }
                                 IconButton({ onDelete(workspace) }, Modifier.size(36.dp)) { Icon(painterResource(R.drawable.ic_close), "Delete ${workspace.name} workspace", Modifier.size(18.dp), tint ?: quiet) }
                                 Box(handle.size(32.dp, 44.dp).semantics(mergeDescendants = true) { contentDescription = "Drag to move ${workspace.name}" }, Alignment.Center) { Icon(painterResource(R.drawable.ic_menu), null, Modifier.size(16.dp), (tint ?: quiet).copy(alpha = .6f)) }
@@ -177,26 +180,26 @@ private fun <T> Honeycomb(items: List<T>, cell: @Composable (T) -> Unit) = Colum
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Hexagon(name: String, selected: Boolean, onClick: () -> Unit, onHold: (() -> Unit)? = null, icon: @Composable (Color) -> Unit) {
+private fun Hexagon(name: String, selected: Boolean, onClick: () -> Unit, onHold: (() -> Unit)? = null, own: Blend? = null, icon: @Composable (Color) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val blend = (LocalSkin.current.buttons ?: Blend(colors.secondaryContainer)).takeIf { selected } ?: Blend(androidx.compose.ui.graphics.lerp(colors.surfaceContainerHigh, colors.onSurface, .06f))
+    val blend = own ?: (LocalSkin.current.buttons ?: Blend(colors.secondaryContainer)).takeIf { selected } ?: Blend(androidx.compose.ui.graphics.lerp(colors.surfaceContainerHigh, colors.onSurface, .06f))
     Column(Modifier.width(82.dp).combinedClickable(role = Role.Tab, onClick = onClick, onLongClick = onHold, onLongClickLabel = "Options"), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(66.dp).clipHex().background(blend.brush), Alignment.Center) { icon(if (selected) blend.ink else colors.onSurface) }
+        Box(Modifier.size(66.dp).clipHex().background(blend.brush).then(if (own != null && selected) Modifier.border(3.dp, colors.onSurface, HexShape) else Modifier), Alignment.Center) { icon(if (selected || own != null) blend.ink else colors.onSurface) }
         Text(name, Modifier.padding(top = 2.dp), colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
     }
 }
 
 /** One line of the side menu. The page you are on has a pill in the color of the buttons. [end] gets a color to use when that pill is behind it. */
 @Composable
-private fun MenuRow(name: String, selected: Boolean, onClick: () -> Unit, icon: @Composable (Color) -> Unit, end: @Composable (Color?) -> Unit = {}) {
+private fun MenuRow(name: String, selected: Boolean, onClick: () -> Unit, icon: @Composable (Color) -> Unit, own: Blend? = null, end: @Composable (Color?) -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     val ground = if (LocalSkin.current.menu != null) colors.surface else colors.surfaceContainerLow
     // In the same color as the menu it wouldn't show.
-    val buttons = LocalSkin.current.buttons?.takeIf { contrast(it.middle, ground) > 1.5f }
+    val buttons = (own?.solid ?: LocalSkin.current.buttons)?.takeIf { contrast(it.middle, ground) > 1.5f }
     val pill = (buttons ?: Blend(colors.secondaryContainer)).takeIf { selected }
     val ink = if (!selected) colors.onSurface else buttons?.ink ?: colors.onSecondaryContainer
     Row(
-        Modifier.fillMaxWidth().clip(CircleShape).then(if (pill != null) Modifier.background(pill.brush) else Modifier).selectable(selected, role = Role.Tab, onClick = onClick).heightIn(min = RowHeight).padding(start = 14.dp, end = 4.dp),
+        Modifier.fillMaxWidth().clip(CircleShape).then(if (pill != null) Modifier.background(pill.brush) else if (own != null) Modifier.background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(own.middle.copy(alpha = .38f), own.middle.copy(alpha = .08f)))) else Modifier).selectable(selected, role = Role.Tab, onClick = onClick).heightIn(min = RowHeight).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(28.dp), Alignment.Center) { icon(if (selected || buttons == null || contrast(buttons.middle, ground) < 2.5f) ink else readable(buttons.middle, ground, 3f)) }

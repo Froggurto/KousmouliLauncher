@@ -74,7 +74,7 @@ enum class Symbol(val title: String, val glyph: String, val color: Long, package
     Gallery("Gallery", "photo", 0xFF2F8FE0, "gallery|gallery3d|photos"),
     Clock("Clock", "clock", 0xFFD9534A, "clock|deskclock|alarmclock|clockpackage"),
     Settings("Settings", "settings", 0xFF4A5563, "settings"),
-    Files("Files", "files", 0xFFE0A83A, "files|myfiles|filemanager|fileexplorer|documentsui"),
+    Files("Files", "folder-tall", 0xFFE0A83A, "files|myfiles|filemanager|fileexplorer|documentsui"),
     Phone("Phone", "phone", 0xFF2FA866, "phone|dialer|contacts\\.activities\\.dialtactsactivity"),
     Messages("Messages", "message-dots", 0xFF3E8EF0, "messages|messaging|mms"),
     Contacts("Contacts", "user", 0xFF5A7BEF, "contacts"),

@@ -104,13 +104,13 @@ fun AllApps(
         )
         val disk = look.disk
         val room = Modifier.weight(1f).fillMaxWidth().padding(start = disk.sides.dp, end = disk.sides.dp, top = disk.top.dp, bottom = disk.bottom.dp)
-        if (disk.view == AppsView.Honeycomb) return@Column Honeycomb(arrange(results, sort, genre), backdrop, onOpen, onMenu, room, onSwipe, look.slideApps, look.swipe)
+        if (disk.view == AppsView.Honeycomb) return@Column Honeycomb(arrange(results, sort, genre), backdrop, onOpen, onMenu, room, onSwipe, look.slideApps, look.swipe, look.snap)
         val asked = query.isNotBlank()
         val genres = apps.orEmpty().map(genre)
         val shades = apps.orEmpty().map { it.icon?.shade }
         val folders = remember(apps, sort, genres, shades, disk.view) {
             if (disk.view != AppsView.Folders) emptyMap() else groupsOf(apps.orEmpty(), sort, genre).let { if (sort == AppSort.Name) joinLetters(it, 4) else it }
-                .associate { group -> "group:${group.title}" to Tile.Folder(group.title, group.keys.map { Tile.App(it) }, group.color ?: SLATE, "group:${group.title}") }
+                .associate { group -> "group:${group.title}" to Tile.Folder(group.title, group.keys.map { Tile.App(it) }, Blend(group.color ?: SLATE), "group:${group.title}") }
         }
         val disks = remember(results.map { it.key }, asked, sort, genres, shades, disk.view, disk.rings) {
             // What you search for gathers around the middle, the best match first.
@@ -126,7 +126,7 @@ fun AllApps(
             disks, { folders[it] ?: byKey[it]?.let { app -> Tile.App(app.key) } }, { folders[it]?.name ?: byKey[it]?.label.orEmpty() }, own, if (disk.hub) hubIcon(disk.hubIcon) else null, hubName,
             look.showApps, if (disk.view == AppsView.Folders && !asked) disk.copy(names = true) else disk, look.slideApps, look.swipe, backdrop,
             { key -> folders[key]?.let { opened = it } ?: byKey[key]?.let(onOpen) }, { key, at -> byKey[key]?.let { onMenu(it, at) } ?: folders[key]?.let { opened = it } },
-            onHub, onHubHold, room, morph = asked, onSwipe = onSwipe,
+            onHub, onHubHold, room, morph = asked, onSwipe = onSwipe, snap = look.snap,
         )
     }
     opened?.let { folder -> FolderView(folder, apps, own, look, { opened = null }, { tile -> byKey[tile.iconKey]?.let(onOpen) }, { tile, at -> byKey[tile.iconKey]?.let { onMenu(it, at) } }) }
@@ -144,9 +144,12 @@ private fun hubIcon(name: String): HexIcon? {
     }
 }
 
-/** Slide over the apps to see their names and let go to open one (or with [slide] off, tap one), or swipe sideways to leave. Pinch to zoom, then drag to move around. */
+/**
+ * Slide over the apps to see their names and let go to open one (or with [slide] off, tap one), or swipe sideways to leave. Pinch to zoom, then drag to move around.
+ * With [snap] the app under a resting finger comes to the middle.
+ */
 @Composable
-fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry, Rect) -> Unit, modifier: Modifier, onSwipe: ((way: Int) -> Unit)? = null, slide: Boolean = true, ease: Float = 1f) =
+fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, onOpen: (AppEntry) -> Unit, onMenu: (AppEntry, Rect) -> Unit, modifier: Modifier, onSwipe: ((way: Int) -> Unit)? = null, slide: Boolean = true, ease: Float = 1f, snap: Boolean = false) =
     BoxWithConstraints(modifier.clipToBounds().testTag("honeycomb")) {
         val density = LocalDensity.current
         val haptics = LocalHapticFeedback.current
@@ -173,8 +176,13 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
             return from + (to - from) * progress.value
         }
         fun radius() = old.radius + (shown.radius - old.radius) * progress.value
+        val lean = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+        val centering = remember { Centering(scope, { pan }, { scope.launch { lean.animateTo(Offset.Zero, spring(.7f, 200f)) } }) { pan = it } }
+        val opens by rememberUpdatedState(slide)
+        val centers by rememberUpdatedState(snap)
         LaunchedEffect(layout) {
             if (layout === shown) return@LaunchedEffect
+            centering.reset()
             old = AppLayout(radius(), shown.places.keys.associateWith(::placeOf), emptyList())
             progress.snapTo(0f)
             shown = layout
@@ -184,17 +192,17 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
         }
 
         var origin by remember { mutableStateOf(Offset.Zero) }
-        val lean = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
         var pressed by remember { mutableStateOf<String?>(null) }
         val open by rememberUpdatedState(onOpen)
         val menu by rememberUpdatedState(onMenu)
         val swipe by rememberUpdatedState(onSwipe)
-        val sliding by rememberUpdatedState(slide)
+        /** Whether a finger that rests first slides over the apps, to open one or only to bring it to the middle. */
+        val sliding by rememberUpdatedState(slide || snap)
         val light by rememberUpdatedState(ease)
         val entries by rememberUpdatedState(byKey)
         fun plate() = HexPlate(radius() * zoom / HexPlate.GAP, lean.value, maxOf(width, height) * 2.6f, lean.value / .3f)
-        fun appAt(finger: Offset): String? {
-            val at = (plate().unproject(finger - middle) - pan) / zoom
+        fun appAt(finger: Offset, pan: Offset): String? {
+            val at = (plate().unproject(centering.at(finger) - middle) - pan) / zoom
             return shown.places.keys.minByOrNull { (placeOf(it) - at).getDistanceSquared() }?.takeIf { (placeOf(it) - at).getDistance() < radius() }
         }
         fun boxOf(key: String) = boxAround(listOf(origin + middle + (placeOf(key) * zoom + pan).let { plate().project(it.x, it.y, radius() * zoom * BLOCK_HEIGHT) }), radius() * zoom)
@@ -216,8 +224,10 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                 var two = false
                 var swiping = false
                 var last = down.position
+                var stay = false
+                centering.begin(down.position)
                 val speed = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
-                pressed = appAt(down.position)
+                pressed = appAt(down.position, pan)
                 leanTo(down.position)
                 try {
                     while (true) {
@@ -236,7 +246,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                         }
                         val fingers = event.changes.filter { it.pressed }
                         // The phone took the finger over, for its own back gesture for example.
-                        if (fingers.isEmpty() && event.changes.all { it.isConsumed }) break
+                        if (event.changes.all { it.isConsumed }) break
                         if (fingers.size > 1) {
                             two = true
                             pressed = null
@@ -251,6 +261,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                             event.changes.find { it.id == down.id }?.let { speed.addPosition(it.uptimeMillis, it.position) }
                             val went = last - down.position
                             if (swiping) { if (swipe != null && !two && carried(went.x, speed.calculateVelocity().x, light)) swipe?.invoke(if (went.x < 0) 1 else -1) }
+                            else if (!two && moved && !opens) pressed?.let { stay = true; centering.center(placeOf(it) * zoom) }
                             else if (!two) pressed?.let(entries::get)?.let(open)
                             break
                         }
@@ -268,16 +279,18 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                             else if (zoom > 1.02f) {
                                 pressed = null
                                 moveTo(pan + change.position - change.previousPosition)
-                            } else appAt(change.position).let {
+                            } else appAt(change.position, centering.goal).let {
                                 if (it != null && it != pressed) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 pressed = it
                             }
                         }
-                        leanTo(change.position)
+                        if (moved && centers) centering.rest(change.position, viewConfiguration.touchSlop, middle, drags = zoom > 1.02f) { (if (zoom > 1.02f) appAt(change.position, pan) else pressed)?.let { placeOf(it) * zoom } }
+                        leanTo(centering.at(change.position))
                         change.consume()
                     }
                 } finally {
                     pressed = null
+                    centering.end(stay || zoom > 1.02f)
                     scope.launch { lean.animateTo(Offset.Zero, spring((Feel.now.calm + .07f).coerceAtMost(1f), 160f)) }
                 }
             }

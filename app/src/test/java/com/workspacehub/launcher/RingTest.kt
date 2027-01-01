@@ -39,23 +39,23 @@ class RingTest : PhoneTest() {
         assertEquals("sample.phone", started().component!!.packageName)
     }
 
-    @Test fun `pulling down hides the hexagons and a touch brings them back`() {
+    @Test fun `pulling down hides the hexagons and a swipe up brings them back`() {
         fill()
         drag(Offset(middle.x, 500f), Offset(0f, 30f))
-        assertFalse(model().hiding)
+        assertFalse(model().resting)
         drag(hexagon("Phone").fetchSemanticsNode().boundsInRoot.center, Offset(0f, 500f))
-        assertTrue(model().hiding)
+        assertTrue(model().resting)
         shot("home-hidden")
         hexagon("Phone").assertDoesNotExist()
-        touch { click(middle + Offset(0f, 300f)) }
-        assertFalse(model().hiding)
+        drag(middle + Offset(0f, 300f), Offset(0f, -600f))
+        assertFalse(model().resting)
         hexagon("Phone").assertExists()
         assertNull(started())
         // Halfway it fades along with the finger.
         touch { down(Offset(middle.x, 500f)); repeat(5) { moveBy(Offset(0f, 45f)) } }
         shot("home-pulling")
         touch { repeat(5) { moveBy(Offset(0f, -45f)) }; up() }
-        assertFalse(model().hiding)
+        assertFalse(model().resting)
     }
 
     @Test fun `it may pull down the notifications`() {
@@ -78,7 +78,7 @@ class RingTest : PhoneTest() {
         look { copy(slideHome = false) }
         touch { down(from); advanceEventTime(300); moveTo((from + to) / 2f); moveTo(to); advanceEventTime(300); up() }
         assertNull(started())
-        compose.runOnUiThread { model().visit(Panel.Home); model().hiding = false }
+        compose.runOnUiThread { model().rest(false); model().visit(Panel.Home) }
         look { copy(slideHome = true) }
         touch { down(from); advanceEventTime(300); moveTo((from + to) / 2f); moveTo(to); advanceEventTime(300); up() }
         assertEquals("sample.messages", started().component!!.packageName)

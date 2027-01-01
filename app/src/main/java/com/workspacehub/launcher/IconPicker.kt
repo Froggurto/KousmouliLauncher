@@ -24,8 +24,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** An icon being chosen: a new picture, the one it had before, or a letter on a color. */
-class IconChoice(color: Int, private val oldFile: String?, private val oldIcon: HexIcon?) {
-    var color by mutableIntStateOf(color)
+class IconChoice(color: Blend, private val oldFile: String?, private val oldIcon: HexIcon?) {
+    var color by mutableStateOf(color)
     var picture by mutableStateOf<Bitmap?>(null)
     /** How the new picture is shown. */
     var style by mutableStateOf(IconStyle())
@@ -48,11 +48,14 @@ class IconChoice(color: Int, private val oldFile: String?, private val oldIcon: 
 
 /** A hexagon showing [icon], or a letter while there is none. */
 @Composable
-fun HexBadge(icon: HexIcon?, letter: String, color: Color, size: Int) = Box(Modifier.size(size.dp).clip(HexShape).background(color), Alignment.Center) {
+fun HexBadge(icon: HexIcon?, letter: String, color: Color, size: Int) = HexBadge(icon, letter, Blend(color), size)
+
+@Composable
+fun HexBadge(icon: HexIcon?, letter: String, color: Blend, size: Int) = Box(Modifier.size(size.dp).clip(HexShape).then(if (icon == null) Modifier.background(color.brush) else Modifier), Alignment.Center) {
     if (icon != null) Image(remember(icon) { icon.bitmap.asImageBitmap() }, null, Modifier.fillMaxSize())
     else Text(
         letter.trim().take(1).uppercase(), fontSize = (size * .4f).sp, fontWeight = FontWeight.Medium,
-        color = if (color.luminance() > .6f) Color.Black else Color.White,
+        color = if (color.middle.luminance() > .6f) Color.Black else Color.White,
     )
 }
 
@@ -79,7 +82,7 @@ fun IconPicker(choice: IconChoice, letter: String, offersSite: Boolean = false, 
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         val glyph = choice.glyph
-        if (glyph != null) Box(Modifier.size(84.dp).clipHex()) { GlyphBadge(glyph) } else HexBadge(icon, letter, Color(choice.color), 84)
+        if (glyph != null) Box(Modifier.size(84.dp).clipHex()) { GlyphBadge(glyph) } else HexBadge(icon, letter, choice.color, 84)
         Column(Modifier.padding(start = 12.dp)) {
             if (offersSite) TextButton({ site?.let { load("No icon found on that site.") { fetchSiteIcon(it) } } }, enabled = site != null && !choice.busy) {
                 Text(if (choice.busy) "Looking…" else "Use the site's icon")
@@ -96,7 +99,7 @@ fun IconPicker(choice: IconChoice, letter: String, offersSite: Boolean = false, 
     note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (logo != null) IconLook(logo, choice.style) { choice.style = it }
     // The color is only for the letter.
-    else if (icon == null && choice.glyph == null) ColorRow(choice.color) { choice.color = it }
+    else if (icon == null && choice.glyph == null) BlendChoice(choice.color, null, null, title = "Color behind the letter") { to -> to?.let { choice.color = it } }
     if (picking) GlyphPicker(choice.glyph, { picking = false }) { choice.glyph = it.key; choice.picture = null; picking = false }
 }
 

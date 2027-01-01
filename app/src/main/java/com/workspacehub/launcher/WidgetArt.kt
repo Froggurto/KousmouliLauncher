@@ -29,11 +29,14 @@ import kotlin.random.Random
 
 /** Everything a widget's artwork depends on. The picture is drawn again only when this changes. */
 data class Scene(
-    val kind: WidgetKind, val shape: List<Cell>, val color: Int,
+    /** Null for the colors it has by itself. */
+    val kind: WidgetKind, val shape: List<Cell>, val color: Blend? = null,
     /** The hour from 0 to 24 for skies, in tenths. */
     val hour: Float = 12f, val month: Int = 1, val weather: Int = 0,
     /** How full something is, from 0 to 1. */
     val level: Float = 0f, val on: Boolean = false,
+    /** Whether there is only the color, without a picture. */
+    val plain: Boolean = false,
 )
 
 /** The largest box of text that fits inside a shape, from the middle of the hexagon it is kept at, in units of the radius. */
@@ -85,7 +88,7 @@ fun paintScene(scene: Scene, unit: Float): HexIcon {
         Painting(this, scene, u, outline.map { (it - Offset(left, top)) * u }, contentBox(scene.shape).translate(-left, -top).let { Rect(it.left * u, it.top * u, it.right * u, it.bottom * u) }).draw()
     }
     val bitmap = image.asAndroidBitmap()
-    return HexIcon(bitmap, mainColor(bitmap))
+    return HexIcon(bitmap, mainColor(bitmap).copy(alpha = scene.color?.alpha ?: 1f))
 }
 
 private fun mix(vararg stops: Pair<Float, Color>, at: Float): Color {
@@ -100,12 +103,21 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
     private val w = to.size.width
     private val h = to.size.height
     private val short = minOf(w, h)
-    private val own = scene.color == SLATE
-    /** The scene's color, dark enough for white text. */
-    private val hue = (if (own) Color(scene.kind.hue) else Color(scene.color)).let { c -> var d = c; while (d.luminance() > .26f) d = lerp(d, Color.Black, .1f); d }
+    private val own = scene.color == null
+    private val chosen = scene.color?.solid
+    /** The color you chose, just as it is, or else the scene's own, dark enough for white words. */
+    private val hue = chosen?.middle ?: Color(scene.kind.hue).let { c -> var d = c; while (d.luminance() > .26f) d = lerp(d, Color.Black, .1f); d }
+    private val bright = chosen?.ink == Blend.Ink
+    /** What its dark places are mixed from. On a color you chose they stay close to it, and on a bright one they are lighter. */
+    private val deep = if (own) Color.Black else if (hue.luminance() > .7f) lerp(hue, Color.Black, .09f) else lerp(hue, if (bright) Color.White else Color.Black, .42f)
+    /** Lines and glimmers over it. */
+    private val spark = if (bright) lerp(hue, Color.Black, .55f) else Color.White
+    /** Another color mixed in, far less into one you chose. */
+    private fun hint(color: Color, by: Float) = lerp(hue, color, if (own) by else by * .3f)
     private val dice = Random(scene.kind.ordinal * 31 + scene.shape.size)
 
     fun draw() = with(to) {
+        if (scene.plain && chosen != null) return@with drawRect(scene.color!!.brush)
         when (scene.kind) {
             WidgetKind.Clock, WidgetKind.Analog -> sky(scene.hour, clear = true)
             WidgetKind.Weather -> weather()
@@ -122,16 +134,20 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
             WidgetKind.Contact -> waves()
             WidgetKind.Photo, WidgetKind.Phone -> wash(lerp(hue, Color.White, .1f), hue)
         }
+        // A gradient goes over all of it.
+        if (chosen?.second != null) drawRect(chosen.brush, alpha = .6f)
         // A soft shadow behind the words, so they read over any part of the picture.
         if (scene.kind != WidgetKind.Note && scene.kind != WidgetKind.Torch && scene.kind != WidgetKind.Photo) {
             val reach = text.width * .62f
             drawContext.transform.scale(1f, (text.height / text.width).coerceIn(.3f, 2f), text.center)
-            drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = .34f), Color.Transparent), text.center, reach), reach, text.center)
+            drawCircle(Brush.radialGradient(listOf(if (own) Color.Black.copy(alpha = .34f) else hue.copy(alpha = .5f), Color.Transparent), text.center, reach), reach, text.center)
+            drawContext.transform.scale(1f, 1 / (text.height / text.width).coerceIn(.3f, 2f), text.center)
         }
+        if (scene.color?.isClear == true) drawRect(Color.Black.copy(alpha = scene.color.alpha), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
     }
 
     private fun wash(top: Color, bottom: Color) = to.drawRect(Brush.verticalGradient(listOf(top, bottom)))
-    private fun tinted(color: Color) = if (own) color else lerp(color, hue, .6f)
+    private fun tinted(color: Color) = if (own) color else lerp(color, hue, .84f)
 
     private fun hexagon(at: Offset, radius: Float) = Path().apply {
         corners.forEachIndexed { i, p -> (at + p * radius).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
@@ -182,7 +198,7 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
                 for ((x, y, r) in listOf(Triple(-.3f, -.2f, .2f), Triple(.25f, .15f, .26f), Triple(-.1f, .4f, .13f))) to.drawCircle(Color(0x33556080), size * .8f * r, at + Offset(x, y) * (size * .8f))
             }
         }
-        val dark = lerp(tinted(bottom), Color(0xFF0C1830), if (day) .55f else .8f)
+        val dark = lerp(tinted(bottom), if (own) Color(0xFF0C1830) else deep, if (day) .55f else .8f)
         ridge(.34f, .9f, lerp(tinted(bottom), dark, .45f))
         ridge(.22f, 1.5f, lerp(tinted(bottom), dark, .75f))
         ridge(.12f, 2.1f, dark)
@@ -264,30 +280,30 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
 
     /** Night violet with a web of joined points. */
     private fun constellation() = with(to) {
-        drawRect(Brush.horizontalGradient(listOf(lerp(hue, Color.Black, .45f), hue, lerp(hue, Color(0xFF1FB6C9), .45f))))
+        drawRect(Brush.horizontalGradient(listOf(lerp(hue, deep, .45f), hue, hint(Color(0xFF1FB6C9), .45f))))
         glow(Offset(w * .82f, h * .2f), w * .4f, Color(0x5570F0E0))
         glow(Offset(w * .15f, h * .9f), w * .35f, Color(0x55E070FF))
         for (i in 0..(w / u * 1.3f).toInt()) drawPath(
-            hexagon(Offset(dice.nextFloat() * w, dice.nextFloat() * h), u * (.2f + dice.nextFloat() * .65f)), Color.White.copy(alpha = .07f + dice.nextFloat() * .15f), style = Stroke(u * .025f),
+            hexagon(Offset(dice.nextFloat() * w, dice.nextFloat() * h), u * (.2f + dice.nextFloat() * .65f)), spark.copy(alpha = .07f + dice.nextFloat() * .15f), style = Stroke(u * .025f),
         )
         stars((w * h / (u * u) * 1.6f).toInt(), 1f)
     }
 
     /** Overlapping see-through hexagons, like stained glass. */
     private fun panes() = with(to) {
-        wash(lerp(hue, Color.White, .12f), lerp(hue, Color.Black, .45f))
+        wash(lerp(hue, Color.White, .12f), lerp(hue, deep, .45f))
         repeat(12) { i ->
-            val tone = lerp(hue, listOf(Color(0xFFFF7AB8), Color(0xFF6FD6FF), Color.White)[i % 3], .65f)
+            val tone = lerp(hue, listOf(Color(0xFFFF7AB8), Color(0xFF6FD6FF), Color.White)[i % 3], if (own) .65f else .3f)
             val at = Offset(dice.nextFloat() * w, dice.nextFloat() * h)
             val shape = hexagon(at, short * (.14f + dice.nextFloat() * .28f))
-            drawPath(shape, tone.copy(alpha = .16f))
-            drawPath(shape, Color.White.copy(alpha = .16f), style = Stroke(u * .02f))
+            drawPath(shape, tone.copy(alpha = if (own) .16f else .35f))
+            drawPath(shape, spark.copy(alpha = .16f), style = Stroke(u * .02f))
         }
     }
 
     private fun paper() = with(to) {
-        val sheet = if (own) Color(scene.kind.hue) else lerp(Color(scene.color), Color.White, .45f)
-        wash(lerp(sheet, Color.White, .3f), sheet)
+        val sheet = if (own) Color(scene.kind.hue) else hue
+        wash(lerp(sheet, Color.White, if (own) .3f else .1f), sheet)
         var y = u * .35f
         while (y < h) {
             drawLine(Color(0x1F3A2A10), Offset(0f, y), Offset(w, y), u * .02f)
@@ -304,7 +320,7 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
 
     /** Fills from the left as tasks are done, and throws confetti when all are. */
     private fun progress() = with(to) {
-        wash(lerp(hue, Color.Black, .35f), lerp(hue, Color.Black, .6f))
+        wash(lerp(hue, deep, if (own) .35f else .6f), lerp(hue, deep, if (own) .6f else .9f))
         val x = w * scene.level
         val wave = Path().apply {
             moveTo(0f, 0f)
@@ -312,12 +328,12 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
             lineTo(0f, h)
             close()
         }
-        if (scene.level > 0) drawPath(wave, Brush.verticalGradient(listOf(lerp(hue, Color(0xFF7CF0C8), .35f), hue)))
+        if (scene.level > 0) drawPath(wave, Brush.verticalGradient(listOf(hint(Color(0xFF7CF0C8), .35f), hue)))
         var row = 0
         while (row * 1.5f * .3f * u < h + u) {
             var column = 0
             while (column * .52f * u < w + u) {
-                drawPath(hexagon(Offset((column + row % 2 * .5f) * .52f, row * .45f) * u, u * .27f), Color.White.copy(alpha = .05f), style = Stroke(u * .015f))
+                drawPath(hexagon(Offset((column + row % 2 * .5f) * .52f, row * .45f) * u, u * .27f), spark.copy(alpha = .05f), style = Stroke(u * .015f))
                 column++
             }
             row++
@@ -327,13 +343,13 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
 
     /** The widget's own edge, lit as far as the time that has passed. */
     private fun ring() = with(to) {
-        wash(lerp(hue, Color(0xFF4A2A9A), .4f), lerp(hue, Color.Black, .5f))
+        wash(hint(Color(0xFF4A2A9A), .4f), lerp(hue, deep, .5f))
         glow(size.center, short * .7f, lerp(hue, Color.White, .3f).copy(alpha = .5f))
         val inset = u * .3f
         // Shrunk toward the middle rather than properly offset, which is close enough for a ribbon.
         val points = edge.map { p -> size.center + (p - size.center).let { Offset(it.x * (1 - 2 * inset / w), it.y * (1 - 2 * inset / h)) } }
         val path = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }; close() }
-        drawPath(path, Color.White.copy(alpha = .2f), style = Stroke(u * .13f))
+        drawPath(path, spark.copy(alpha = .2f), style = Stroke(u * .13f))
         val measure = PathMeasure().apply { setPath(path, false) }
         val lit = Path()
         if (scene.level > 0 && measure.getSegment(0f, measure.length * scene.level, lit, true)) {
@@ -343,13 +359,13 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
     }
 
     private fun record() = with(to) {
-        drawRect(Brush.horizontalGradient(listOf(lerp(hue, Color(0xFFFF4F8B), .45f), hue, lerp(hue, Color(0xFF2A3FD0), .5f))))
+        drawRect(Brush.horizontalGradient(listOf(hint(Color(0xFFFF4F8B), .45f), hue, hint(Color(0xFF2A3FD0), .5f))))
         val middle = size.center
-        for (i in 1..14) drawCircle(Color.White.copy(alpha = if (i % 3 == 0) .16f else .07f), i * u * .28f, middle, style = Stroke(u * .03f))
+        for (i in 1..14) drawCircle(spark.copy(alpha = if (i % 3 == 0) .16f else .07f), i * u * .28f, middle, style = Stroke(u * .03f))
         val bars = (w / (u * .2f)).toInt()
         for (i in 0 until bars) {
             val tall = h * (.08f + .3f * (sin(i * .9f) * .5f + .5f) * (.4f + dice.nextFloat() * .6f))
-            drawLine(Color.White.copy(alpha = .2f), Offset((i + .5f) * w / bars, h), Offset((i + .5f) * w / bars, h - tall), u * .1f, StrokeCap.Round)
+            drawLine(spark.copy(alpha = .2f), Offset((i + .5f) * w / bars, h), Offset((i + .5f) * w / bars, h - tall), u * .1f, StrokeCap.Round)
         }
     }
 
@@ -365,22 +381,22 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
     private fun honeycomb() = with(to) {
         val full = scene.level
         val lit = if (!own) lerp(hue, Color.White, .15f) else mix(0f to Color(0xFFD9382F), .2f to Color(0xFFE0632B), .4f to Color(0xFFC99A22), .6f to Color(0xFF2FA866), at = full)
-        drawRect(lerp(lit, Color.Black, .82f))
+        drawRect(lerp(if (own) lit else hue, deep, .82f))
         cells(u * .25f) { at, place ->
             val on = place <= full
-            drawPath(hexagon(at, u * .22f), if (on) lerp(lit, Color.White, dice.nextFloat() * .28f) else Color.White.copy(alpha = .07f))
+            drawPath(hexagon(at, u * .22f), if (on) lerp(if (own) lit else hue, Color.White, dice.nextFloat() * .28f) else spark.copy(alpha = .09f))
         }
         glow(Offset(w * full, h / 2), h * .8f, lit.copy(alpha = .55f))
     }
 
     /** Stacked blocks: a hexagon in three shades reads as a cube. */
     private fun cubes() = with(to) {
-        drawRect(lerp(hue, Color.Black, .75f))
+        drawRect(lerp(hue, deep, .75f))
         val r = u * .3f
         cells(r) { at, place ->
             val used = place <= scene.level
-            val base = if (used) lerp(hue, Color(0xFF7BE0F0), place * .45f) else lerp(hue, Color.Black, .68f)
-            for ((i, tone) in listOf(lerp(base, Color.White, if (used) .32f else .06f), base, lerp(base, Color.Black, .32f)).withIndex()) {
+            val base = if (used) hint(Color(0xFF7BE0F0), place * .45f) else lerp(hue, deep, .68f)
+            for ((i, tone) in listOf(lerp(base, Color.White, if (used) .32f else .06f), base, lerp(base, deep, if (own) .32f else .5f)).withIndex()) {
                 val (a, b, c) = listOf(Triple(5, 0, 1), Triple(5, 4, 3), Triple(1, 2, 3))[i]
                 drawPath(Path().apply { for ((k, p) in listOf(Offset.Zero, corners[a], corners[b], corners[c]).withIndex()) (at + p * r * .98f).let { if (k == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) }; close() }, tone)
             }
@@ -389,26 +405,26 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
 
     private fun beam() = with(to) {
         val on = scene.on
-        val warm = if (own) Color(scene.kind.hue) else Color(scene.color)
-        wash(if (on) lerp(warm, Color.White, .35f) else Color(0xFF2B3038), if (on) warm else Color(0xFF14171C))
+        val warm = if (own) Color(scene.kind.hue) else hue
+        wash(if (on) lerp(warm, Color.White, .35f) else if (own) Color(0xFF2B3038) else hue, if (on) warm else if (own) Color(0xFF14171C) else lerp(hue, deep, .5f))
         val from = Offset(w / 2, h * .62f)
         for (i in 0 until 12) {
             val angle = (i / 12f * 2 * PI).toFloat()
-            drawLine((if (on) Color.White else warm).copy(alpha = if (on) .55f else .14f), from + Offset(cos(angle), sin(angle)) * short * .36f, from + Offset(cos(angle), sin(angle)) * short, u * .07f, StrokeCap.Round)
+            drawLine((if (on) Color.White else if (own) warm else spark).copy(alpha = if (on) .55f else .14f), from + Offset(cos(angle), sin(angle)) * short * .36f, from + Offset(cos(angle), sin(angle)) * short, u * .07f, StrokeCap.Round)
         }
         if (on) glow(from, short * .7f, Color(0xDDFFFFFF))
     }
 
     private fun waves() = with(to) {
-        drawRect(Brush.linearGradient(listOf(lerp(hue, Color(0xFFFFC46B), .3f), hue, lerp(hue, Color(0xFF6A2C70), .55f))))
+        drawRect(Brush.linearGradient(listOf(hint(Color(0xFFFFC46B), .3f), hue, hint(Color(0xFF6A2C70), .55f))))
         val from = Offset(text.left + u * .1f, h * .5f)
-        for (i in 1..12) drawCircle(Color.White.copy(alpha = .26f * .82f.pow(i)), i * u * .34f, from, style = Stroke(u * .05f))
+        for (i in 1..12) drawCircle(spark.copy(alpha = .26f * .82f.pow(i)), i * u * .34f, from, style = Stroke(u * .05f))
     }
 }
 
 /** What a widget's artwork should show right now. */
 fun sceneFor(widget: FieldItem.Widget, now: LocalDateTime, weather: Int?, charge: Charge?, space: Pair<Long, Long>?, torch: Boolean): Scene {
-    val plain = Scene(widget.kind, widget.shape, widget.color)
+    val plain = Scene(widget.kind, widget.shape, widget.color, plain = widget.plain)
     fun hour(at: LocalDateTime) = (at.hour * 10 + at.minute / 6) / 10f
     return when (widget.kind) {
         WidgetKind.Clock -> plain.copy(hour = hour(timeIn(widget.data["zone"], now)))

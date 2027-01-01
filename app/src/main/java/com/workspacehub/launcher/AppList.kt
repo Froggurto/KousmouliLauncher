@@ -126,7 +126,7 @@ private fun ProjectList(projects: List<Tile.Link>, icons: Map<String, HexIcon>, 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TitleRow("Add a project", "Back", onBack)
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
-            items(projects, key = { it.url }) { tile -> ListRow(tile.name, { onPick(tile) }) { HexBadge(tile.iconKey?.let(icons::get), tile.name, Color(tile.color), 44) } }
+            items(projects, key = { it.url }) { tile -> ListRow(tile.name, { onPick(tile) }) { HexBadge(tile.iconKey?.let(icons::get), tile.name, tile.color, 44) } }
         }
     }
 }

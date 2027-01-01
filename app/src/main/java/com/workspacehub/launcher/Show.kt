@@ -78,7 +78,7 @@ class Cue(private val show: Show, places: List<Offset>, slices: List<Int> = empt
 }
 
 /** Where a hexagon is on its way in, next to its final place. [lift] is how far it stands out of the plate. */
-class Moment(val at: Offset, val scale: Float, val alpha: Float, val lift: Float)
+data class Moment(val at: Offset, val scale: Float, val alpha: Float, val lift: Float)
 
 private fun soft(t: Float) = 1 - (1 - t).pow(3)
 private fun springy(t: Float) = 1 + 2.4f * (t - 1).pow(3) + 1.4f * (t - 1).pow(2)

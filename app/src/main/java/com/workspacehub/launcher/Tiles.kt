@@ -11,7 +11,7 @@ const val CLAY = 0xFFC96F4E.toInt()
 const val PROJECT_LINK = "workspacehub:project/"
 
 /** What an icon is stored under, or null without one. Icons from the library, whose names start with @, are kept apart for each [url] so that each can have its own look. */
-fun iconKeyOf(icon: String?, url: String) = when { icon == null -> null; icon.startsWith("@") -> "glyph:${icon.drop(1)}#$url"; else -> "file:$icon" }
+fun iconKeyOf(icon: String?, url: String) = when { icon == null -> null; icon.startsWith("app:") -> icon.drop(4); icon.startsWith("@") -> "glyph:${icon.drop(1)}#$url"; else -> "file:$icon" }
 
 /** Something a hexagon can hold. */
 sealed interface Tile {
@@ -30,7 +30,9 @@ sealed interface Tile {
      * A website, Claude artifact, contact or project, opened by its link as if it were an app. [icon] is a file name, or @ and a name in the icon library.
      * For a contact, [via] names the [ChatApp] and [to] is the number or username as it was typed.
      */
-    data class Link(val name: String, val url: String, val color: Int = CLAY, val icon: String? = null, val via: String? = null, val to: String? = null) : Tile {
+    data class Link(val name: String, val url: String, val color: Blend = Blend(CLAY), val icon: String? = null, val via: String? = null, val to: String? = null) : Tile {
+        constructor(name: String, url: String, color: Int, icon: String? = null, via: String? = null, to: String? = null) : this(name, url, Blend(color), icon, via, to)
+
         override val iconKey get() = iconKeyOf(icon, url)
         val chat get() = ChatApp.named(via)
         /** What the small mark for a contact's app is stored under. */
@@ -43,7 +45,7 @@ sealed interface Tile {
     }
 
     /** Several of these behind one hexagon. */
-    data class Folder(val name: String, val tiles: List<Tile>, val color: Int = SLATE, val id: String = "folder:${UUID.randomUUID()}") : Tile {
+    data class Folder(val name: String, val tiles: List<Tile>, val color: Blend = Blend(SLATE), val id: String = "folder:${UUID.randomUUID()}") : Tile {
         override val iconKey get() = null
     }
 
@@ -55,15 +57,15 @@ sealed interface Tile {
 
     fun toJson(): JSONObject = when (this) {
         is App -> JSONObject().put("app", key).putOpt("label", label)
-        is Folder -> JSONObject().put("folder", name).put("tiles", JSONArray(tiles.map { it.toJson() })).put("color", color).put("id", id)
-        is Link -> JSONObject().put("name", name).put("url", url).put("color", color).putOpt("icon", icon).putOpt("via", via).putOpt("to", to)
+        is Folder -> JSONObject().put("folder", name).put("tiles", JSONArray(tiles.map { it.toJson() })).put("color", color.toJson()).put("id", id)
+        is Link -> JSONObject().put("name", name).put("url", url).put("color", color.toJson()).putOpt("icon", icon).putOpt("via", via).putOpt("to", to)
     }
 
     companion object {
         fun fromJson(json: JSONObject): Tile =
             if (json.has("app")) App(json.getString("app"), json.optString("label").ifEmpty { null })
-            else if (json.has("folder")) json.getJSONArray("tiles").let { list -> Folder(json.getString("folder"), List(list.length()) { fromJson(list.getJSONObject(it)) }.filter { it !is Folder }, json.optInt("color", SLATE), json.getString("id")) }
-            else Link(json.getString("name"), json.getString("url"), json.optInt("color", CLAY), json.optString("icon").ifEmpty { null }, json.optString("via").ifEmpty { null }, json.optString("to").ifEmpty { null })
+            else if (json.has("folder")) json.getJSONArray("tiles").let { list -> Folder(json.getString("folder"), List(list.length()) { fromJson(list.getJSONObject(it)) }.filter { it !is Folder }, Blend.of(json.opt("color")) ?: Blend(SLATE), json.getString("id")) }
+            else Link(json.getString("name"), json.getString("url"), Blend.of(json.opt("color")) ?: Blend(CLAY), json.optString("icon").ifEmpty { null }, json.optString("via").ifEmpty { null }, json.optString("to").ifEmpty { null })
     }
 }
 

@@ -191,6 +191,12 @@ abstract class PhoneTest {
         compose.waitForIdle()
     }
 
+    /** Opens or closes the color choice called [title]. */
+    fun unfold(title: String) {
+        compose.onNode(hasText(title) and androidx.compose.ui.test.hasClickAction() and androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button)).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
     fun flip(text: String) {
         compose.onNodeWithText(text).performScrollTo().performClick()
         compose.waitForIdle()
@@ -217,7 +223,7 @@ abstract class PhoneTest {
     /** Puts a widget over an area whose left end is [cell]: a bar, or three rows when [tall]. */
     fun widget(cell: Cell, kind: WidgetKind, width: Int = kind.width, tall: Boolean = kind.tall, color: Int = SLATE, vararg data: Pair<String, String>) {
         compose.runOnUiThread {
-            model().putWidget(Spot.Grid(tab(), cell), FieldItem.Widget(kind, color = color, data = mapOf(*data)), true, null)
+            model().putWidget(Spot.Grid(tab(), cell), FieldItem.Widget(kind, color = color.takeIf { it != SLATE }?.let { Blend(it) }, data = mapOf(*data)), true, null)
         }
         compose.waitForIdle()
         compose.runOnUiThread {

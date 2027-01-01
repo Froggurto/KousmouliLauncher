@@ -12,7 +12,7 @@ enum class Gesture(val title: String, val glyph: String, val usual: String) {
 data class Deed(val id: String, val title: String) {
     companion object {
         val all = listOf(
-            Deed("none", "Nothing"), Deed("home", "Home"), Deed("hide", "Hide the hexagons"), Deed("apps", "All apps"), Deed("search", "Search apps"), Deed("notifications", "Notifications"), Deed("controls", "Quick settings"), Deed("menu", "Side menu"),
+            Deed("none", "Nothing"), Deed("home", "Home"), Deed("hide", "Hide everything"), Deed("apps", "All apps"), Deed("search", "Search apps"), Deed("notifications", "Notifications"), Deed("controls", "Quick settings"), Deed("menu", "Side menu"),
             Deed("projects", "Projects"), Deed("settings", "WorkspaceHub's settings"), Deed("torch", "Flashlight"),
         )
     }

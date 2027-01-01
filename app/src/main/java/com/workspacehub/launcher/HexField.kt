@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
@@ -19,6 +20,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -78,7 +80,7 @@ private val Cell.quiet get() = ((q * 73_856_093) xor (r * 19_349_663)).mod(100) 
 @Composable
 fun HexField(
     field: Field,
-    view: FieldView,
+    own: FieldView,
     apps: List<AppEntry>?,
     icons: Map<String, HexIcon>,
     choosing: Choosing?,
@@ -105,6 +107,13 @@ fun HexField(
     onMove: (from: Cell, to: Cell, into: Boolean) -> Unit = { _, _, _ -> },
     /** How round the hexagons are here, or null for the same as everywhere. */
     corner: Float? = null,
+    /** Whether it stays in the middle and works like the home tab, with the same swipes, rather than being dragged around. */
+    centered: Boolean = false,
+    onGesture: (Gesture) -> Unit = {},
+    slides: Boolean = true,
+    snaps: Boolean = false,
+    /** How little it takes to swipe, as in [Look.swipe]. */
+    ease: Float = 1f,
 ) = BoxWithConstraints(modifier.clipToBounds()) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -120,14 +129,21 @@ fun HexField(
     val minZoom = minOf(width / fieldWidth, height / fieldHeight) / unit * .94f
     // A small workspace starts out filling the screen's width rather than lost in the middle of it.
     val maxZoom = maxOf(MAX_ZOOM, minZoom)
-    LaunchedEffect(field.side, minZoom) { view.zoom = view.zoom.coerceIn(minZoom, maxZoom) }
+    // What is centered is as large as everything in it allows, with a ring to spare while you change something.
+    val needed = maxOf(field.smallest + if (choosing != null || painting || placing != null) 1 else 0, 1 + (placing?.cells?.maxOfOrNull { it.ring } ?: 0)).coerceAtMost(field.side)
+    val fit = minOf(width / (1.7321f * (2 * needed - 1)) * .9f, height / (1.5f * (2 * needed - 2) + 2) * .78f, width / 6.3f * 1.09f, with(density) { 84.dp.toPx() }) * Feel.now.size / unit
+    val still = remember { FieldView().apply { zoom = fit } }
+    val view = if (centered) still else own
+    LaunchedEffect(fit) { animate(still.zoom, fit, animationSpec = spring(.85f, 200f)) { zoom, _ -> still.zoom = zoom } }
+    val tilt = if (centered) .75f else FIELD_LEAN
+    if (!centered) LaunchedEffect(field.side, minZoom) { view.zoom = view.zoom.coerceIn(minZoom, maxZoom) }
     val lean = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     var glide by remember { mutableStateOf<Job?>(null) }
     var pressed by remember { mutableStateOf<Cell?>(null) }
     /** A bare hexagon being held. The grid brightens while you wait. */
     var holding by remember { mutableStateOf<Cell?>(null) }
     var tool by remember { mutableStateOf(Tool.Brush) }
-    var color by remember { mutableIntStateOf(Paints[0].second) }
+    var color by remember { mutableStateOf(Blend(Paints[0].second)) }
 
     val now by rememberUpdatedState(field)
     val waiting by rememberUpdatedState(choosing)
@@ -150,7 +166,7 @@ fun HexField(
     val stroke by rememberUpdatedState(onStroke)
     val strokeEnd by rememberUpdatedState(onStrokeEnd)
 
-    fun plate() = HexPlate(unit * view.zoom / HexPlate.GAP, lean.value, maxOf(width, height) * 2.6f, lean.value / FIELD_LEAN)
+    fun plate() = HexPlate(unit * view.zoom / HexPlate.GAP, lean.value, maxOf(width, height) * 2.6f, lean.value / tilt)
 
     /** A point on screen, in units of the cell radius from the big hexagon's middle. */
     fun toGrid(finger: Offset) = (plate().unproject(finger - middle) - view.pan) / (unit * view.zoom)
@@ -162,6 +178,14 @@ fun HexField(
         view.pan = Offset(pan.x.coerceIn(-x, x), pan.y.coerceIn(-y, y))
     }
 
+    val centering = remember(view) { Centering(scope, { view.pan }, { scope.launch { lean.animateTo(Offset.Zero, spring(.7f, 200f)) } }) { if (view === still) view.pan = it else moveTo(it) } }
+    val opens by rememberUpdatedState(slides)
+    val centers by rememberUpdatedState(snaps)
+    val light by rememberUpdatedState(ease)
+    val gesture by rememberUpdatedState(onGesture)
+    val tapped = remember { longArrayOf(0) }
+    fun appAt(finger: Offset, pan: Offset) = Cell.at((plate().unproject(centering.at(finger) - middle) - pan) / (unit * view.zoom), now.side)?.takeIf { now.items[it] is FieldItem.Holds }
+
     /** The room hexagons take in the window. */
     fun boxOf(cells: List<Cell>) = boxAround(cells.map { c -> origin + middle + plate().let { it.project(c.center.x * unit * view.zoom + view.pan.x, c.center.y * unit * view.zoom + view.pan.y, it.radius * BLOCK_HEIGHT) } }, unit * view.zoom)
     fun boxAt(cell: Cell) = boxOf((now.items[cell] as? FieldItem.Widget)?.cells(cell) ?: listOf(cell))
@@ -172,7 +196,7 @@ fun HexField(
         fun push(at: Float, most: Float) = if (at < edge) (edge - at) / edge else if (at > most - edge) (most - edge - at) / edge else 0f
         return Offset(push(finger.x, width), push(finger.y, height)) * with(density) { 9.dp.toPx() }
     }
-    val pushing by remember(width, height) { derivedStateOf { carried?.let { push(it.finger) != Offset.Zero } == true } }
+    val pushing by remember(width, height, centered) { derivedStateOf { !centered && carried?.let { push(it.finger) != Offset.Zero } == true } }
     LaunchedEffect(pushing) {
         while (pushing) withFrameNanos {
             val held = carried ?: return@withFrameNanos
@@ -187,7 +211,7 @@ fun HexField(
     fun leanTo(finger: Offset) {
         val raw = (finger - middle) / (minOf(width, height) / 2)
         val far = raw.getDistance()
-        scope.launch { lean.animateTo((if (far > 1) raw / far else raw) * FIELD_LEAN * Feel.now.lean, spring(.6f, 200f)) }
+        scope.launch { lean.animateTo((if (far > 1) raw / far else raw) * tilt * Feel.now.lean, spring(.6f, 200f)) }
     }
 
     fun use(on: Field, at: Offset): Field = Cell.at(at, on.side)?.let { on.paint(it, if (tool == Tool.Brush) color else null) } ?: on
@@ -207,8 +231,7 @@ fun HexField(
     val editing = choosing != null || painting || placing != null
     val glow = animateFloatAsState(if (holding != null) 1f else 0f, tween(if (holding != null) 450 else 200), label = "glow")
     // Widgets without a color of their own take the theme's, a gradient spreading over the whole grid.
-    fun tinted(cell: Cell, widget: FieldItem.Widget) = if (skin.widgets == null || widget.color != SLATE) widget else
-        (field.side * 3.6f).let { across -> widget.copy(color = skin.widgets.at(.5f + cell.center.x / across, .5f + cell.center.y / across, androidx.compose.ui.geometry.Size(1f, 1f)).toArgb()) }
+    fun tinted(cell: Cell, widget: FieldItem.Widget) = widget.tinted(skin.widgets, cell.center, field.side * 3.6f)
     val art = field.widgets.associate { (cell, widget) -> key(cell) { cell to if (widget.data["picture"] != null || widget.kind == WidgetKind.Phone) null else widgetArt(tinted(cell, widget), minute, unit * 1.3f) } }
     Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
         val plate = plate()
@@ -247,7 +270,8 @@ fun HexField(
             val shape = flat(cell)
             val top = place(cell.center - Offset(0f, 1f)).y
             val low = place(cell.center + Offset(0f, 1f)).y
-            drawPath(shape, Brush.verticalGradient(listOf(lerp(Color(item.color), Color.White, .12f), lerp(Color(item.color), Color.Black, .14f)), top, low))
+            if (item.color.isClear || item.color.second != null) place(cell.center).let { at -> painter.flat(this, shape, item.color, Offset(at.x - (low - top) * .43f, top), Offset(at.x + (low - top) * .43f, low)) }
+            else drawPath(shape, Brush.verticalGradient(listOf(lerp(item.color.middle, Color.White, .12f), lerp(item.color.middle, Color.Black, .14f)), top, low))
         }
         holding?.let { drawPath(flat(it), ink.copy(alpha = .3f * glow.value)) }
 
@@ -263,7 +287,7 @@ fun HexField(
             if (item is FieldItem.Widget && item.cells(cell).any { visible(place(it.center)) }) {
                 if (cell == placing?.from) continue
                 val picture = art[cell] ?: item.data["picture"]?.let { icons["file:$it"] }
-                painter.block(this, plate, at, lift, picture?.color ?: Color(groundOf(item, hosted)), picture, joinedOutline(item.cells(cell), cell, round), scale)
+                painter.block(this, plate, at, lift, picture?.color ?: groundOf(item, hosted).middle, picture, joinedOutline(item.cells(cell), cell, round), scale, fill = groundOf(item, hosted))
             }
         }
         carried?.let { held ->
@@ -272,7 +296,7 @@ fun HexField(
             if (held.tile != null) painter.tile(this, plate, at, 1.3f, held.tile, icons, measurer)
             if (held.widget != null) {
                 val picture = art[held.from] ?: held.widget.data["picture"]?.let { icons["file:$it"] }
-                painter.block(this, plate, at, 1f, picture?.color ?: Color(groundOf(held.widget, hosted)), picture, joinedOutline(held.widget.shape, Cell(0, 0), round), scale)
+                painter.block(this, plate, at, 1f, picture?.color ?: groundOf(held.widget, hosted).middle, picture, joinedOutline(held.widget.shape, Cell(0, 0), round), scale, fill = groundOf(held.widget, hosted))
             }
         }
         for (cell in placing?.cells.orEmpty()) flat(cell).let {
@@ -287,10 +311,11 @@ fun HexField(
     )
 
     Box(
-        Modifier.fillMaxSize().testTag("grid").pointerInput(unit, middle) {
+        Modifier.fillMaxSize().testTag("grid").pointerInput(unit, middle, centered) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 glide?.cancel()
+                centering.begin(down.position)
                 val shaping = area
                 val drawing = brushOn || shaping != null
                 val before = now
@@ -313,7 +338,14 @@ fun HexField(
                 var passing = false
                 val speed = VelocityTracker()
                 val start = Cell.at(at, before.side)
+                val fromApp = start?.let { now.items[it] } is FieldItem.Holds
+                val fromWidget = start?.let { now.items[now.owner(it)] } is FieldItem.Widget
+                val fromMiddle = start == Cell(0, 0)
+                var stay = false
+                /** On a centered one, whether this is a swipe rather than sliding over what is there. */
+                var swiping = false
                 if (drawing) {
+                    foldColors()
                     draw(at)
                     show()
                 } else {
@@ -349,7 +381,7 @@ fun HexField(
                         }
                         val fingers = event.changes.filter { it.pressed }
                         // The phone took the finger over, for its own back gesture for example.
-                        if (fingers.isEmpty() && event.changes.all { it.isConsumed }) break
+                        if (event.changes.all { it.isConsumed }) { if (passing) relay?.cancel(down.position); break }
                         if (fingers.size > 1) {
                             if (passing) { relay?.cancel(down.position); passing = false }
                             if (!two && drawing) {
@@ -361,6 +393,7 @@ fun HexField(
                             two = true
                             pressed = null
                             holding = null
+                            if (centered) { event.changes.forEach { it.consume() }; continue }
                             val centroid = event.calculateCentroid(useCurrent = false) - middle
                             val old = view.zoom
                             view.zoom = (old * event.calculateZoom()).coerceIn(minZoom, maxZoom)
@@ -370,6 +403,8 @@ fun HexField(
                         }
                         val change = event.changes.find { it.id == down.id }
                         if (fingers.isEmpty()) {
+                            // Counts the time it stayed still before letting go, after which nothing glides on.
+                            event.changes.find { it.id == down.id }?.let { speed.addPosition(it.uptimeMillis, it.position) }
                             val quick = !moved && !two && !drawing
                             if (passing) relay?.end(event.changes.find { it.id == down.id }?.position ?: down.position)
                             if (quick && !held && relay != null) relay.tap(down.position)
@@ -384,7 +419,22 @@ fun HexField(
                                     else -> Unit
                                 }
                             }
-                            if (moved && !two && !drawing && !passing) {
+                            if (centered && !two && !drawing && !passing && !held) {
+                                val went = (event.changes.find { it.id == down.id }?.position ?: down.position) - down.position
+                                val app = pressed?.takeIf { moved }
+                                val fast = speed.calculateVelocity()
+                                val across = kotlin.math.abs(went.x) > kotlin.math.abs(went.y)
+                                val way = if (!moved || waiting != null || app != null) null else if (across) (if (went.x < 0) Gesture.Left else Gesture.Right).takeIf { carried(went.x, fast.x, light) }
+                                else (if (went.y < 0) Gesture.Up else Gesture.Down).takeIf { carried(went.y, fast.y, light) }
+                                if (way != null) gesture(way)
+                                else if (app != null) { if (waiting != null) pick(app) else if (opens) now.tile(app)?.let(open) else { stay = true; centering.center(app.center * (unit * view.zoom)) } }
+                                else if (!moved && waiting == null && !solid(start)) {
+                                    val again = down.uptimeMillis - tapped[0] < viewConfiguration.doubleTapTimeoutMillis
+                                    tapped[0] = if (again) 0 else down.uptimeMillis
+                                    if (again) gesture(Gesture.Twice)
+                                }
+                            }
+                            if (moved && !two && !drawing && !passing && !centered) {
                                 val velocity = speed.calculateVelocity()
                                 glide = scope.launch {
                                     AnimationState(Offset.VectorConverter, view.pan, Offset(velocity.x, velocity.y))
@@ -415,9 +465,17 @@ fun HexField(
                                 moved = true
                                 pressed = null
                                 holding = null
+                                val looks = opens || centers
+                                swiping = centered && waiting == null && !held && (fromWidget || !looks || !fromMiddle && (!fromApp || change.uptimeMillis - down.uptimeMillis <= REST))
                             }
-                            if (moved) moveTo(view.pan + change.position - change.previousPosition)
-                            leanTo(change.position)
+                            if (moved && centered) {
+                                val over = if (swiping || fromWidget && waiting == null) null else appAt(change.position, centering.goal)
+                                if (over != pressed) { pressed = over; if (over != null) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                            } else if (moved) moveTo(view.pan + change.position - change.previousPosition)
+                            if (moved && centers && !swiping && waiting == null) centering.rest(change.position, viewConfiguration.touchSlop, middle, drags = !centered) {
+                                (if (centered) pressed else appAt(change.position, view.pan))?.let { it.center * (unit * view.zoom) }
+                            }
+                            leanTo(centering.at(change.position))
                         }
                         change.consume()
                     }
@@ -425,8 +483,9 @@ fun HexField(
                     carried = null
                     pressed = null
                     holding = null
+                    centering.end(stay || !centered)
                     if (brushOn && shaping == null && drawing) strokeEnd(before)
-                    scope.launch { lean.animateTo(Offset.Zero, spring((Feel.now.calm + .07f).coerceAtMost(1f), 160f)) }
+                    scope.launch { lean.animateTo(Offset.Zero, spring((Feel.now.calm + if (centered) 0f else .07f).coerceAtMost(1f), 160f)) }
                 }
             }
         }
@@ -473,30 +532,12 @@ fun HexField(
                 TextButton(onUndo, enabled = canUndo) { Text("Undo") }
                 TextButton(onDonePainting) { Text("Done") }
             }
-            Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { ColorRow(color) { color = it; tool = Tool.Brush } }
+            Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { Box(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) { BlendChoice(color, null, null, "Paint: ", "Paint with") { to -> to?.let { color = it; tool = Tool.Brush } } } }
         }
     } }
     PlacingBar(placing, Modifier.align(Alignment.BottomCenter), onCancel, onPlace)
 }
 
 /** The color of a widget's block: for another app's, the one it has along its own sides unless you chose one. */
-fun groundOf(widget: FieldItem.Widget, hosted: PhoneWidgets?): Int = if (widget.kind == WidgetKind.Phone && widget.color == SLATE) widget.phoneId?.let { hosted?.edges?.get(it) } ?: SLATE else widget.color
+fun groundOf(widget: FieldItem.Widget, hosted: PhoneWidgets?): Blend = widget.color ?: Blend(widget.takeIf { it.kind == WidgetKind.Phone }?.phoneId?.let { hosted?.edges?.get(it) } ?: SLATE)
 
-/** Chooses one plain color from the open palette. [first] is offered before the others. */
-@Composable
-fun ColorRow(selected: Int, first: Pair<String, Int>? = null, onPick: (Int) -> Unit) = Column(Modifier.fillMaxWidth()) {
-    val palettes = palettesFor(null, gradients = false)
-    val open = openPalette(palettes)
-    PalettePick(palettes, open)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        for ((name, paint) in listOfNotNull(first) + open.colors.map { it.first to it.second.first }) Box(
-            Modifier.size(48.dp).selectable(selected == paint, role = Role.RadioButton) { onPick(paint) }.semantics { contentDescription = name },
-            Alignment.Center,
-        ) {
-            Box(
-                Modifier.size(38.dp).clip(HexShape).then(if (selected == paint) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, HexShape).padding(5.dp) else Modifier.padding(4.dp))
-                    .clip(HexShape).background(Color(paint))
-            )
-        }
-    }
-}

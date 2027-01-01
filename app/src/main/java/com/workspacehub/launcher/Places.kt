@@ -17,7 +17,7 @@ const val PLACE_LINK = "workspacehub:go/"
 /** A page of the launcher that a hexagon can lead to. */
 data class Place(val id: String, val title: String, val glyph: String) {
     /** The button for it, as it starts out. */
-    val tile get() = Tile.Link(title, PLACE_LINK + id, SLATE, "@$glyph")
+    val tile get() = Tile.Link(title, PLACE_LINK + id, SLATE, if (glyph.startsWith("app:")) glyph else "@$glyph")
 
     companion object {
         val pages = listOf(Place("home", "Home", "home"), Place("apps", "All apps", "layout-grid"), Place("projects", "Projects", "stack-2"), Place("settings", "Settings", "settings"))
@@ -46,7 +46,7 @@ fun PlaceList(workspaces: List<Workspace>, onPick: (Tile.Link) -> Unit, onBack: 
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             if (workspaces.isEmpty()) item { Text("Workspaces you make show up here too.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
             items(workspaces.map(Place::of) + Place.pages, key = { it.id }) { place ->
-                ListRow(place.title, { chosen = place.tile }) { GlyphBadge(place.glyph) }
+                ListRow(place.title, { chosen = place.tile }) { GlyphBadge(place.glyph.takeIf { Glyphs.find(it) != null } ?: "hexagons") }
             }
         }
     }
@@ -68,7 +68,7 @@ fun PlaceForm(old: Tile.Link, isNew: Boolean, onSave: (Tile.Link) -> Unit, onBac
     var picking by remember { mutableStateOf(false) }
     FormPage(if (isNew) "Add a button" else "Edit button", onBack) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(84.dp).clipHex()) { GlyphBadge(icon.orEmpty()) }
+            Box(Modifier.size(84.dp).clipHex()) { GlyphBadge(icon.orEmpty().takeIf { Glyphs.find(it) != null } ?: "hexagons") }
             TextButton({ picking = true }, Modifier.padding(start = 12.dp)) { Text("Choose an icon") }
         }
         OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)

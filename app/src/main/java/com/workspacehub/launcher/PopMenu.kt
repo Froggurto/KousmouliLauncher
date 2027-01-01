@@ -48,9 +48,13 @@ private val ARROW = 15.dp
  * It is part of the page and not a window of its own, so the finger that opened it can still go on to drag.
  */
 @Composable
-fun PopMenu(title: String, at: Rect?, onDismiss: () -> Unit, wide: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun PopMenu(title: String, at: Rect?, onDismiss: () -> Unit, wide: Boolean = false, content: @Composable ColumnScope.() -> Unit) = Over(LocalSkin.current.popUps) {
     BackHandler(onBack = onDismiss)
     val colors = MaterialTheme.colorScheme
+    val ground = LocalSkin.current.popUps ?: Blend(colors.surfaceContainerHigh)
+    val behind = LocalGlass.current.tone
+    /** Where the card is in the window. */
+    var place by remember { mutableStateOf(Offset.Zero) }
     val grown = remember { Animatable(0f) }
     LaunchedEffect(Unit) { grown.animateTo(1f, spring(.68f, 520f * Feel.now.speed)) }
     /** Where the arrow's tip is, within the menu, and whether the menu hangs below it. */
@@ -65,13 +69,13 @@ fun PopMenu(title: String, at: Rect?, onDismiss: () -> Unit, wide: Boolean = fal
                 scaleX = .55f + .45f * grown.value
                 scaleY = scaleX
                 transformOrigin = if (at == null || size.width == 0f) TransformOrigin.Center else TransformOrigin((tip.x / size.width).coerceIn(0f, 1f), if (below) 0f else 1f)
-            }.shadow(12.dp, card).clip(card).background(colors.surfaceContainerHigh).border(1.dp, colors.outlineVariant.copy(alpha = .6f), card)
+            }.shadow(12.dp, card).clip(card).pane(ground) { place }.border(1.dp, colors.outlineVariant.copy(alpha = .6f), card)
                 .pointerInput(Unit) { awaitEachGesture { awaitFirstDown() } }.semantics { paneTitle = title }.verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
         ) {
             Text(title, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             CompositionLocalProvider(LocalContentColor provides colors.onSurface) { content() }
         }
-        Box(Modifier.graphicsLayer { alpha = (grown.value * 2 - 1).coerceIn(0f, 1f) }.drawBehind { arrow(below, colors.surfaceContainerHigh, colors.outlineVariant) })
+        Box(Modifier.graphicsLayer { alpha = (grown.value * 2 - 1).coerceIn(0f, 1f) }.drawBehind { arrow(below, ground.on(behind).at(.5f, if (below) 0f else 1f, size), colors.outlineVariant) })
     }, Modifier.fillMaxSize().safeDrawingPadding()) { (card, arrow), limits ->
         val edge = 12.dp.roundToPx()
         val point = if (at == null) 0 else ARROW.roundToPx()
@@ -84,7 +88,7 @@ fun PopMenu(title: String, at: Rect?, onDismiss: () -> Unit, wide: Boolean = fal
             val under = box?.let { (limits.maxHeight - it.bottom - point - edge).roundToInt() } ?: 0
             val most = if (box == null) limits.maxHeight - 2 * edge else maxOf(above, under)
             val made = card.measure(Constraints(width, width, 0, most.coerceAtLeast(1)))
-            if (box == null) { made.place((limits.maxWidth - width) / 2, (limits.maxHeight - made.height) / 2); return@layout }
+            if (box == null) { ((limits.maxWidth - width) / 2 to (limits.maxHeight - made.height) / 2).let { (x, y) -> made.place(x, y); place = corner + Offset(x.toFloat(), y.toFloat()) }; return@layout }
             val hangs = made.height > above
             val x = (box.center.x - width / 2).roundToInt().coerceIn(edge, maxOf(edge, limits.maxWidth - edge - width))
             val y = if (hangs) box.bottom.roundToInt() + point else box.top.roundToInt() - point - made.height
@@ -94,6 +98,7 @@ fun PopMenu(title: String, at: Rect?, onDismiss: () -> Unit, wide: Boolean = fal
             val lap = 1.dp.roundToPx()
             arrow.measure(Constraints.fixed(half * 2, point + lap)).place(box.center.x.roundToInt().coerceIn(x + half + 20, maxOf(x + half + 20, x + width - half - 20)) - half, if (hangs) y - point else y + made.height - lap, 1f)
             made.place(x, y)
+            place = corner + Offset(x.toFloat(), y.toFloat())
         }
     }
 }

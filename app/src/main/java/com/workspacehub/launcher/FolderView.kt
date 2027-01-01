@@ -55,25 +55,25 @@ fun FolderView(
                 listOf(spiral("", tiles.keys.toList())), tiles::get, { key -> tiles[key]?.let { tileName(it, apps) }.orEmpty() }, icons, null, "Close ${folder.name}",
                 look.showFolder, look.disk.copy(names = true, labels = false, zoom = false, view = AppsView.Disks), look.slideHome, look.swipe, true,
                 { key -> tiles[key]?.let(onOpen) }, { key, at -> tiles[key]?.let { if (onHold != null) onHold(it, at) else held = it to at } }, { leaving = true }, { onRename?.invoke() },
-                Modifier.weight(1f).fillMaxWidth(), size = look.disk.folderSize, morph = true, onOutside = { leaving = true }, hubTile = folder, leaving = leaving, onGone = onClose,
+                Modifier.weight(1f).fillMaxWidth(), size = look.disk.folderSize, morph = true, onOutside = { leaving = true }, hubTile = folder, leaving = leaving, onGone = onClose, snap = look.snap,
             )
             if (onRename != null || onAdd != null) Row(Modifier.alpha(veil).background(colors.surfaceContainerHigh, CircleShape).padding(horizontal = 8.dp)) {
-                if (onRename != null) TextButton(onRename) { Text("Rename") }
+                if (onRename != null) TextButton(onRename) { Text("Name and color") }
                 if (onAdd != null) TextButton(onAdd) { Text("Add") }
             }
         }
     }
-    held?.let { (tile, at) -> if (tile in folder.tiles) PopMenu(tileName(tile, apps), at, { held = null }) { MenuAction("Take out ${tileName(tile, apps)}", "archive") { held = null; onTakeOut(tile) } } }
+    held?.let { (tile, at) -> if (tile in folder.tiles) PopMenu(tileName(tile, apps), at, { held = null }) { MenuAction("Take it out", "archive") { held = null; onTakeOut(tile) } } }
 }
 
 /** Names a folder and chooses its color. */
 @Composable
 fun FolderForm(old: Tile.Folder, onClose: () -> Unit, onSave: (Tile.Folder) -> Unit) = PopMenu("Folder", null, onClose, wide = true) {
     var name by remember { mutableStateOf(old.name) }
-    var color by remember { mutableIntStateOf(old.color) }
+    var color by remember { mutableStateOf(old.color) }
     Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(name, { name = it.take(24) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
-        ColorRow(color) { color = it }
+        BlendChoice(color, null, null, title = "Fill color") { to -> to?.let { color = it } }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
             TextButton(onClose) { Text("Cancel") }
             MainButton({ onSave(old.copy(name = name.trim(), color = color)) }, enabled = name.isNotBlank()) { Text("Save") }

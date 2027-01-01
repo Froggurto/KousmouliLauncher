@@ -13,8 +13,8 @@ android {
         applicationId = "com.workspacehub.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.12.0"
+        versionCode = 18
+        versionName = "0.14.0"
     }
 
     signingConfigs {
@@ -44,7 +44,7 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         // The screen tests are slow, so their classes run side by side.
-        unitTests.all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4) }
+        unitTests.all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() * 3 / 4).coerceIn(1, 4) }
     }
 }
 
