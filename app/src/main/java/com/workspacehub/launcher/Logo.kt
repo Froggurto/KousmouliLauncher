@@ -2,6 +2,8 @@ package com.workspacehub.launcher
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrixColorFilter
+import android.os.Build
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PorterDuff
@@ -40,14 +42,30 @@ data class IconStyle(
     val inner: Int? = null,
     /** Whether the background shows through there instead. */
     val joined: Boolean = false,
+    /** A second color that [shape] shifts into, toward [shapeAngle]. */
+    val shapeSecond: Int? = null, val shapeAngle: Int = 135,
+    /** Whether the logo keeps its light and dark places when it is colored. */
+    val shaded: Boolean = false,
+    /** Colors the logo in the strongest color of its own icon instead. */
+    val brand: Boolean = false,
+    /** How much of the logo is drawn when it is turned into lines, from 0 to 1, or null to do as Settings says. */
+    val detail: Float? = null,
 ) {
-    override fun toString() = listOf(fill ?: "auto", zoom, second ?: "none", angle, keep, carry ?: "auto", symbol ?: "auto", shape ?: "auto", inner ?: "auto", joined).joinToString(" ")
+    override fun toString() = listOf(
+        fill ?: "auto", zoom, second ?: "none", angle, keep, carry ?: "auto", symbol ?: "auto", shape ?: "auto", inner ?: "auto", joined, shapeSecond ?: "none", shapeAngle, shaded, brand, detail ?: "auto",
+    ).joinToString(" ")
+
+    /** The color or gradient for the logo itself. */
+    val paint get() = shape?.let { Blend(it, shapeSecond, shapeAngle) }
+    fun painted(blend: Blend?) = copy(shape = blend?.first, shapeSecond = blend?.second, shapeAngle = blend?.angle ?: shapeAngle)
 
     val blend get() = fill?.let { Blend(it, second, angle) }
     fun with(blend: Blend?) = copy(fill = blend?.first, second = blend?.second, angle = blend?.angle ?: angle)
 
     companion object {
         const val ORIGINAL = "original"
+        /** Shows the app's own logo turned into lines. */
+        const val LINES = "lines"
         val ZOOM = .5f..2.5f
         /** Also reads what versions before 0.8 saved, which had only the first two parts. */
         fun read(text: String?): IconStyle = runCatching {
@@ -56,13 +74,14 @@ data class IconStyle(
                 parts[0].toIntOrNull(), parts[1].toFloat().coerceIn(ZOOM), parts.getOrNull(2)?.toIntOrNull(), (parts.getOrNull(3)?.toIntOrNull() ?: 180).mod(360),
                 parts.getOrNull(4) == "true", parts.getOrNull(5)?.toBooleanStrictOrNull(), parts.getOrNull(6)?.takeIf { it != "auto" },
                 parts.getOrNull(7)?.toIntOrNull(), parts.getOrNull(8)?.toIntOrNull(), parts.getOrNull(9) == "true",
+                parts.getOrNull(10)?.toIntOrNull(), (parts.getOrNull(11)?.toIntOrNull() ?: 135).mod(360), parts.getOrNull(12) == "true", parts.getOrNull(13) == "true", parts.getOrNull(14)?.toFloatOrNull()?.coerceIn(0f, 1f),
             )
         }.getOrDefault(IconStyle())
     }
 }
 
-/** A picture someone chose for an icon, and how to show it. */
-class Picked(val bitmap: Bitmap, val style: IconStyle = IconStyle())
+/** A picture someone chose for an icon, and how to show it. If it was [cut] from a larger one, [whole] is that one. */
+class Picked(val bitmap: Bitmap, val style: IconStyle = IconStyle(), val whole: Bitmap? = null, val cut: Cut? = null)
 
 /**
  * An icon kept whole, which can be shown at any zoom on a fill that suits it. [reach] is how many of its pixels span
@@ -73,20 +92,81 @@ class Picked(val bitmap: Bitmap, val style: IconStyle = IconStyle())
 class Logo private constructor(
     private val front: Bitmap, private val middle: Offset, private val reach: Float, val ground: Blend, private val back: Bitmap? = null,
     private val round: IconPlate? = null, val carries: Boolean = false, private val ink: Color? = null, private val full: Boolean = false,
+    /** The app's own version in one color, which newer apps bring for themed icons. */
+    private val plain: (() -> Bitmap)? = null,
+    /** Whether it is made of lines. */
+    private val drawn: Boolean = false,
+    /** Its strongest color, if that came from the logo it was made from. */
+    private val known: Color? = null,
 ) {
     /** Whether it has colors of its own that can go on to the sides. */
     val canCarry get() = round != null
     /** Whether its own background can be taken away. */
     val canCut get() = round?.bare != null
 
-    /** Whether the logo itself can be given another color. */
-    val canTint get() = ink != null || round?.cover != null || round?.bare != null || round == null && !full
+    /** Whether the logo itself can be given another color. With its shading kept, even a photo can. */
+    fun canTint(shaded: Boolean) = shaded || canTint
+    private val canTint get() = ink != null || round?.cover != null || round?.bare != null || round == null && !full
 
     /** Whether it shows as a shape with something inside, which then have a color each. */
     fun hasInner(style: IconStyle) = round?.cover != null || canCut && style.fill != null && style.keep
 
     /** The usual color of what is inside. */
     val innerColor: Color by lazy { if (round?.cover != null) ground.middle else round?.bare?.let(::mainColor) ?: Color.White }
+
+    /** The strongest of its colors, which people know it by. */
+    val brand: Color by lazy { known ?: colorGroups(at(IconStyle(), 144).bitmap).filter { it.second > .012f }.maxByOrNull { (color, share) -> sqrt(share) * (.06f + vivid(color)) }?.first ?: ground.middle }
+
+    /** Whether its plate is made of pieces in different colors, such as a wheel, rather than a gradient. Then the plate is the logo. */
+    private val pieced: Boolean by lazy {
+        val rim = round?.rim?.toList().orEmpty().let { all -> all.filterIndexed { i, _ -> i % (all.size / 120 + 1) == 0 } }.map(::Color)
+        val left = rim.toMutableList()
+        var groups = 0
+        while (left.isNotEmpty()) {
+            // Everything that can be reached in small steps of color belongs together.
+            val group = arrayListOf(left.removeAt(0))
+            var i = 0
+            while (i < group.size) { val from = group[i++]; val near = left.filter { apart(it, from) < .14f }; left.removeAll(near); group += near }
+            if (group.size > rim.size * .09f) groups++
+        }
+        groups > 1
+    }
+
+    /** How much of the square around it is painted. */
+    private val share: Float by lazy { front.pixels().let { all ->
+        val w = front.width
+        val rows = all.indices.filter { all[it] ushr 24 > 100 }
+        if (rows.isEmpty()) 0f else rows.size / ((rows.maxOf { it % w } - rows.minOf { it % w } + 1f) * (rows.last() / w - rows.first() / w + 1f))
+    } }
+
+    /** This logo broken down into lines, or null if that leaves nothing. [on] is a background chosen for it. */
+    fun lines(draw: SymbolDraw, line: Float, detail: Float, on: Blend? = null): Logo? {
+        if (ink != null) return this
+        // On another color the outline of a shield or a face matters, which its own color would otherwise run on from. A plain plate's doesn't.
+        if (pieced || on != null && !full && (round == null || round.cover != null || share < .8f)) {
+            val under = on?.middle ?: Color(0xFF16181C)
+            LineArt.trace(front, under, draw, line, detail, under, all = true)?.takeIf { !it.messy || plain == null }?.let { return Logo(it.bitmap, Offset(LineArt.SIDE / 2f, LineArt.SIDE / 2f), LineArt.FIT / 1.08f, Blend(under), drawn = true, known = brand) }
+        }
+        val plate = round?.takeIf { it.cover == null && it.width > reach * .9f }
+        val bare = plate?.bare
+        val floor = when {
+            bare == null -> if (full) null else ground
+            // A plate that changes color from top to bottom goes on doing so.
+            else -> plate.rim.let { rim -> Blend(averageOf(rim.take(rim.size / 3).map(::Color)).toArgb(), averageOf(rim.takeLast(rim.size / 3).map(::Color)).toArgb(), 180) }.let { if (apart(Color(it.first), Color(it.second!!)) < .16f) Blend(it.middle) else it }
+        }
+        // A picture that fills the hexagon counts only as far as it can be seen.
+        val source = bare ?: if (!full) front else (reach * 1.8f).toInt().let { side ->
+            Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(front, side / 2f - middle.x, side / 2f - middle.y, null) }
+        }
+        var art = LineArt.trace(source, floor?.middle, draw, line, detail, on?.middle)
+        if ((art == null || art.messy) && plain != null) {
+            val tone = readable(brand, on?.middle ?: ground.middle, 2.6f)
+            val one = plain.invoke().let { shape -> Bitmap.createBitmap(shape.width, shape.height, Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(shape, 0f, 0f, Paint().apply { colorFilter = PorterDuffColorFilter(tone.toArgb(), PorterDuff.Mode.SRC_IN) }) } }
+            art = LineArt.trace(one, ground.middle, draw, line, detail, on?.middle)?.let { it } ?: art
+        }
+        if (art == null) return null
+        return Logo(art.bitmap, Offset(LineArt.SIDE / 2f, LineArt.SIDE / 2f), LineArt.FIT / 1.08f, floor?.takeIf { bare != null } ?: Blend(art.ground), drawn = true, known = brand)
+    }
 
     /** The round shape with the logo cut out of it. */
     private val stencil: Bitmap by lazy {
@@ -104,16 +184,31 @@ class Logo private constructor(
     private fun draw(style: IconStyle, size: Int, grounded: Boolean): Bitmap {
         val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
-        fun draw(picture: Bitmap, zoom: Float = style.zoom, tint: Int? = null) {
+        fun draw(picture: Bitmap, zoom: Float = style.zoom, tint: Blend? = null, shaded: Boolean = false) {
             val scale = size / 2f / reach * zoom
             val left = size / 2f - middle.x * scale
             val top = size / 2f - middle.y * scale
             val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-            if (tint != null) paint.colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)
-            canvas.drawBitmap(picture, null, RectF(left, top, left + picture.width * scale, top + picture.height * scale), paint)
+            val to = RectF(left, top, left + picture.width * scale, top + picture.height * scale)
+            val simple = tint == null || tint.second == null && !shaded
+            if (tint != null && simple) paint.colorFilter = PorterDuffColorFilter(tint.first, PorterDuff.Mode.SRC_IN)
+            if (simple) { canvas.drawBitmap(picture, null, to, paint); return }
+            // The logo first, in gray if its shading stays, and then the color over just that.
+            canvas.saveLayer(null, null)
+            if (shaded) paint.colorFilter = grays(mainColor(picture).luminance())
+            canvas.drawBitmap(picture, null, to, paint)
+            canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), Paint(Paint.DITHER_FLAG).apply {
+                xfermode = PorterDuffXfermode(if (shaded) PorterDuff.Mode.MULTIPLY else PorterDuff.Mode.SRC_IN)
+                if (tint!!.second == null) color = tint.first else shader = slope(size, tint.angle, tint.first, tint.second, .3f * zoom.coerceAtMost(1.4f))
+            })
+            canvas.restore()
         }
         val own = style.fill == null
         val around = style.blend ?: ground
+        // Lines in several colors say more than one of them would.
+        val several = style.brand && style.shaded && drawn && colorGroups(front).count { it.second > .08f && vivid(it.first) > .2f } > 1
+        val hue = if (several) null else if (style.brand) Blend(readable(brand, around.middle, 2.4f)) else style.paint
+        val shaded = style.shaded && ink == null && !drawn
         if (grounded) {
             if (around.second == null) canvas.drawColor(around.first)
             else canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), Paint(Paint.DITHER_FLAG).apply { shader = slope(size, around.angle, around.first, around.second) })
@@ -125,18 +220,19 @@ class Logo private constructor(
             canvas.drawBitmap(round.carried(size, middle.x, middle.y, size / 2f / reach * style.zoom), 0f, 0f, null)
             picture = round.soft
         }
-        if (ink != null) draw(picture, tint = style.shape ?: (if (own) ink else style.blend!!.ink).toArgb())
+        if (ink != null) draw(picture, tint = hue ?: Blend(if (own) ink else style.blend!!.ink))
+        else if (hue != null && pieced) draw(front, tint = hue, shaded = true)
         else if (round?.cover != null) {
             // What is inside is clear, so whatever lies under the shape gives it its color.
-            if (!style.joined) draw(round.cover!!, tint = style.inner ?: ground.middle.toArgb())
-            draw(picture, tint = style.shape)
+            if (!style.joined) draw(round.cover!!, tint = Blend(style.inner ?: ground.middle.toArgb()))
+            draw(picture, tint = hue, shaded = shaded)
         } else if (round?.bare != null && hasInner(style)) {
-            draw(if (style.joined) stencil else picture, tint = style.shape)
-            if (!style.joined && (style.shape != null || style.inner != null)) draw(round.bare!!, tint = style.inner)
+            draw(if (style.joined) stencil else picture, tint = hue, shaded = shaded)
+            if (!style.joined && (hue != null || style.inner != null)) draw(round.bare!!, tint = style.inner?.let { Blend(it) })
         } else if (round?.bare != null) {
             if (own) draw(picture)
-            if (!own || style.shape != null) draw(round.bare!!, tint = style.shape)
-        } else draw(picture, tint = style.shape.takeIf { canTint })
+            if (!own || hue != null) draw(round.bare!!, tint = hue, shaded = shaded)
+        } else draw(picture, tint = hue.takeIf { canTint(shaded) }, shaded = shaded)
         return result
     }
 
@@ -163,7 +259,8 @@ class Logo private constructor(
             // Some phones put a finished icon on a plain background. Its colors go on if they change along its sides or nearly
             // match that background, but a plain circle on another color is meant to be one.
             val carries = round != null && round.cover == null && (round.varied > .07f || averageOf(round.rim.map(::Color)).let { maxOf(abs(it.red - ground.red), abs(it.green - ground.green), abs(it.blue - ground.blue)) } < .12f)
-            return Logo(front, Offset(side / 2f, side / 2f), size / 2f, Blend(ground), back, round, carries, full = front.pixels().let { all -> all.count { it ushr 24 > 200 } > all.size * .8f })
+            val plain = if (Build.VERSION.SDK_INT >= 33) drawable.monochrome else null
+            return Logo(front, Offset(side / 2f, side / 2f), size / 2f, Blend(ground), back, round, carries, full = front.pixels().let { all -> all.count { it ushr 24 > 200 } > all.size * .8f }, plain = plain?.let { { drawn(side, it) } })
         }
 
         /** A drawing in one color, [ink], on [ground]. */
@@ -211,9 +308,10 @@ class Logo private constructor(
         fun filling(picture: Bitmap) =
             Logo(picture, Offset(picture.width / 2f, picture.height / 2f), minOf(picture.width / sqrt(3f), picture.height / 2f), Blend(mainColor(picture)), full = true)
 
-        /** A chosen picture: logos with clear corners fit whole, photos cover the hexagon. */
-        fun ofPicture(picture: Bitmap): Logo {
+        /** A chosen picture: logos with clear corners fit whole, photos cover the hexagon. One that was [cut] to fit is shown just so. */
+        fun ofPicture(picture: Bitmap, cut: Boolean = false): Logo {
             val soft = tidy(picture)
+            if (cut) return Logo(soft, Offset(soft.width / 2f, soft.height / 2f), soft.height / 2f, Blend(around(soft)), full = soft.pixels().let { all -> all.count { it ushr 24 > 200 } > all.size * .8f })
             val clear = listOf(0 to 0, soft.width - 1 to 0, 0 to soft.height - 1, soft.width - 1 to soft.height - 1).count { (x, y) -> soft.getPixel(x, y) ushr 24 < 200 }
             return if (clear >= 2) ofIcon(soft) else filling(soft)
         }
@@ -245,12 +343,21 @@ class Logo private constructor(
 
 private fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
 
+/** Takes the color out, and moves the brightness so that it averages near white whatever it was. */
+private fun grays(light: Float): ColorMatrixColorFilter {
+    val lift = 255 * (.97f - .9f * sqrt(light))
+    val row = floatArrayOf(.9f * .3f, .9f * .59f, .9f * .11f, 0f, lift)
+    return ColorMatrixColorFilter(floatArrayOf(*row, *row, *row, 0f, 0f, 0f, 1f, 0f))
+}
+
+private fun apart(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue))
+
 fun vivid(color: Color) = maxOf(color.red, color.green, color.blue) - minOf(color.red, color.green, color.blue)
 
 /** Shifts from one color to another across the hexagon, toward [angle] in degrees clockwise from up. */
-fun slope(size: Int, angle: Int, from: Int, to: Int): Shader {
+fun slope(size: Int, angle: Int, from: Int, to: Int, far: Float = .46f): Shader {
     val turn = Math.toRadians(angle.toDouble())
-    val reach = size * .46f
+    val reach = size * far
     val x = sin(turn).toFloat() * reach
     val y = -cos(turn).toFloat() * reach
     val middle = size / 2f

@@ -1,5 +1,9 @@
 package com.workspacehub.launcher
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -59,6 +63,9 @@ import kotlin.math.roundToInt
 /** A call waiting for your yes. [run] makes it. */
 private class Calling(val name: String, val address: String, val run: () -> Unit)
 
+/** The same place on a grid, as widgets need. */
+private val Spot.gridded get() = when (this) { is Spot.Grid -> this; is Spot.Home -> Spot.Grid(HOME_GRID, homeCell(slot)) }
+
 @Composable
 fun LauncherScreen(
     model: LauncherViewModel,
@@ -70,7 +77,6 @@ fun LauncherScreen(
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var menuFor by remember { mutableStateOf<Spot?>(null) }
     var appMenu by remember { mutableStateOf<AppEntry?>(null) }
     var genreFor by remember { mutableStateOf<AppEntry?>(null) }
     var projectMenu by remember { mutableStateOf<Repo?>(null) }
@@ -109,6 +115,30 @@ fun LauncherScreen(
         model.message = null
     }
 
+    val hosted = LocalPhoneWidgets.current
+    var adding by remember { mutableStateOf<Pair<Spot.Grid, PhoneWidget>?>(null) }
+    var reserved by remember { mutableIntStateOf(0) }
+    /** Goes on to choosing the hexagons for another app's widget, after that app's own questions if it has any. */
+    fun settle(spot: Spot.Grid, widget: PhoneWidget, id: Int) {
+        val data = mapOf("id" to "$id", "name" to widget.title, "app" to widget.app, "wide" to "${widget.wide}", "high" to "${widget.high}")
+        fun place() = model.putWidget(spot, FieldItem.Widget(WidgetKind.Phone, shapeFor(widget.wide, widget.high), data = data), true, null)
+        val activity = context as? MainActivity
+        if (activity != null && hosted?.configure(activity, id) == true) activity.onSetUp = { done -> if (done) place() else hosted.release(id) } else place()
+    }
+    val askWidget = rememberLauncherForActivityResult(StartActivityForResult()) { answer ->
+        adding?.let { (spot, widget) -> if (answer.resultCode == android.app.Activity.RESULT_OK) settle(spot, widget, reserved) else { hosted?.release(reserved); say("Android needs your yes before it lets WorkspaceHub show widgets.") } }
+        adding = null
+    }
+    fun addPhoneWidget(spot: Spot.Grid, widget: PhoneWidget) {
+        if (hosted == null) return
+        val id = runCatching { hosted.reserve() }.getOrElse { return say("This phone doesn't let home screens show widgets.") }
+        if (hosted.bind(id, widget.info)) return settle(spot, widget, id)
+        adding = spot to widget
+        reserved = id
+        runCatching { askWidget.launch(hosted.question(id, widget.info)) }.onFailure { hosted.release(id); say("This phone doesn't let home screens show widgets.") }
+    }
+    val askContacts = rememberLauncherForActivityResult(RequestPermission()) { yes -> if (yes) model.findFaces() else say("Without access to contacts, choose pictures yourself.") }
+
     fun use(spot: Spot.Grid, across: Float) {
         val widget = model.widgetAt(spot) ?: return
         when (widget.kind) {
@@ -131,6 +161,8 @@ fun LauncherScreen(
             WidgetKind.Music -> pressMediaKey(
                 context, if (across < 1 / 3f) KeyEvent.KEYCODE_MEDIA_PREVIOUS else if (across > 2 / 3f) KeyEvent.KEYCODE_MEDIA_NEXT else KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             )
+            // Touches go straight to the app that draws it. This is for screen readers.
+            WidgetKind.Phone -> model.menuFor = spot
             WidgetKind.Note, WidgetKind.Countdown, WidgetKind.Weather, WidgetKind.Photo -> model.panel = Panel.EditWidget(spot, widget, false)
         }
     }
@@ -143,7 +175,15 @@ fun LauncherScreen(
     val pages = LocalSkin.current.pages
     val backdrop = look.backdrop != Backdrop.Black
 
-    ModalNavigationDrawer(
+    @Composable fun SettingsPart(part: SettingsPart?) = SettingsPanel(
+        part, isDefaultHome, look, model.apps.orEmpty(), (model.tiles.slots.filterNotNull().mapNotNull { it.iconKey?.let(model.icons::get) } + model.apps.orEmpty().mapNotNull { it.icon }).distinct().take(8),
+        SettingsActions(
+            onSetHome, { model.useWallpaper(it.bitmap, it.whole, it.cut) }, { model.show(Panel.Theme) }, { model.show(Panel.Font) }, { model.show(Panel.EditIcon(EVERY_APP, "every app", Panel.Part(SettingsPart.Icons))) }, { model.show(Panel.Troubles) },
+            { if (context.canReadContacts()) model.findFaces() else askContacts.launch(Manifest.permission.READ_CONTACTS) },
+        ), model::change, { model.show(Panel.Part(it)) }, model::leave,
+    )
+
+    CompositionLocalProvider(LocalDetail provides look.detail) { ModalNavigationDrawer(
         drawerState = drawer,
         // Only the menu button opens it, so it never steals a drag meant for the hexagons.
         gesturesEnabled = drawer.isOpen,
@@ -164,6 +204,14 @@ fun LauncherScreen(
             // Pages of text keep a plain background, so only the hexagon screens show the picture.
             val open = panel.isOpen
             Over(pages.takeIf { !open }) { Box(if (open) Modifier.fillMaxSize() else Modifier.fillMaxSize().background((pages ?: Blend(MaterialTheme.colorScheme.background)).brush)) { when (panel) {
+                is Panel.Part -> SettingsPart(panel.part)
+                Panel.Shared -> model.shared?.let { picture ->
+                    val window = LocalWindowInfo.current.containerSize
+                    SharedPage(
+                        picture, model.people, Frame(window.width / window.height.coerceAtLeast(1).toFloat()),
+                        model::giveFace, { model.useWallpaper(it.bitmap, it.whole, it.cut); model.leave() }, model::leave,
+                    )
+                }
                 Panel.Home, is Panel.Grid, Panel.Projects, Panel.Settings -> {
                     val grid = panel as? Panel.Grid
                     // The hexagons fill the whole screen. Pages of text start below the menu button.
@@ -173,7 +221,7 @@ fun LauncherScreen(
                             field = model.grid(grid.id), view = model.view(grid.id), apps = model.apps, icons = model.icons, choosing = model.choosing,
                             placing = model.placing?.takeIf { it.grid == grid.id }, painting = model.painting, backdrop = backdrop, canUndo = model.canUndo(grid.id),
                             onOpen = ::open, onChoose = { model.choose(Spot.Grid(grid.id, it)) }, onCancel = { model.choosing = null; model.placing = null },
-                            onMenu = { menuFor = Spot.Grid(grid.id, it) }, onAdd = { model.panel = Panel.Add(Spot.Grid(grid.id, it)) },
+                            onMenu = { model.menuFor = Spot.Grid(grid.id, it) }, onAdd = { model.panel = Panel.Add(Spot.Grid(grid.id, it)) },
                             onSelect = model::select, onPlace = model::place, onWidget = { cell, across -> use(Spot.Grid(grid.id, cell), across) },
                             onStroke = { model.stroke(grid.id, it) }, onStrokeEnd = { model.endStroke(grid.id, it) },
                             onUndo = { model.undo(grid.id) }, onDonePainting = { model.painting = false }, modifier = rest,
@@ -182,13 +230,16 @@ fun LauncherScreen(
                         tiles = model.tiles, apps = model.apps, icons = model.icons, choosing = model.choosing,
                         slots = if (look.twoRings) ALL_SLOTS else HOME_SLOTS, backdrop = backdrop,
                         onOpen = ::open, onAdd = { model.panel = Panel.Add(Spot.Home(it)) }, onChoose = { model.choose(Spot.Home(it)) },
-                        onCancel = { model.choosing = null }, onMenu = { menuFor = Spot.Home(it) }, onSwipe = { model.swipe(Panel.AllApps, it) }, modifier = rest,
-                    ) else if (panel == Panel.Settings) Box(rest) { SettingsPanel(isDefaultHome, look, onSetHome, model::change, model::useWallpaper, { model.show(Panel.EditIcon(EVERY_APP, "every app", Panel.Settings)) }, { model.show(Panel.Theme) }, { model.show(Panel.Font) }, { model.show(Panel.Troubles) }) }
+                        onCancel = { model.choosing = null; model.placing = null }, onMenu = { model.menuFor = Spot.Home(it) }, onSwipe = { model.swipe(Panel.AllApps, it) }, modifier = rest,
+                        widgets = model.grid(HOME_GRID), placing = model.placing?.takeIf { it.grid == HOME_GRID }, onSelect = model::select, onPlace = model::place,
+                        onWidget = { cell, across -> use(Spot.Grid(HOME_GRID, cell), across) }, onWidgetMenu = { model.menuFor = Spot.Grid(HOME_GRID, it) }, onMiddle = { model.panel = Panel.Add(Spot.Grid(HOME_GRID, Cell(0, 0))) },
+                    ) else if (panel == Panel.Settings) Box(rest) { SettingsPart(null) }
                     else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, { projectMenu = it }, ::openLink) }
                 }
                 is Panel.NameWorkspace -> WorkspacePage(model.workspaces.find { it.id == panel.id }, model.grid(panel.id.orEmpty()), { name, side, icon -> model.nameWorkspace(panel.id, name, side, icon) }, model::leave)
                 is Panel.EditIcon -> IconPage(
                     panel.name, { model.logo(panel.key, it) }, model.styleOf(panel.key), model.baseOf(panel.key), hasSymbols = panel.key != EVERY_APP && !panel.key.startsWith("file:") && !panel.key.startsWith("glyph:"),
+                    savePicture = if (panel.key == EVERY_APP || panel.key.startsWith("glyph:")) null else model::savePicture, person = panel.person,
                     others = if (panel.key == EVERY_APP) emptyList() else model.apps.orEmpty().filter { it.key != panel.key }, onCopy = model::copyStyle,
                     onSave = { model.setStyle(panel.key, it); model.leave() }, onBack = model::leave,
                 )
@@ -204,7 +255,8 @@ fun LauncherScreen(
                 is Panel.Add -> AppList(
                     "Add to hexagon", model.apps, onPick = { model.put(panel.spot, Tile.App(it.key)) },
                     onLink = { link, picture -> model.putLink(panel.spot, link, picture) },
-                    onWidget = (panel.spot as? Spot.Grid)?.let { spot -> { kind -> model.panel = Panel.EditWidget(spot, FieldItem.Widget(kind), true) } },
+                    onWidget = { kind -> model.panel = Panel.EditWidget(panel.spot.gridded, FieldItem.Widget(kind), true) }, onPhoneWidget = { addPhoneWidget(panel.spot.gridded, it) },
+                    onlyWidgets = panel.spot == Spot.Grid(HOME_GRID, Cell(0, 0)),
                     installed = model.installedPackages, projects = model.projects.repos.map { it.tile(model.projects.projects[it.name]) }, icons = model.icons, workspaces = model.workspaces,
                     onClose = model::leave,
                 )
@@ -235,13 +287,13 @@ fun LauncherScreen(
             }
             }
         }
-    }
+    } }
 
-    val spot = menuFor
+    val spot = model.menuFor
     val tile = spot?.let(model::tileAt)
     val widget = spot?.let(model::widgetAt)
-    if (spot != null && (tile != null || widget != null)) TileMenu(widget?.kind?.title ?: tileName(tile!!, model.apps), { menuFor = null }) {
-        @Composable fun Action(text: String, run: () -> Unit) = MenuAction(text) { menuFor = null; run() }
+    if (spot != null && (tile != null || widget != null)) TileMenu(widget?.name ?: tileName(tile!!, model.apps), { model.menuFor = null }) {
+        @Composable fun Action(text: String, run: () -> Unit) = MenuAction(text) { model.menuFor = null; run() }
         if (tile is Tile.Link && tile.project == null) Action(if (tile.place != null) "Edit name or icon" else if (tile.chat != null) "Edit contact" else "Edit name, link or icon") { model.panel = Panel.EditLink(spot, tile) }
         if (widget != null) Action("Edit widget") { model.panel = Panel.EditWidget(spot as Spot.Grid, widget, false) }
         if (widget != null) Action("Change its area") { model.reshape(spot as Spot.Grid) }
@@ -249,7 +301,7 @@ fun LauncherScreen(
             if (it != null) Action("Go to its workspace") { model.show(Panel.Grid(it.id)) }
             else Action("Give it a workspace") { model.addWorkspace(tileName(tile, model.apps).ifEmpty { "Workspace" }, tile) }
         }
-        tile?.iconKey?.let { key -> Action("Icon and background") { model.show(Panel.EditIcon(key, tileName(tile, model.apps), panel)) } }
+        tile?.iconKey?.let { key -> Action("Icon and background") { model.show(Panel.EditIcon(key, tileName(tile, model.apps), panel, (tile as? Tile.Link)?.takeIf { it.chat != null }?.let { Person(it.name, it.to.orEmpty()) })) } }
         Action("Move") { model.choosing = Choosing(spot) }
         if (tile != null) Action("Replace") { model.panel = Panel.Add(spot) }
         Action("Remove") { model.remove(spot) }
@@ -387,62 +439,6 @@ private fun MenuButton(open: Boolean, onClick: () -> Unit) {
         Box(Modifier.padding(bottom = 2.dp).size(44.dp).offset(y = 3.dp * down).clip(HexShape).background(blend.brush), Alignment.Center) {
             Icon(painterResource(R.drawable.ic_menu), "Menu", Modifier.size(22.dp).rotate(turn), if (own == null) colors.onPrimary else own.ink)
         }
-    }
-}
-
-@Composable
-private fun SideMenu(panel: Panel, model: LauncherViewModel, go: (Panel) -> Unit, onDelete: (Workspace) -> Unit) {
-    val ground = LocalSkin.current.menu
-    Over(ground) {
-        ModalDrawerSheet(
-            Modifier.width(288.dp).then(if (ground != null) Modifier.clip(DrawerDefaults.shape).background(ground.brush) else Modifier),
-            drawerContainerColor = if (ground != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow, drawerContentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
-            val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-            @Composable fun Item(name: String, glyph: String, to: Panel) = MenuRow(name, panel == to, { go(to) }, { Drawing(glyph, it) })
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 20.dp)) {
-                Item("Home", "home", Panel.Home)
-                Item("All apps", "layout-grid", Panel.AllApps)
-                Text("Workspaces", Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp), quiet, style = MaterialTheme.typography.labelLarge)
-                for (workspace in model.workspaces) MenuRow(
-                    workspace.name, panel == Panel.Grid(workspace.id), { go(Panel.Grid(workspace.id)) },
-                    icon = { tint ->
-                        val tile = workspace.tile
-                        if (workspace.icon == null && tile != null) HexBadge(tile.iconKey?.let(model.icons::get), workspace.name, Color(if (tile is Tile.Link) tile.color else SLATE), 28)
-                        else Drawing(Place.of(workspace).glyph, tint)
-                    },
-                ) { tint ->
-                    IconButton({ go(Panel.NameWorkspace(workspace.id)) }, Modifier.size(40.dp)) { Icon(painterResource(R.drawable.ic_edit), "Edit ${workspace.name} workspace", Modifier.size(18.dp), tint ?: quiet) }
-                    IconButton({ onDelete(workspace) }, Modifier.size(40.dp)) { Icon(painterResource(R.drawable.ic_close), "Delete ${workspace.name} workspace", Modifier.size(18.dp), tint ?: quiet) }
-                }
-                MenuRow("New workspace", false, { go(Panel.NameWorkspace(null)) }, { Drawing("plus", it) })
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                Item("Projects", "stack-2", Panel.Projects)
-                Item("Settings", "settings", Panel.Settings)
-            }
-        }
-    }
-}
-
-@Composable
-private fun Drawing(name: String, tint: Color) { Glyphs.find(name)?.let { GlyphIcon(it, 24.dp, tint) } }
-
-/** One line of the side menu. The page you are on has a pill in the color of the buttons. [end] gets a color to use when that pill is behind it. */
-@Composable
-private fun MenuRow(name: String, selected: Boolean, onClick: () -> Unit, icon: @Composable (Color) -> Unit, end: @Composable (Color?) -> Unit = {}) {
-    val colors = MaterialTheme.colorScheme
-    val ground = if (LocalSkin.current.menu != null) colors.surface else colors.surfaceContainerLow
-    // In the same color as the menu it wouldn't show.
-    val buttons = LocalSkin.current.buttons?.takeIf { contrast(it.middle, ground) > 1.5f }
-    val pill = (buttons ?: Blend(colors.secondaryContainer)).takeIf { selected }
-    val ink = if (!selected) colors.onSurface else buttons?.ink ?: colors.onSecondaryContainer
-    Row(
-        Modifier.fillMaxWidth().clip(CircleShape).then(if (pill != null) Modifier.background(pill.brush) else Modifier).selectable(selected, role = Role.Tab, onClick = onClick).heightIn(min = 54.dp).padding(start = 16.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(28.dp), Alignment.Center) { icon(if (selected || buttons == null || contrast(buttons.middle, ground) < 2.5f) ink else readable(buttons.middle, ground, 3f)) }
-        Text(name, Modifier.weight(1f).padding(horizontal = 14.dp), ink, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-        end(buttons?.ink.takeIf { selected })
     }
 }
 

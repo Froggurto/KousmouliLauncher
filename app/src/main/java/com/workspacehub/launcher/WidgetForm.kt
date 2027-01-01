@@ -1,9 +1,11 @@
 package com.workspacehub.launcher
 
+import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import android.graphics.Bitmap
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,30 +30,37 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
-/** The kinds of widget, to pick one to add. */
+/** The kinds of widget, to pick one to add. [onPhone] gets one that another app offers. */
 @Composable
-fun WidgetList(onPick: (WidgetKind) -> Unit, onBack: () -> Unit) {
+fun WidgetList(onPick: (WidgetKind) -> Unit, onPhone: (PhoneWidget) -> Unit, onBack: () -> Unit) {
+    var phone by remember { mutableStateOf(false) }
+    val widgets = LocalPhoneWidgets.current
+    if (phone && widgets != null) return PhoneWidgetList(widgets, onPhone) { phone = false }
     androidx.activity.compose.BackHandler(onBack = onBack)
+    val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TitleRow("Add a widget", "Back", onBack)
-        LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
-            items(WidgetKind.entries) { kind ->
-                Column(Modifier.clickable(role = Role.Button) { onPick(kind) }.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
-                    Text(kind.title, style = MaterialTheme.typography.bodyLarge)
-                    Text(kind.about, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (widgets != null) item { Link(WidgetKind.Phone.title, WidgetKind.Phone.about, "layout-grid", 0xFF7A63E8, Modifier.clip(CardShape).background(colors.surfaceContainerHigh)) { phone = true } }
+            item { Text("Made for WorkspaceHub", Modifier.padding(start = 8.dp, top = 12.dp), colors.primary, style = MaterialTheme.typography.titleSmall) }
+            items(WidgetKind.entries - WidgetKind.Phone) { kind -> Link(kind.title, kind.about, kind.glyph, kind.hue, Modifier.clip(CardShape).background(colors.surfaceContainer)) { onPick(kind) } }
         }
     }
+}
+
+private val WidgetKind.glyph get() = when (this) {
+    WidgetKind.Search -> "search"; WidgetKind.Clock, WidgetKind.Analog -> "clock"; WidgetKind.Date, WidgetKind.Month -> "calendar"; WidgetKind.Weather -> "cloud"; WidgetKind.Events -> "calendar-event"
+    WidgetKind.Note -> "notes"; WidgetKind.Todo -> "clipboard-list"; WidgetKind.Countdown -> "target"; WidgetKind.Photo -> "photo"; WidgetKind.Music -> "music"; WidgetKind.Battery -> "bolt"
+    WidgetKind.Torch -> "bulb"; WidgetKind.Contact -> "user"; WidgetKind.Storage -> "database"; WidgetKind.Phone -> "layout-grid"
 }
 
 /** Sets a widget's color and whatever its kind needs. [onSave] gets a new photo when one was picked. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, onSave: (FieldItem.Widget, Bitmap?) -> Unit, onBack: () -> Unit) {
+fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, onSave: (FieldItem.Widget, Picked?) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     var widget by remember { mutableStateOf(old) }
-    var photo by remember { mutableStateOf<Bitmap?>(null) }
+    var photo by remember { mutableStateOf<Picked?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     val kind = widget.kind
     val person = remember { ContactChoice(ChatApp.named(old.data["via"]) ?: ChatApp.Call, old.data["name"].orEmpty(), old.data["to"] ?: old.data["number"].orEmpty()) }
@@ -59,8 +68,18 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
         widget = widget.copy(data = if (value == null) widget.data - key else widget.data + (key to value))
     }
 
-    FormPage(if (isNew) "Add: ${kind.title}" else "Edit: ${kind.title}", onBack) {
-        Text(kind.about, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val whole = LocalWhole.current
+    val cropper = rememberCropper(if (kind == WidgetKind.Contact) Frame.Hexagon else Frame.of(widget.shape), if (kind == WidgetKind.Contact) 640 else 1100, note = { note = it }) { photo = it }
+    /** Chooses a picture, and crops the one chosen or kept under [old]. */
+    @Composable fun PictureButtons(old: String?) {
+        SideButton(cropper.pick) { Text(if (photo != null) "Picture chosen. Change it" else if (old != null) "Change the picture" else "Choose a picture") }
+        if (photo != null || old != null) TextButton({
+            (photo?.let { (it.whole ?: it.bitmap) to (it.cut ?: Cut()) } ?: old?.let(whole))?.let { cropper.again(it.first, it.second) }
+        }) { Text("Crop it") }
+    }
+
+    FormPage(if (isNew) "Add: ${widget.name}" else "Edit: ${widget.name}", onBack) {
+        if (kind != WidgetKind.Phone) Text(kind.about, color = MaterialTheme.colorScheme.onSurfaceVariant)
         when (kind) {
             WidgetKind.Search -> Choices("Search with", SearchEngines.keys.toList(), widget.data["engine"] ?: SearchEngines.keys.first()) { set("engine", it) }
             WidgetKind.Clock -> ZoneField(widget.data["zone"]) { set("zone", it) }
@@ -76,19 +95,23 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
                 TextLine("What for", widget.data["title"]) { set("title", it) }
                 DateField(widget.data["date"]) { set("date", it) }
             }
-            WidgetKind.Photo -> {
-                val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
-                    if (uri != null) readPicture(context, uri).let { if (it != null) photo = it else note = "That picture couldn't be read." }
+            WidgetKind.Photo -> PictureButtons(widget.data["picture"])
+            WidgetKind.Contact -> {
+                ContactFields(person, installed, onPhoto = { photo = Picked(it) })
+                val faces = LocalFaces.current
+                val face = remember(photo) { photo?.let { Logo.ofPicture(it.bitmap, it.cut != null).at(IconStyle(), 256) } } ?: widget.data["face"]?.let { faces["file:$it"] }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    HexBadge(face, person.name, Color(person.app.color), 84)
+                    Column { PictureButtons(widget.data["face"]); if (face != null) TextButton({ photo = null; set("face", null) }) { Text("Use a letter instead") } }
                 }
-                SideButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) {
-                    Text(if (photo != null) "Picture chosen. Change it" else if (widget.data["picture"] != null) "Change the picture" else "Choose a picture")
-                }
+                ContactPhotoButton(person.name, person.to) { photo = Picked(it) }
             }
-            WidgetKind.Contact -> ContactFields(person, installed)
+            WidgetKind.Phone -> PhoneFields(widget, ::set)
             else -> Unit
         }
         note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (kind != WidgetKind.Photo || widget.data["picture"] == null && photo == null) ColorRow(widget.color, listOf("Its own colors" to SLATE) + Paints) { widget = widget.copy(color = it) }
+        if (kind == WidgetKind.Phone) Text("Color around it", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+        if (kind != WidgetKind.Photo || widget.data["picture"] == null && photo == null) ColorRow(widget.color, listOf((if (kind == WidgetKind.Phone) "Matches the widget" else "Its own colors") to SLATE) + Paints) { widget = widget.copy(color = it) }
         val ready = when (kind) {
             WidgetKind.Weather -> !widget.data["city"].isNullOrBlank()
             WidgetKind.Countdown -> widget.data["date"] != null
@@ -206,4 +229,37 @@ fun TaskList(saved: String?, onChange: (String) -> Unit) = Column {
         }
     }
     if (tasks.any { it.done }) TextButton({ save(tasks.filterNot { it.done }) }) { Text("Clear finished tasks") }
+}
+
+/** How another app's widget lies on its hexagons. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PhoneFields(widget: FieldItem.Widget, set: (String, String?) -> Unit) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val widgets = LocalPhoneWidgets.current
+    val activity = LocalContext.current as? android.app.Activity
+    val theme = LocalSkin.current.theme
+    @Composable fun Heading(text: String) = Text(text, color = quiet, style = MaterialTheme.typography.labelLarge)
+    Text("${widget.data["app"] ?: "The app"} draws this widget, so what it says can only be changed there.", color = quiet)
+    Heading("On its hexagons")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (fit in WidgetFit.entries) Chip(widget.fit == fit, { set("fit", fit.name) }, { Text(fit.title) }) }
+    if (widget.fit == WidgetFit.Filled) Text("The corners that stick out of the hexagons are cut off.", color = quiet, style = MaterialTheme.typography.bodyMedium)
+    val scale = widget.data["scale"]?.toFloatOrNull() ?: 1f
+    Heading("Size of its content, ${(scale * 100).roundToInt()}%")
+    Slide(scale, { set("scale", "${(it * 20).roundToInt() / 20f}") }, "Size of its content", .5f..1.5f)
+    if (widget.fit == WidgetFit.Whole) {
+        val round = widget.data["round"]?.toFloatOrNull() ?: 16f
+        Heading("Round corners")
+        Slide(round, { set("round", "${it.roundToInt()}") }, "Round corners", 0f..40f)
+    }
+    Heading("Colors")
+    val tint = widget.data["tint"]
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip(tint == null, { set("tint", null) }, { Text("Its own") })
+        Chip(tint == "theme", { set("tint", "theme") }, { Text("Your theme") })
+        Chip(tint?.toIntOrNull() != null, { set("tint", "${theme.first}") }, { Text("One color") })
+    }
+    tint?.toIntOrNull()?.let { color -> ColorChoice(color, Color(theme.first), Paints, "Widget: ") { set("tint", "${it ?: theme.first}") } }
+    val id = widget.phoneId
+    if (id != null && activity != null && widgets?.canConfigure(id) == true) SideButton({ widgets.configure(activity, id, again = true) }) { Text("The widget's own settings") }
 }

@@ -1,5 +1,7 @@
 package com.workspacehub.launcher
 
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
@@ -58,6 +60,14 @@ fun HexHome(
     onMenu: (Int) -> Unit,
     onSwipe: (way: Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** The widgets on this tab, by the hexagons of [homeCell]. */
+    widgets: Field = Field(side = 3),
+    placing: Placing? = null,
+    onSelect: (Set<Cell>) -> Unit = {},
+    onPlace: () -> Unit = {},
+    onWidget: (Cell, across: Float) -> Unit = { _, _ -> },
+    onWidgetMenu: (Cell) -> Unit = {},
+    onMiddle: () -> Unit = {},
 ) = BoxWithConstraints(modifier) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -96,10 +106,127 @@ fun HexHome(
 
     fun slotAt(finger: Offset) = plate(lean.value).slotAt(finger - middle, radius * BLOCK_HEIGHT, slots)
 
+    /** A cell's radius, which is a little more than a block's. */
+    val cell = radius * HexPlate.GAP
+    val side = if (two) 3 else 2
+    val dp = with(density) { CELL_DP.dp.toPx() }
+    fun toGrid(finger: Offset) = plate(lean.value).unproject(finger - middle) / cell
+    val shown = widgets.widgets.filter { (at, widget) -> at != placing?.from && widget.cells(at).all { it.ring < side } }
+    val covered = shown.flatMap { (at, widget) -> widget.cells(at) }.toSet()
+    val field by rememberUpdatedState(widgets)
+    val there by rememberUpdatedState(covered)
+    val area by rememberUpdatedState(placing)
+    val select by rememberUpdatedState(onSelect)
+    val useWidget by rememberUpdatedState(onWidget)
+    val widgetMenu by rememberUpdatedState(onWidgetMenu)
+    val center by rememberUpdatedState(onMiddle)
+    val hosted = LocalPhoneWidgets.current
+    val minute = currentMinute()
+
+    val lifts = List(slots) { slot ->
+        animateFloatAsState(if (target == slot) 1f else 0f, spring(.45f, Spring.StiffnessMediumLow), label = "lift")
+    }
+    // Each block rises out of the plate when it arrives.
+    val rises = List(slots) { slot -> key(slot, tiles.slots[slot]) { remember { Animatable(0f) }.also { LaunchedEffect(Unit) { kotlinx.coroutines.delay(60L + slot * 35); it.animateTo(1f, spring(.55f, 170f)) } } } }
+    val painter = rememberPainter()
+    // The outlines shift from one of the wallpaper's colors to the other down the screen.
+    val outlines = LocalSkin.current.outlines ?: MaterialTheme.colorScheme.run { Blend(primary.toArgb(), tertiary.toArgb(), 180) }
+    val spread = (radius * if (two) 8 else 5).let { Size(it, it) }
+    fun ink(at: Offset) = outlines.at(.5f + at.x / spread.width, .5f + at.y / spread.height, spread)
+    val behind = if (backdrop) MaterialTheme.colorScheme.surface.copy(alpha = .28f) else Color.Transparent
+    val skin = LocalSkin.current
+    val art = shown.associate { (at, widget) -> key(at) {
+        at to if (widget.data["picture"] != null || widget.kind == WidgetKind.Phone) null
+        else widgetArt(if (skin.widgets == null || widget.color != SLATE) widget else widget.copy(color = skin.widgets.at(.5f + at.center.x / 7, .5f + at.center.y / 7, Size(1f, 1f)).toArgb()), minute, cell * 1.1f)
+    } }
+    val grown by animateFloatAsState(if (shown.isEmpty()) 0f else 1f, spring(.55f, 170f), label = "widgets")
+    Canvas(Modifier.fillMaxSize()) {
+        val plate = plate(lean.value)
+        if (Cell(0, 0) !in covered) painter.outline(this, plate, Offset.Zero, ink(Offset.Zero).copy(alpha = if (backdrop) .5f else .16f), behind)
+        for ((at, widget) in shown.sortedBy { plate.depth(it.first.center) }) {
+            val picture = art[at] ?: widget.data["picture"]?.let { icons["file:$it"] }
+            painter.block(this, plate, at.center * cell, (grown - 1) * 1.8f, picture?.color ?: Color(groundOf(widget, hosted)), picture, joinedOutline(widget.cells(at), at), cell)
+        }
+        // Farthest first, so a nearer block covers the side of the one behind it.
+        for (slot in (0 until slots).sortedBy { plate.depth(plate.center(it)) }) {
+            if (homeCell(slot) in covered) continue
+            val at = plate.center(slot)
+            val lift = lifts[slot].value - (1 - rises[slot].value) * 1.8f
+            val tile = tiles.slots[slot]
+            if (tile != null) painter.tile(this, plate, at, lift, tile, icons, measurer) else {
+                val ink = ink(at)
+                val faint = ink.copy(alpha = if (choosing != null) (if (backdrop) .95f else .6f) else if (backdrop) .75f else .28f)
+                painter.outline(this, plate, at, lerp(faint, ink, lift.coerceIn(0f, 1f) * .4f), behind)
+            }
+        }
+        for (c in placing?.cells.orEmpty()) {
+            val shape = Path().apply { HexPlate.outline.forEachIndexed { i, p -> (middle + plate.project((c.center.x + p.x * .93f) * cell, (c.center.y + p.y * .93f) * cell, radius * BLOCK_HEIGHT)).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }; close() }
+            drawPath(shape, Color(0xFF6FB2FF).copy(alpha = .5f))
+            drawPath(shape, ink(c.center * cell), style = Stroke(1.5.dp.toPx()))
+        }
+    }
+    WidgetLayer(shown, minute, { GridView(middle, dp, cell / dp, Offset.Zero, plate(lean.value)) }, { lean.value }, { onWidget(it, .5f) }, onWidgetMenu)
+
     Box(
         Modifier.fillMaxSize().pointerInput(radius, middle, slots) {
             awaitEachGesture {
                 val down = awaitFirstDown()
+                fun cellAt(finger: Offset) = Cell.at(toGrid(finger), side)
+                val first = cellAt(down.position)
+                val shaping = area
+                if (shaping != null) {
+                    // The first hexagon touched decides whether this stroke adds to the widget's area or takes away.
+                    val adding = first !in shaping.cells
+                    var chosen = shaping.cells
+                    var at = down.position
+                    while (true) {
+                        cellAt(at)?.let { c ->
+                            if (!adding) chosen = chosen - c
+                            else if ((c !in there || field.owner(c) == shaping.from) && slotOf(c).let { it == null || current.slots[it] == null }) chosen = chosen + c
+                        }
+                        select(chosen)
+                        val change = awaitPointerEvent().changes.find { it.id == down.id } ?: break
+                        at = change.position
+                        change.consume()
+                        if (!change.pressed) break
+                    }
+                    return@awaitEachGesture
+                }
+                if (first != null && first in there) {
+                    val owner = field.owner(first)
+                    val widget = field.items[owner] as FieldItem.Widget
+                    val relay = relayTo(hosted, owner, widget, dp, ::toGrid)
+                    val list = relay?.scrolls(down.position) == true
+                    var moved = Offset.Zero
+                    var passing = false
+                    leanTo(down.position)
+                    try {
+                        while (true) {
+                            val event = try {
+                                if (moved.getDistance() > viewConfiguration.touchSlop) awaitPointerEvent()
+                                else withTimeout(maxOf(1L, viewConfiguration.longPressTimeoutMillis - (currentEvent.changes[0].uptimeMillis - down.uptimeMillis))) { awaitPointerEvent() }
+                            } catch (_: PointerEventTimeoutCancellationException) {
+                                if (waiting == null) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); widgetMenu(owner) }
+                                break
+                            }
+                            val change = event.changes.find { it.id == down.id } ?: break
+                            moved = change.position - down.position
+                            val far = moved.getDistance() > viewConfiguration.touchSlop
+                            if (list && !passing && far && Relay.mostlyDown(moved)) { passing = true; relay?.begin(down.position) }
+                            if (!change.pressed) {
+                                val box = contentBox(widget.shape)
+                                if (passing) relay?.end(change.position)
+                                else if (waiting != null) Unit
+                                else if (sideways(moved)) swipe(if (moved.x < 0) 1 else -1)
+                                else if (!far) { if (relay != null) relay.tap(down.position) else useWidget(owner, ((toGrid(down.position).x - owner.center.x - box.left) / box.width).coerceIn(0f, 1f)) }
+                                break
+                            }
+                            if (passing) relay?.move(change.position) else leanTo(change.position)
+                            change.consume()
+                        }
+                    } finally { scope.launch { lean.animateTo(Offset.Zero, spring(.28f, 190f)) } }
+                    return@awaitEachGesture
+                }
                 var last = down.position
                 var dragged = false
                 var held = false
@@ -121,6 +248,11 @@ fun HexHome(
                             if (slot != null && waiting == null) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 if (current.slots[slot] != null) menu(slot) else add(slot)
+                                break
+                            }
+                            if (first == Cell(0, 0) && waiting == null) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                center()
                                 break
                             }
                             continue
@@ -161,32 +293,6 @@ fun HexHome(
         }
     )
 
-    val lifts = List(slots) { slot ->
-        animateFloatAsState(if (target == slot) 1f else 0f, spring(.45f, Spring.StiffnessMediumLow), label = "lift")
-    }
-    // Each block rises out of the plate when it arrives.
-    val rises = List(slots) { slot -> key(slot, tiles.slots[slot]) { remember { Animatable(0f) }.also { LaunchedEffect(Unit) { kotlinx.coroutines.delay(60L + slot * 35); it.animateTo(1f, spring(.55f, 170f)) } } } }
-    val painter = rememberPainter()
-    // The outlines shift from one of the wallpaper's colors to the other down the screen.
-    val outlines = LocalSkin.current.outlines ?: MaterialTheme.colorScheme.run { Blend(primary.toArgb(), tertiary.toArgb(), 180) }
-    val spread = (radius * if (two) 8 else 5).let { Size(it, it) }
-    fun ink(at: Offset) = outlines.at(.5f + at.x / spread.width, .5f + at.y / spread.height, spread)
-    val behind = if (backdrop) MaterialTheme.colorScheme.surface.copy(alpha = .28f) else Color.Transparent
-    Canvas(Modifier.fillMaxSize()) {
-        val plate = plate(lean.value)
-        painter.outline(this, plate, Offset.Zero, ink(Offset.Zero).copy(alpha = if (backdrop) .5f else .16f), behind)
-        // Farthest first, so a nearer block covers the side of the one behind it.
-        for (slot in (0 until slots).sortedBy { plate.depth(plate.center(it)) }) {
-            val at = plate.center(slot)
-            val lift = lifts[slot].value - (1 - rises[slot].value) * 1.8f
-            val tile = tiles.slots[slot]
-            if (tile != null) painter.tile(this, plate, at, lift, tile, icons, measurer) else {
-                val ink = ink(at)
-                val faint = ink.copy(alpha = if (choosing != null) (if (backdrop) .95f else .6f) else if (backdrop) .75f else .28f)
-                painter.outline(this, plate, at, lerp(faint, ink, lift.coerceIn(0f, 1f) * .4f), behind)
-            }
-        }
-    }
 
     // The finger covers the icon while dragging, so the name shows clear of it.
     val named = target?.let { tiles.slots[it] }
@@ -204,6 +310,7 @@ fun HexHome(
     val rest = plate()
     val box = with(density) { (radius * 1.6f).toDp() }
     tiles.slots.take(slots).forEachIndexed { slot, tile ->
+        if (homeCell(slot) in covered) return@forEachIndexed
         val at = middle + rest.center(slot) - Offset(radius * .8f, radius * .8f)
         Box(
             Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }.size(box).semantics {
@@ -214,7 +321,15 @@ fun HexHome(
             }
         )
     }
+    PlacingBar(placing, Modifier.align(Alignment.BottomCenter), onCancel, onPlace)
 }
+
+/** The place of a home hexagon on a grid around the middle one: the inner six clockwise from the upper right, then the outer twelve from the top. */
+fun homeCell(slot: Int): Cell = homeCells[slot]
+/** The home hexagon at a place, or null for the middle one. */
+fun slotOf(cell: Cell): Int? = homeCells.indexOf(cell).takeIf { it >= 0 }
+
+private val homeCells = listOf(1 to -1, 1 to 0, 0 to 1, -1 to 1, -1 to 0, 0 to -1, 1 to -2, 2 to -2, 2 to -1, 2 to 0, 1 to 1, 0 to 2, -1 to 2, -2 to 2, -2 to 1, -2 to 0, -1 to -1, 0 to -2).map { Cell(it.first, it.second) }
 
 @Composable
 fun ChoosingHint(onCancel: () -> Unit) =

@@ -180,7 +180,8 @@ fun ContactForm(old: Tile.Link?, oldIcon: HexIcon?, installed: Set<String>, onSa
     val address = choice.app.address(choice.to, context::withCountryCode)
     FormPage(if (old == null) "Add a contact" else "Edit contact", onBack) {
         // The color follows the app until you choose one yourself.
-        ContactFields(choice, installed, { app -> if (ChatApp.entries.any { it.color == icon.color }) icon.color = app.color }, { icon.picture = it })
+        ContactFields(choice, installed, { app -> if (ChatApp.entries.any { it.color == icon.color }) icon.color = app.color }, { icon.take(Picked(it)) })
+        ContactPhotoButton(choice.name, choice.to) { icon.take(Picked(it)) }
         IconPicker(icon, choice.name)
         MainButton(
             { address?.let { onSave(Tile.Link(choice.name.trim(), it, icon.color, icon.file, choice.app.name, choice.to.trim()), icon.picked) } },

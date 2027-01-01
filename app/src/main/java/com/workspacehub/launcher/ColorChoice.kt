@@ -1,5 +1,8 @@
 package com.workspacehub.launcher
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.compositionLocalOf
 import android.graphics.Bitmap
 import android.graphics.Color as Rgb
 import androidx.compose.animation.AnimatedVisibility
@@ -234,11 +237,18 @@ fun IconLook(logo: Logo, style: IconStyle, onStyle: (IconStyle) -> Unit) = Colum
     if (style.fill != null && logo.canCut) Toggle("Remove its own background", "Leaves only the logo on your color. Turn this off if it takes too much away.", !style.keep, 0.dp) { onStyle(style.copy(keep = !it)) }
 
     val inside = logo.hasInner(style)
-    if (logo.canTint) {
-        var coloring by remember { mutableStateOf(style.shape != null) }
-        Toggle(if (inside) "Color the shape around the logo" else "Color the logo itself", "In one color of your choice.", coloring, 0.dp) { coloring = it; if (!it) onStyle(style.copy(shape = null)) }
-        if (coloring) ColorChoice(style.shape, logo.ground.ink, presets, "Logo: ") { onStyle(style.copy(shape = it)) }
+    var coloring by remember { mutableStateOf(style.shape != null) }
+    Heading(if (inside) "Color of the shape around the logo" else "Color of the logo itself")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val theme = LocalSkin.current.theme
+        if (!coloring && style.shape != null) coloring = true
+        Chip(!coloring && !style.brand, { coloring = false; onStyle(style.painted(null).copy(brand = false, shaded = false)) }, { Text("As it is") })
+        Chip(style.brand, { coloring = false; onStyle(style.painted(null).copy(brand = true, shaded = true)) }, { Text("Its strongest color") })
+        Chip(coloring && style.paint == theme, { coloring = true; onStyle(style.painted(theme).copy(brand = false, shaded = true)) }, { Text("Your theme's") })
+        Chip(coloring && style.paint != theme, { coloring = true; onStyle(style.painted(Blend(logo.brand)).copy(brand = false, shaded = true)) }, { Text("Pick one") })
     }
+    if (coloring) BlendChoice(style.paint, Blend(logo.ground.ink), presets, "Logo: ") { if (it == null) { coloring = false; onStyle(style.painted(null)) } else onStyle(style.painted(it)) }
+    if (coloring || style.brand) Toggle("Keep its light and dark places", "For logos with details, which would turn into one flat shape.", style.shaded, 0.dp) { onStyle(style.copy(shaded = it)) }
     if (inside) {
         Toggle("Background shows through the middle", "Joins what is inside the shape, like the three lines in Spotify's circle, with the background. Off keeps it in a color of its own.", style.joined, 0.dp) { onStyle(style.copy(joined = it)) }
         if (!style.joined) {
@@ -252,7 +262,7 @@ fun IconLook(logo: Logo, style: IconStyle, onStyle: (IconStyle) -> Unit) = Colum
 
 /** Chooses between the app's own icon and WorkspaceHub's drawings. */
 @Composable
-private fun SymbolChoice(selected: String?, onPick: (String?) -> Unit) {
+private fun SymbolChoice(selected: String?, full: Boolean, onPicture: () -> Unit, onPick: (String?) -> Unit) {
     var all by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val chosen = LocalSkin.current.switches ?: Blend(colors.primary)
@@ -260,8 +270,10 @@ private fun SymbolChoice(selected: String?, onPick: (String?) -> Unit) {
     // One from the library that isn't among the basic ones comes first.
     val extra = now?.takeIf { glyph -> Symbol.entries.none { it.glyph == glyph.name } }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Chip(selected == null, { onPick(null) }, { Text("As in Settings") })
-        Chip(selected == IconStyle.ORIGINAL, { onPick(IconStyle.ORIGINAL) }, { Text("Original") })
+        Chip(selected == null, { onPick(null) }, { Text(if (full) "As in Settings" else "As it is") })
+        if (full) Chip(selected == IconStyle.ORIGINAL, { onPick(IconStyle.ORIGINAL) }, { Text("Original") })
+        Chip(selected == IconStyle.LINES, { onPick(IconStyle.LINES) }, { Text("Line icon") })
+        Chip(selected?.startsWith("file:") == true, onPicture, { Text("A picture") })
         for ((glyph, name) in listOfNotNull(extra?.let { it to it.key }) + Symbol.entries.mapNotNull { symbol -> Glyphs.find(symbol.glyph)?.let { it to symbol.name } }) {
             val on = now == glyph
             Box(
@@ -274,16 +286,28 @@ private fun SymbolChoice(selected: String?, onPick: (String?) -> Unit) {
     if (all) GlyphPicker(now?.name, { all = false }) { onPick(it.key); all = false }
 }
 
+/** How much of a logo is drawn in lines unless it is set for one icon. */
+val LocalDetail = compositionLocalOf { .5f }
+
 /** Changes how an icon that is already in use looks. [base] is how it looks when left alone, and [others] can be given the same look. */
 @Composable
 fun IconPage(
     name: String, load: suspend (IconStyle) -> Logo?, old: IconStyle, base: IconStyle = IconStyle(), hasSymbols: Boolean = false,
+    /** Saves a picture to show instead and returns its name. Without it only the colors can be changed. */
+    savePicture: (suspend (Picked) -> String)? = null, person: Person? = null,
     others: List<AppEntry> = emptyList(), onCopy: (IconStyle, Set<String>) -> Unit = { _, _ -> }, onSave: (IconStyle) -> Unit, onBack: () -> Unit,
 ) {
     var style by remember { mutableStateOf(old) }
     var missing by remember { mutableStateOf(false) }
     var copying by remember { mutableStateOf(false) }
-    val logo by produceState<Logo?>(null, style.symbol) { value = load(style); missing = value == null }
+    // Lines are drawn to suit the background, so they change along with it.
+    val drawn = if (style.symbol == IconStyle.LINES || style.symbol == null) Triple(style.detail, style.fill, style.second) else null
+    val logo by produceState<Logo?>(null, style.symbol, drawn) { if (value != null && drawn != null) kotlinx.coroutines.delay(60); value = load(style); missing = value == null }
+    val scope = rememberCoroutineScope()
+    val whole = LocalWhole.current
+    var note by remember { mutableStateOf<String?>(null) }
+    fun show(picked: Picked) { scope.launch { savePicture?.invoke(picked)?.let { style = style.copy(symbol = it, zoom = 1f) } } }
+    val cropper = rememberCropper(Frame.Hexagon, note = { note = it }, onPicked = ::show)
     FormPage("Icon for $name", onBack) {
         val shown = logo
         if (shown == null) Text(if (missing) "That icon couldn't be read." else "Reading the icon…", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -291,7 +315,20 @@ fun IconPage(
             val icon = remember(shown, style) { shown.at(style, 360) }
             val painter = rememberPainter()
             Canvas(Modifier.fillMaxWidth().height(210.dp)) { painter.block(this, HexPlate(84.dp.toPx()), Offset.Zero, 0f, icon.color, icon) }
-            if (hasSymbols) SymbolChoice(style.symbol) { style = style.copy(symbol = it) }
+            if (savePicture != null) {
+                SymbolChoice(style.symbol, hasSymbols, cropper.pick) { style = style.copy(symbol = it) }
+                style.symbol?.takeIf { it.startsWith("file:") }?.removePrefix("file:")?.let { file ->
+                    Row { TextButton(cropper.pick) { Text("Another picture") }; TextButton({ whole(file)?.let { cropper.again(it.first, it.second) } }) { Text("Crop it") } }
+                }
+                if (person != null) ContactPhotoButton(person.name, person.to) { show(Picked(it)) }
+                note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+            if (style.symbol == IconStyle.LINES) {
+                val detail = style.detail ?: LocalDetail.current
+                Text("Detail, ${(detail * 100).roundToInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                Slide(detail, { style = style.copy(detail = (it * 20).roundToInt() / 20f) }, "Detail", 0f..1f)
+                Text("Less detail keeps only the large shapes. Lines or filled, and how thick, is the same for all icons, in Settings.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
             IconLook(shown, style) { style = it }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MainButton({ onSave(style) }) { Text("Save") }

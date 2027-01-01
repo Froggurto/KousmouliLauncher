@@ -120,7 +120,7 @@ private class Painting(private val to: DrawScope, private val scene: Scene, priv
             WidgetKind.Storage -> cubes()
             WidgetKind.Torch -> beam()
             WidgetKind.Contact -> waves()
-            WidgetKind.Photo -> wash(lerp(hue, Color.White, .1f), hue)
+            WidgetKind.Photo, WidgetKind.Phone -> wash(lerp(hue, Color.White, .1f), hue)
         }
         // A soft shadow behind the words, so they read over any part of the picture.
         if (scene.kind != WidgetKind.Note && scene.kind != WidgetKind.Torch && scene.kind != WidgetKind.Photo) {

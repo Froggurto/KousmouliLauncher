@@ -2,9 +2,6 @@ package com.workspacehub.launcher
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -34,7 +31,13 @@ class IconChoice(color: Int, private val oldFile: String?, private val oldIcon: 
     var style by mutableStateOf(IconStyle())
     /** One from the library instead, by its key. */
     var glyph by mutableStateOf(oldFile?.takeIf { it.startsWith("@") })
-    val picked get() = picture?.let { Picked(it, style) }
+    /** The picture it was cropped from, and how. */
+    var whole: Bitmap? = null
+    var cut by mutableStateOf<Cut?>(null)
+    val picked get() = picture?.let { Picked(it, style, whole, cut) }
+    val oldName get() = oldFile?.takeIf { keepsOld && !it.startsWith("@") }
+
+    fun take(from: Picked) { picture = from.bitmap; whole = from.whole; cut = from.cut; glyph = null; style = IconStyle() }
     var keepsOld by mutableStateOf(oldFile != null && !oldFile.startsWith("@"))
     var busy by mutableStateOf(false)
 
@@ -66,13 +69,12 @@ fun IconPicker(choice: IconChoice, letter: String, offersSite: Boolean = false, 
         scope.launch {
             val found = withContext(Dispatchers.IO) { read() }
             choice.busy = false
-            if (found != null) { choice.picture = found; choice.glyph = null; choice.style = IconStyle() } else note = failed
+            if (found != null) choice.take(Picked(found)) else note = failed
         }
     }
-    val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
-        if (uri != null) load("That picture couldn't be read.") { readPicture(context, uri) }
-    }
-    val logo = remember(choice.picture) { choice.picture?.let(Logo::ofPicture) }
+    val cropper = rememberCropper(Frame.Hexagon, note = { note = it }) { choice.take(it) }
+    val whole = LocalWhole.current
+    val logo = remember(choice.picture) { choice.picture?.let { Logo.ofPicture(it, choice.cut != null) } }
     val icon = remember(logo, choice.style) { logo?.at(choice.style, 256) } ?: choice.old
 
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -82,7 +84,11 @@ fun IconPicker(choice: IconChoice, letter: String, offersSite: Boolean = false, 
             if (offersSite) TextButton({ site?.let { load("No icon found on that site.") { fetchSiteIcon(it) } } }, enabled = site != null && !choice.busy) {
                 Text(if (choice.busy) "Looking…" else "Use the site's icon")
             }
-            TextButton({ picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, enabled = !choice.busy) { Text("Choose a picture") }
+            TextButton(cropper.pick, enabled = !choice.busy) { Text("Choose a picture") }
+            if (choice.picture != null || choice.oldName != null) TextButton({
+                val from = choice.picture?.let { (choice.whole ?: it) to (choice.cut ?: Cut()) } ?: choice.oldName?.let(whole)
+                if (from != null) cropper.again(from.first, from.second) else note = "That picture couldn't be read."
+            }) { Text("Crop it") }
             TextButton({ picking = true }, enabled = !choice.busy) { Text("Choose an icon") }
             if (icon != null || choice.glyph != null) TextButton({ choice.picture = null; choice.glyph = null; choice.keepsOld = false }) { Text("Use a letter instead") }
         }

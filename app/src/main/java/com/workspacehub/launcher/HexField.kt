@@ -147,6 +147,7 @@ fun HexField(
     val add by rememberUpdatedState(onAdd)
     val select by rememberUpdatedState(onSelect)
     val useWidget by rememberUpdatedState(onWidget)
+    val hosted = LocalPhoneWidgets.current
     val minute = currentMinute()
     val stroke by rememberUpdatedState(onStroke)
     val strokeEnd by rememberUpdatedState(onStrokeEnd)
@@ -174,125 +175,6 @@ fun HexField(
 
     fun use(on: Field, at: Offset): Field = Cell.at(at, on.side)?.let { on.paint(it, if (tool == Tool.Brush) color else null) } ?: on
 
-    Box(
-        Modifier.fillMaxSize().testTag("grid").pointerInput(unit, middle) {
-            awaitEachGesture {
-                val down = awaitFirstDown()
-                glide?.cancel()
-                val shaping = area
-                val drawing = brushOn || shaping != null
-                val before = now
-                var drawn = before
-                var at = toGrid(down.position)
-                // The first hexagon touched decides whether this stroke adds to a widget's area or takes away.
-                val adding = Cell.at(at, before.side)?.let { it in shaping?.cells.orEmpty() } != true
-                var chosen = shaping?.cells.orEmpty()
-                fun draw(point: Offset) {
-                    if (shaping == null) drawn = use(drawn, point)
-                    else Cell.at(point, before.side)?.let { if (!adding) chosen = chosen - it else if (!before.solid(it) || before.owner(it) == shaping.from) chosen = chosen + it }
-                }
-                fun show() = if (shaping == null) stroke(drawn) else select(chosen)
-                var moved = false
-                var held = false
-                var two = false
-                val speed = VelocityTracker()
-                val start = Cell.at(at, before.side)
-                if (drawing) {
-                    draw(at)
-                    show()
-                } else {
-                    if (solid(start) || waiting != null) pressed = start?.let(now::owner) else holding = start
-                    leanTo(down.position)
-                }
-                try {
-                    while (true) {
-                        val event = try {
-                            if (drawing || moved || held || two) awaitPointerEvent()
-                            else {
-                                val waited = currentEvent.changes[0].uptimeMillis - down.uptimeMillis
-                                withTimeout(maxOf(1L, viewConfiguration.longPressTimeoutMillis - waited)) { awaitPointerEvent() }
-                            }
-                        } catch (_: PointerEventTimeoutCancellationException) {
-                            held = true
-                            if (start != null && waiting == null) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                if (solid(start)) menu(now.owner(start)) else add(start)
-                                break
-                            }
-                            continue
-                        }
-                        val fingers = event.changes.filter { it.pressed }
-                        if (fingers.size > 1) {
-                            if (!two && drawing) {
-                                // A second finger means moving, so take back what the first one painted.
-                                drawn = before
-                                chosen = shaping?.cells.orEmpty()
-                                show()
-                            }
-                            two = true
-                            pressed = null
-                            holding = null
-                            val centroid = event.calculateCentroid(useCurrent = false) - middle
-                            val old = view.zoom
-                            view.zoom = (old * event.calculateZoom()).coerceIn(minZoom, maxZoom)
-                            moveTo(centroid + (view.pan - centroid) * (view.zoom / old) + event.calculatePan())
-                            event.changes.forEach { it.consume() }
-                            continue
-                        }
-                        val change = event.changes.find { it.id == down.id }
-                        if (fingers.isEmpty()) {
-                            val quick = !moved && !two && !drawing
-                            if (quick && start != null) {
-                                val owner = now.owner(start)
-                                if (waiting != null) pick(start) else when (val item = now.items[owner]) {
-                                    is FieldItem.Holds -> if (!held) open(item.tile)
-                                    is FieldItem.Widget -> if (!held) {
-                                        val box = contentBox(item.shape)
-                                        useWidget(owner, ((toGrid(down.position).x - owner.center.x - box.left) / box.width).coerceIn(0f, 1f))
-                                    }
-                                    else -> Unit
-                                }
-                            }
-                            if (moved && !two && !drawing) {
-                                val velocity = speed.calculateVelocity()
-                                glide = scope.launch {
-                                    AnimationState(Offset.VectorConverter, view.pan, Offset(velocity.x, velocity.y))
-                                        .animateDecay(exponentialDecay(1.6f)) { moveTo(value) }
-                                }
-                            }
-                            break
-                        }
-                        // After a pinch, the finger left behind does nothing until it lifts.
-                        if (two || change == null) continue
-                        if (drawing) {
-                            val next = toGrid(change.position)
-                            // Fill in between, so a fast stroke leaves no gaps.
-                            val steps = ((next - at).getDistance() / .2f).toInt() + 1
-                            for (i in 1..steps) draw(at + (next - at) * (i / steps.toFloat()))
-                            at = next
-                            show()
-                        } else {
-                            speed.addPosition(change.uptimeMillis, change.position)
-                            if (!moved && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                moved = true
-                                pressed = null
-                                holding = null
-                            }
-                            if (moved) moveTo(view.pan + change.position - change.previousPosition)
-                            leanTo(change.position)
-                        }
-                        change.consume()
-                    }
-                } finally {
-                    pressed = null
-                    holding = null
-                    if (brushOn && shaping == null && drawing) strokeEnd(before)
-                    scope.launch { lean.animateTo(Offset.Zero, spring(.35f, 160f)) }
-                }
-            }
-        }
-    )
-
     val painter = rememberPainter()
     val skin = LocalSkin.current
     val outlines = skin.outlines ?: MaterialTheme.colorScheme.run { Blend(primary.toArgb(), tertiary.toArgb()) }
@@ -309,7 +191,7 @@ fun HexField(
     // Widgets without a color of their own take the theme's, a gradient spreading over the whole grid.
     fun tinted(cell: Cell, widget: FieldItem.Widget) = if (skin.widgets == null || widget.color != SLATE) widget else
         (field.side * 3.6f).let { across -> widget.copy(color = skin.widgets.at(.5f + cell.center.x / across, .5f + cell.center.y / across, androidx.compose.ui.geometry.Size(1f, 1f)).toArgb()) }
-    val art = field.widgets.associate { (cell, widget) -> key(cell) { cell to if (widget.data["picture"] != null) null else widgetArt(tinted(cell, widget), minute, unit * 1.3f) } }
+    val art = field.widgets.associate { (cell, widget) -> key(cell) { cell to if (widget.data["picture"] != null || widget.kind == WidgetKind.Phone) null else widgetArt(tinted(cell, widget), minute, unit * 1.3f) } }
     Canvas(Modifier.fillMaxSize()) {
         val plate = plate()
         val scale = unit * view.zoom
@@ -360,7 +242,7 @@ fun HexField(
             if (item is FieldItem.Widget && item.cells(cell).any { visible(place(it.center)) }) {
                 if (cell == placing?.from) continue
                 val picture = art[cell] ?: item.data["picture"]?.let { icons["file:$it"] }
-                painter.block(this, plate, at, lift, picture?.color ?: Color(item.color), picture, joinedOutline(item.cells(cell), cell), scale)
+                painter.block(this, plate, at, lift, picture?.color ?: Color(groundOf(item, hosted)), picture, joinedOutline(item.cells(cell), cell), scale)
             }
         }
         for (cell in placing?.cells.orEmpty()) flat(cell).let {
@@ -369,29 +251,143 @@ fun HexField(
         }
     }
 
-    // What the widgets say, laid over their blocks and leaning with them.
-    for ((cell, widget) in field.widgets) if (cell != placing?.from) key(cell) {
-        val box = contentBox(widget.shape)
-        val middleOf = cell.center + box.center
-        WidgetContent(
-            widget, minute, box.width * 40, box.height * 40,
-            Modifier.graphicsLayer {
-                val at = plate().project(middleOf.x * unit * view.zoom + view.pan.x, middleOf.y * unit * view.zoom + view.pan.y, unit * view.zoom / HexPlate.GAP * BLOCK_HEIGHT)
-                translationX = middle.x + at.x - size.width / 2
-                translationY = middle.y + at.y - size.height / 2
-                scaleX = view.zoom
-                scaleY = view.zoom
-                rotationY = lean.value.x * 17
-                rotationX = -lean.value.y * 17
-            }.requiredSize((box.width * 40).dp, (box.height * 40).dp)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = widget.kind.title
-                    role = Role.Button
-                    onClick { if (choosing != null) onChoose(cell) else onWidget(cell, .5f); true }
-                    onLongClick("Options") { onMenu(cell); true }
-                },
-        )
-    }
+    WidgetLayer(
+        field.widgets.filter { it.first != placing?.from }, minute, { GridView(middle, unit, view.zoom, view.pan, plate()) }, { lean.value },
+        onPress = { if (choosing != null) onChoose(it) else onWidget(it, .5f) }, onMenu = onMenu,
+    )
+
+    Box(
+        Modifier.fillMaxSize().testTag("grid").pointerInput(unit, middle) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                glide?.cancel()
+                val shaping = area
+                val drawing = brushOn || shaping != null
+                val before = now
+                var drawn = before
+                var at = toGrid(down.position)
+                // The first hexagon touched decides whether this stroke adds to a widget's area or takes away.
+                val adding = Cell.at(at, before.side)?.let { it in shaping?.cells.orEmpty() } != true
+                var chosen = shaping?.cells.orEmpty()
+                fun draw(point: Offset) {
+                    if (shaping == null) drawn = use(drawn, point)
+                    else Cell.at(point, before.side)?.let { if (!adding) chosen = chosen - it else if (!before.solid(it) || before.owner(it) == shaping.from) chosen = chosen + it }
+                }
+                fun show() = if (shaping == null) stroke(drawn) else select(chosen)
+                var moved = false
+                var held = false
+                var two = false
+                // A list in another app's widget scrolls by itself.
+                val relay = (now.items[Cell.at(at, before.side)?.let(now::owner)] as? FieldItem.Widget)?.takeIf { !drawing && waiting == null }?.let { relayTo(hosted, now.owner(Cell.at(at, before.side)!!), it, unit, ::toGrid) }
+                val list = relay?.scrolls(down.position) == true
+                var passing = false
+                val speed = VelocityTracker()
+                val start = Cell.at(at, before.side)
+                if (drawing) {
+                    draw(at)
+                    show()
+                } else {
+                    if (solid(start) || waiting != null) pressed = start?.let(now::owner) else holding = start
+                    leanTo(down.position)
+                }
+                try {
+                    while (true) {
+                        val event = try {
+                            if (drawing || moved || held || two) awaitPointerEvent()
+                            else {
+                                val waited = currentEvent.changes[0].uptimeMillis - down.uptimeMillis
+                                withTimeout(maxOf(1L, viewConfiguration.longPressTimeoutMillis - waited)) { awaitPointerEvent() }
+                            }
+                        } catch (_: PointerEventTimeoutCancellationException) {
+                            held = true
+                            if (start != null && waiting == null) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (solid(start)) menu(now.owner(start)) else add(start)
+                                break
+                            }
+                            continue
+                        }
+                        val fingers = event.changes.filter { it.pressed }
+                        if (fingers.size > 1) {
+                            if (passing) { relay?.cancel(down.position); passing = false }
+                            if (!two && drawing) {
+                                // A second finger means moving, so take back what the first one painted.
+                                drawn = before
+                                chosen = shaping?.cells.orEmpty()
+                                show()
+                            }
+                            two = true
+                            pressed = null
+                            holding = null
+                            val centroid = event.calculateCentroid(useCurrent = false) - middle
+                            val old = view.zoom
+                            view.zoom = (old * event.calculateZoom()).coerceIn(minZoom, maxZoom)
+                            moveTo(centroid + (view.pan - centroid) * (view.zoom / old) + event.calculatePan())
+                            event.changes.forEach { it.consume() }
+                            continue
+                        }
+                        val change = event.changes.find { it.id == down.id }
+                        if (fingers.isEmpty()) {
+                            val quick = !moved && !two && !drawing
+                            if (passing) relay?.end(event.changes.find { it.id == down.id }?.position ?: down.position)
+                            if (quick && !held && relay != null) relay.tap(down.position)
+                            else if (quick && start != null) {
+                                val owner = now.owner(start)
+                                if (waiting != null) pick(start) else when (val item = now.items[owner]) {
+                                    is FieldItem.Holds -> if (!held) open(item.tile)
+                                    is FieldItem.Widget -> if (!held) {
+                                        val box = contentBox(item.shape)
+                                        useWidget(owner, ((toGrid(down.position).x - owner.center.x - box.left) / box.width).coerceIn(0f, 1f))
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                            if (moved && !two && !drawing && !passing) {
+                                val velocity = speed.calculateVelocity()
+                                glide = scope.launch {
+                                    AnimationState(Offset.VectorConverter, view.pan, Offset(velocity.x, velocity.y))
+                                        .animateDecay(exponentialDecay(1.6f)) { moveTo(value) }
+                                }
+                            }
+                            break
+                        }
+                        // After a pinch, the finger left behind does nothing until it lifts.
+                        if (two || change == null) continue
+                        if (list && !passing && !moved && (change.position - down.position).let { it.getDistance() > viewConfiguration.touchSlop && Relay.mostlyDown(it) }) {
+                            passing = true
+                            moved = true
+                            pressed = null
+                            relay?.begin(down.position)
+                        }
+                        if (passing) relay?.move(change.position)
+                        else if (drawing) {
+                            val next = toGrid(change.position)
+                            // Fill in between, so a fast stroke leaves no gaps.
+                            val steps = ((next - at).getDistance() / .2f).toInt() + 1
+                            for (i in 1..steps) draw(at + (next - at) * (i / steps.toFloat()))
+                            at = next
+                            show()
+                        } else {
+                            speed.addPosition(change.uptimeMillis, change.position)
+                            if (!moved && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                moved = true
+                                pressed = null
+                                holding = null
+                            }
+                            if (moved) moveTo(view.pan + change.position - change.previousPosition)
+                            leanTo(change.position)
+                        }
+                        change.consume()
+                    }
+                } finally {
+                    pressed = null
+                    holding = null
+                    if (brushOn && shaping == null && drawing) strokeEnd(before)
+                    scope.launch { lean.animateTo(Offset.Zero, spring(.35f, 160f)) }
+                }
+            }
+        }
+    )
 
     // Invisible, for screen readers: the drawing itself means nothing to them.
     val named = if (choosing != null) Cell.all(field.side).filter { field.owner(it) == it && field.items[it] !is FieldItem.Widget } else field.tiles.map { it.first }
@@ -436,20 +432,11 @@ fun HexField(
             Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { ColorRow(color) { color = it; tool = Tool.Brush } }
         }
     } }
-    RisingBar(placing, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) { shown -> Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.navigationBarsPadding()) {
-            HorizontalDivider()
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Drag over the hexagons it should cover")
-                    Text("${shown.cells.size} chosen. Start on a chosen one to take away.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                }
-                TextButton(onCancel) { Text("Cancel") }
-                MainButton(onPlace, enabled = shown.cells.isNotEmpty()) { Text("Done") }
-            }
-        }
-    } }
+    PlacingBar(placing, Modifier.align(Alignment.BottomCenter), onCancel, onPlace)
 }
+
+/** The color of a widget's block: for another app's, the one it has along its own sides unless you chose one. */
+fun groundOf(widget: FieldItem.Widget, hosted: PhoneWidgets?): Int = if (widget.kind == WidgetKind.Phone && widget.color == SLATE) widget.phoneId?.let { hosted?.edges?.get(it) } ?: SLATE else widget.color
 
 @Composable
 fun ColorRow(selected: Int, paints: List<Pair<String, Int>> = Paints, onPick: (Int) -> Unit) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {

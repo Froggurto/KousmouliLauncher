@@ -39,7 +39,7 @@ fun Modifier.clipHex() = clip(HexShape)
 
 /** Every installed app with a search box. [onLink] adds rows for a website or a Claude artifact, and [onWidget] one for widgets. */
 @Composable
-fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, onLink: ((Tile.Link, Picked?) -> Unit)?, onWidget: ((WidgetKind) -> Unit)? = null,
+fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, onLink: ((Tile.Link, Picked?) -> Unit)?, onWidget: ((WidgetKind) -> Unit)? = null, onPhoneWidget: (PhoneWidget) -> Unit = {}, onlyWidgets: Boolean = false,
     installed: Set<String> = emptySet(), projects: List<Tile.Link> = emptyList(), icons: Map<String, HexIcon> = emptyMap(), workspaces: List<Workspace> = emptyList(), onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var linking by remember { mutableStateOf<Boolean?>(null) } // True for an artifact, false for a website.
@@ -48,7 +48,7 @@ fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, on
     LaunchedEffect(query) { list.scrollToItem(0) }
 
     var widgets by remember { mutableStateOf(false) }
-    if (widgets && onWidget != null) return WidgetList(onWidget) { widgets = false }
+    if ((widgets || onlyWidgets) && onWidget != null) return WidgetList(onWidget, onPhoneWidget) { if (onlyWidgets) onClose() else widgets = false }
     var person by remember { mutableStateOf(false) }
     if (person && onLink != null) return ContactForm(null, null, installed, onLink) { person = false }
     var project by remember { mutableStateOf(false) }

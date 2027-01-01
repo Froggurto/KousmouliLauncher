@@ -1,5 +1,11 @@
 package com.workspacehub.launcher
 
+import androidx.compose.runtime.CompositionLocalProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
+import androidx.core.content.IntentCompat
 import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -44,6 +50,7 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         super.onCreate(savedInstanceState)
+        receive(intent)
         setContent {
             val look = model.look
             LaunchedEffect(look.backdrop) { apply(look) }
@@ -65,8 +72,42 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { withFrameNanos { }; Watchdog.pulse.page = SystemClock.uptimeMillis(); delay(1_000) } }
             }
-            LauncherTheme(scheme, look.shine, skin, model.swatches) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
+            LauncherTheme(scheme, look.shine, skin, model.swatches) {
+                CompositionLocalProvider(LocalPhoneWidgets provides model.widgets, LocalWhole provides model::wholeOf, LocalFaces provides model.icons) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
+            }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.widgets.listen(true)
+    }
+
+    override fun onDestroy() {
+        model.widgets.forget(this)
+        super.onDestroy()
+    }
+
+    /** What to do once a widget's own settings close, with whether you saved them. */
+    var onSetUp: ((Boolean) -> Unit)? = null
+
+    // Android opens these settings itself and only answers here.
+    @Deprecated("") override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(request, result, data)
+        if (request == PhoneWidgets.SETTING_UP) { onSetUp?.invoke(result == RESULT_OK); onSetUp = null }
+    }
+
+    /** Takes a picture that was shared with WorkspaceHub. */
+    private fun receive(intent: Intent?): Boolean {
+        if (intent?.action != Intent.ACTION_SEND) return false
+        val at = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        // Once is enough, also when the screen is set up again.
+        intent.action = Intent.ACTION_MAIN
+        lifecycleScope.launch {
+            val picture = at?.let { withContext(Dispatchers.IO) { readPicture(this@MainActivity, it, 1440) } }
+            if (picture != null) model.receive(picture) else toast("That picture couldn't be read.")
+        }
+        return true
     }
 
     private fun apply(look: Look) {
@@ -94,6 +135,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        model.widgets.listen(false)
         wasAway = true
     }
 
@@ -103,6 +145,7 @@ class MainActivity : ComponentActivity() {
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (receive(intent)) return
         model.home(wasAway)
     }
 

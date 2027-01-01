@@ -84,9 +84,9 @@ class InstalledApps(private val context: Context) {
             .sortedWith { a, b -> collator.compare(a.second.label, b.second.label) }
         emit(found.map { it.second })
         val size = (LIST_ICON_DP * density).toInt()
-        emit(found.map { (info, app) -> app.copy(icon = runCatching {
+        emit(found.parallelStream().map { (info, app) -> app.copy(icon = runCatching {
             dress(app.key) { Logo.of(info.getIcon(DisplayMetrics.DENSITY_XXHIGH), size) }?.let { (logo, style) -> logo.at(style, size, flows(app.key)).also { it.shade } }
-        }.getOrNull()) })
+        }.getOrNull()) }.collect(java.util.stream.Collectors.toList()))
     }
 
     @Suppress("DEPRECATION") // Older games only set this flag.

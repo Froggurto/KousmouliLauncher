@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -52,6 +53,9 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+
+/** Pictures of people for contact widgets, by what they are stored under. */
+val LocalFaces = staticCompositionLocalOf<Map<String, HexIcon>> { emptyMap() }
 
 /** One line that never wraps. */
 @Composable
@@ -131,6 +135,7 @@ private fun Face(widget: FieldItem.Widget, now: LocalDateTime, room: Room) = whe
             if (!widget.data["title"].isNullOrBlank()) Line(widget.data["title"]!!, 12f, faint = true)
         }
     }
+    WidgetKind.Phone -> Unit
     WidgetKind.Photo -> if (widget.data["picture"] == null) Line("Pick a photo", 14f) else Unit
     WidgetKind.Music -> MusicFace(room)
     WidgetKind.Battery -> batteryCharge()?.let { charge ->
@@ -143,8 +148,10 @@ private fun Face(widget: FieldItem.Widget, now: LocalDateTime, room: Room) = whe
     WidgetKind.Contact -> {
         val name = widget.data["name"] ?: "Pick someone"
         Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Box(Modifier.size((room.height * .8f).coerceIn(28f, 72f).dp).background(Color.White.copy(alpha = .24f), HexShape), Alignment.Center) {
-                if (widget.data["name"] == null) Icon(painterResource(R.drawable.ic_call), null, Modifier.size(18.dp)) else Line(name.take(1).uppercase(), 18f, weight = FontWeight.SemiBold)
+            val face = widget.data["face"]?.let { LocalFaces.current["file:$it"] }
+            Box(Modifier.size((room.height * .9f).coerceIn(30f, 96f).dp).background(Color.White.copy(alpha = .24f), HexShape), Alignment.Center) {
+                if (face != null) androidx.compose.foundation.Image(remember(face) { face.bitmap.asImageBitmap() }, null, Modifier.fillMaxSize().clipHex(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                else if (widget.data["name"] == null) Icon(painterResource(R.drawable.ic_call), null, Modifier.size(18.dp)) else Line(name.take(1).uppercase(), 18f, weight = FontWeight.SemiBold)
             }
             if (room.width > 100) Column {
                 Line(name, 16f, weight = FontWeight.Medium)

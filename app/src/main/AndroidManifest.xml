@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Asked for the first time you confirm a call to a contact. Without it, the dialer opens instead. -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- Asked for only when you press a button to use someone's contact picture. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- Lets us see every app that has a launcher icon, without the broad QUERY_ALL_PACKAGES. -->
@@ -14,6 +16,10 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- And every widget that apps offer. -->
+        <intent>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
         </intent>
     </queries>
 
@@ -39,6 +45,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Takes a picture shared from another app, for a contact, icon or background. -->
+            <intent-filter android:label="@string/use_picture">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
         <!-- Offers a way out of a freeze, from a process that isn't frozen. -->

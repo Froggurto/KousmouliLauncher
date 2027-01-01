@@ -1,8 +1,12 @@
 package com.workspacehub.launcher
 
+import androidx.compose.ui.graphics.Color
 import android.content.SharedPreferences
 
 enum class Backdrop(val title: String) { Black("Black"), Phone("Phone's wallpaper"), Picture("Picture") }
+
+/** What color the logos of apps get. */
+enum class LogoPaint(val title: String) { Own("As they are"), Brand("Each app's own color"), Theme("Your theme"), Chosen("A color you pick") }
 
 /** The choices in Settings about how the launcher looks. */
 data class Look(
@@ -43,6 +47,12 @@ data class Look(
     /** How WorkspaceHub's own icons are drawn, and how thick their lines are. */
     val draw: SymbolDraw = SymbolDraw.Line,
     val line: Float = 2f,
+    /** Whether app logos are turned into lines, for which apps, or null for all, and how much of each is drawn. */
+    val lines: Boolean = false, val linesOnly: Set<String>? = null, val detail: Float = .5f,
+    /** The color of app logos, the one you picked, whether they keep their shading, and for which apps, or null for all. */
+    val logos: LogoPaint = LogoPaint.Own, val logoBlend: Blend? = null, val shaded: Boolean = true, val logosOnly: Set<String>? = null,
+    /** Whether the side menu shows hexagons instead of a list, and which of its parts are folded. */
+    val menuGrid: Boolean = false, val folded: Set<String> = emptySet(),
 ) {
     fun fill(area: Area) = areas[area] ?: Fill()
 
@@ -53,6 +63,9 @@ data class Look(
         .putBoolean("look.autoWorkspace", autoWorkspace).putBoolean("look.watch", watch)
         .putString("look.theme", theme?.toString()).putFloat("look.vibrancy", vibrancy).putBoolean("look.flow", flow).putStringSet("look.appsOnly", appsOnly)
         .putString("look.font", font).putFloat("look.textSize", textSize).putString("look.draw", draw.name).putFloat("look.line", line)
+        .putBoolean("look.lines", lines).putStringSet("look.linesOnly", linesOnly).putFloat("look.detail", detail)
+        .putString("look.logos", logos.name).putString("look.logoBlend", logoBlend?.toString()).putBoolean("look.shaded", shaded).putStringSet("look.logosOnly", logosOnly)
+        .putBoolean("look.menuGrid", menuGrid).putStringSet("look.folded", folded)
         .apply { for (area in Area.entries) putString("look.area.$area", areas[area]?.toString()) }.apply()
 
     companion object {
@@ -67,7 +80,20 @@ data class Look(
                 prefs.getFloat("look.vibrancy", base.vibrancy), Area.entries.mapNotNull { area -> prefs.getString("look.area.$area", null)?.let { area to Fill.read(it) } }.toMap(),
                 prefs.getBoolean("look.flow", base.flow), prefs.getStringSet("look.appsOnly", null)?.toSet(), prefs.getString("look.font", null), prefs.getFloat("look.textSize", base.textSize),
                 SymbolDraw.entries.find { it.name == prefs.getString("look.draw", null) } ?: base.draw, prefs.getFloat("look.line", base.line),
+                prefs.getBoolean("look.lines", base.lines), prefs.getStringSet("look.linesOnly", null)?.toSet(), prefs.getFloat("look.detail", base.detail),
+                LogoPaint.entries.find { it.name == prefs.getString("look.logos", null) } ?: base.logos, Blend.read(prefs.getString("look.logoBlend", null)), prefs.getBoolean("look.shaded", base.shaded), prefs.getStringSet("look.logosOnly", null)?.toSet(),
+                prefs.getBoolean("look.menuGrid", base.menuGrid), prefs.getStringSet("look.folded", null)?.toSet().orEmpty(),
             )
         }
     }
+}
+
+/** Ready-made looks for the icons of apps. */
+enum class IconMix(val title: String, val apply: (Look) -> Look) {
+    Original("Original", { it.copy(lines = false, logos = LogoPaint.Own, shaded = true, areas = it.areas - Area.Apps) }),
+    Lines("Line icons", { it.copy(lines = true, linesOnly = null, logos = LogoPaint.Own, shaded = true, areas = it.areas - Area.Apps) }),
+    ThemeLines("Line icons in your theme", { it.copy(lines = true, linesOnly = null, logos = LogoPaint.Own, shaded = true, appsOnly = null, areas = it.areas + (Area.Apps to Fill(From.Theme))) }),
+    Neon("Glowing lines on black", { it.copy(lines = true, linesOnly = null, logos = LogoPaint.Brand, logosOnly = null, shaded = true, appsOnly = null, areas = it.areas + (Area.Apps to Fill(From.Own, Blend(Color.Black)))) }),
+    Brand("Own colors on black", { it.copy(lines = false, logos = LogoPaint.Brand, logosOnly = null, shaded = true, appsOnly = null, areas = it.areas + (Area.Apps to Fill(From.Own, Blend(Color.Black)))) }),
+    Mono("Your theme on black", { it.copy(lines = false, logos = LogoPaint.Theme, logosOnly = null, shaded = true, appsOnly = null, areas = it.areas + (Area.Apps to Fill(From.Own, Blend(Color.Black)))) }),
 }

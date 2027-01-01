@@ -142,6 +142,17 @@ data class Field(val items: Map<Cell, FieldItem> = emptyMap(), val side: Int = F
             ?.let { at -> shape.map { at + it }.toSet() }
     }
 
+    /** Up to [count] free hexagons in one piece, starting at [from]: the nearest thing when no gap has the right shape. */
+    fun roomAt(from: Cell, count: Int): Set<Cell> {
+        val found = linkedSetOf<Cell>()
+        val queue = ArrayDeque(listOf(from))
+        while (queue.isNotEmpty() && found.size < count) {
+            val cell = queue.removeFirst()
+            if (cell.ring < side && !solid(cell) && found.add(cell)) queue += (0 until 6).map(cell::neighbor)
+        }
+        return found
+    }
+
     /** Moves what is at [a] to [b]. Single hexagons trade places; widgets go to the nearest gap. */
     fun swap(a: Cell, b: Cell): Field {
         val from = owner(a)

@@ -35,7 +35,8 @@ enum class WidgetKind(val title: String, val about: String, val width: Int, val 
     Battery("Battery", "Fills up hexagon by hexagon", 2, false, 0xFF2FA866),
     Torch("Flashlight", "On and off with a tap", 1, false, 0xFFF2B83B),
     Contact("Contact", "Call or message someone with a tap", 2, false, 0xFFD9704A),
-    Storage("Storage", "Free space on this phone", 2, false, 0xFF3A86D8);
+    Storage("Storage", "Free space on this phone", 2, false, 0xFF3A86D8),
+    Phone("Widget from an app", "Any widget that your apps offer, such as a streak, stocks or your mail", 3, true, 0xFF56616E);
 
     val shape by lazy { footprint(width, tall) }
 }
