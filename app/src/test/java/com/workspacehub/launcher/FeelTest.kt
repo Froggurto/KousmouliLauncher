@@ -77,16 +77,18 @@ class FeelTest : PhoneTest() {
         shot("home-folder")
         tap("Folder")
         shot("folder-open")
-        press("Phone")
+        compose.onAllNodesWithContentDescription("Phone").onLast().performTouchInput { click() }
+        compose.waitForIdle()
         assertEquals("sample.phone", started().component!!.packageName)
         tap("Folder")
         hexagon("Camera").performSemanticsAction(SemanticsActions.OnLongClick)
         compose.waitForIdle()
-        press("Take out Camera")
+        press("Take it out")
         assertEquals("Camera", names()[0])
         assertEquals(2, (model().tiles.slots[4] as Tile.Folder).tiles.size)
-        compose.onAllNodesWithText("Rename").onFirst().performClick()
+        hexagon("Close Folder").performSemanticsAction(SemanticsActions.OnLongClick)
         compose.waitForIdle()
+        press("Name and color")
         compose.onNodeWithText("Name").performTextReplacement("Travel")
         press("Save")
         assertEquals("Travel", names()[4])
@@ -94,6 +96,9 @@ class FeelTest : PhoneTest() {
 
     @Test fun `palettes are picked from a list, and you can make your own`() {
         compose.runOnUiThread { model().show(Panel.Theme) }
+        compose.waitForIdle()
+        unfold("Theme")
+        compose.runOnUiThread { Palette.all.forEach { model().swatches.offer(it.name, true) } }
         compose.waitForIdle()
         for (name in listOf("Icons", "Vibrant", "Neon", "Rustic", "Pastel")) { choose("Palette", name); shot("palette-${name.lowercase()}") }
         compose.onNode(hasText("Palette") and hasText("Pastel")).performClick()

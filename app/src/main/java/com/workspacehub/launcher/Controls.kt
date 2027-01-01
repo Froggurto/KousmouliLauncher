@@ -41,7 +41,7 @@ import kotlin.math.roundToInt
 @Immutable
 data class Skin(
     val theme: Blend = Blend(Color(0xFFE9ECEF)), val menu: Blend? = null, val pages: Blend? = null, val menuButton: Blend? = null, val buttons: Blend? = null,
-    val switches: Blend? = null, val outlines: Blend? = null, val widgets: Blend? = null, val symbols: Blend? = null, val symbolLook: SymbolLook = SymbolLook.Wallpaper,
+    val switches: Blend? = null, val outlines: Blend? = null, val widgets: Blend? = null, val symbols: Blend? = null, val popUps: Blend? = null, val symbolLook: SymbolLook = SymbolLook.Wallpaper,
     val font: FontFamily? = null, val textSize: Float = 1f, val draw: SymbolDraw = SymbolDraw.Line, val line: Float = 2f,
     /** The background picture, to pick a color from. */
     val picture: Bitmap? = null,
@@ -53,9 +53,9 @@ val LocalSwatches = staticCompositionLocalOf<Swatches?> { null }
 
 /** The launcher's look around [content]. */
 @Composable
-fun LauncherTheme(colors: ColorScheme = BlackScheme, shine: Boolean = true, skin: Skin = Skin(), swatches: Swatches? = null, content: @Composable () -> Unit) =
+fun LauncherTheme(colors: ColorScheme = BlackScheme, shine: Boolean = true, skin: Skin = Skin(), swatches: Swatches? = null, glass: Glass = Glass(), content: @Composable () -> Unit) =
     MaterialTheme(shifting(colors), typography = remember(skin.font, skin.textSize) { Typography().with(skin.font, skin.textSize) }) {
-        CompositionLocalProvider(LocalShine provides shine, LocalSkin provides skin, LocalSwatches provides swatches, content = content)
+        CompositionLocalProvider(LocalShine provides shine, LocalSkin provides skin, LocalSwatches provides swatches, LocalGlass provides glass, content = content)
     }
 
 /** A background with everything on it in colors that can be read there. Null changes nothing. */
@@ -63,7 +63,8 @@ fun LauncherTheme(colors: ColorScheme = BlackScheme, shine: Boolean = true, skin
 fun Over(ground: Blend?, content: @Composable () -> Unit) {
     if (ground == null) return content()
     val scheme = MaterialTheme.colorScheme
-    val over = remember(scheme, ground) { scheme.over(ground) }
+    val behind = LocalGlass.current.tone
+    val over = remember(scheme, ground, behind) { scheme.over(ground, behind) }
     MaterialTheme(over) { CompositionLocalProvider(LocalContentColor provides over.onSurface, content = content) }
 }
 

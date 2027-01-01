@@ -159,7 +159,7 @@ fun HexHome(
     val skin = LocalSkin.current
     val art = shown.associate { (at, widget) -> key(at) {
         at to if (widget.data["picture"] != null || widget.kind == WidgetKind.Phone) null
-        else widgetArt(if (skin.widgets == null || widget.color != SLATE) widget else widget.copy(color = skin.widgets.at(.5f + at.center.x / 7, .5f + at.center.y / 7, Size(1f, 1f)).toArgb()), minute, cell * 1.1f)
+        else widgetArt(widget.tinted(skin.widgets, at.center, 7f), minute, cell * 1.1f)
     } }
     val grown by animateFloatAsState(if (shown.isEmpty()) 0f else 1f, spring(.55f, 170f), label = "widgets")
     Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
@@ -167,7 +167,7 @@ fun HexHome(
         if (Cell(0, 0) !in covered) painter.outline(this, plate, Offset.Zero, ink(Offset.Zero).copy(alpha = if (backdrop) .5f else .16f), behind)
         for ((at, widget) in shown.sortedBy { plate.depth(it.first.center) }) {
             val picture = art[at] ?: widget.data["picture"]?.let { icons["file:$it"] }
-            painter.block(this, plate, at.center * cell, (grown - 1) * 1.8f, picture?.color ?: Color(groundOf(widget, hosted)), picture, joinedOutline(widget.cells(at), at), cell)
+            painter.block(this, plate, at.center * cell, (grown - 1) * 1.8f, picture?.color ?: groundOf(widget, hosted).middle, picture, joinedOutline(widget.cells(at), at), cell, fill = groundOf(widget, hosted))
         }
         // Farthest first, so a nearer block covers the side of the one behind it.
         for (slot in (0 until slots).sortedBy { plate.depth(plate.center(it)) }) {

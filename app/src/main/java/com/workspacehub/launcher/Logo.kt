@@ -350,7 +350,7 @@ private fun rimColors(bitmap: Bitmap): List<Color> {
     return HexPlate.outline.map { Color(bitmap.getPixel((half * (1 + it.x * .9f)).toInt(), (half * (1 + it.y * .9f)).toInt())) }
 }
 
-private fun averageOf(colors: List<Color>) = Color(colors.map { it.red }.average().toFloat(), colors.map { it.green }.average().toFloat(), colors.map { it.blue }.average().toFloat())
+private fun averageOf(colors: List<Color>) = Color(colors.map { it.red }.average().toFloat(), colors.map { it.green }.average().toFloat(), colors.map { it.blue }.average().toFloat(), colors.map { it.alpha }.average().toFloat())
 
 /** A picture's solid pixels sorted into groups of nearly the same color, the largest first, each with its share. */
 fun colorGroups(picture: Bitmap): List<Pair<Color, Float>> {

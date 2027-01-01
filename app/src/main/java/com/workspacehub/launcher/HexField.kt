@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -142,7 +143,7 @@ fun HexField(
     /** A bare hexagon being held. The grid brightens while you wait. */
     var holding by remember { mutableStateOf<Cell?>(null) }
     var tool by remember { mutableStateOf(Tool.Brush) }
-    var color by remember { mutableIntStateOf(Paints[0].second) }
+    var color by remember { mutableStateOf(Blend(Paints[0].second)) }
 
     val now by rememberUpdatedState(field)
     val waiting by rememberUpdatedState(choosing)
@@ -221,8 +222,7 @@ fun HexField(
     val editing = choosing != null || painting || placing != null
     val glow = animateFloatAsState(if (holding != null) 1f else 0f, tween(if (holding != null) 450 else 200), label = "glow")
     // Widgets without a color of their own take the theme's, a gradient spreading over the whole grid.
-    fun tinted(cell: Cell, widget: FieldItem.Widget) = if (skin.widgets == null || widget.color != SLATE) widget else
-        (field.side * 3.6f).let { across -> widget.copy(color = skin.widgets.at(.5f + cell.center.x / across, .5f + cell.center.y / across, androidx.compose.ui.geometry.Size(1f, 1f)).toArgb()) }
+    fun tinted(cell: Cell, widget: FieldItem.Widget) = widget.tinted(skin.widgets, cell.center, field.side * 3.6f)
     val art = field.widgets.associate { (cell, widget) -> key(cell) { cell to if (widget.data["picture"] != null || widget.kind == WidgetKind.Phone) null else widgetArt(tinted(cell, widget), minute, unit * 1.3f) } }
     Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
         val plate = plate()
@@ -259,7 +259,8 @@ fun HexField(
             val shape = flat(cell)
             val top = place(cell.center - Offset(0f, 1f)).y
             val low = place(cell.center + Offset(0f, 1f)).y
-            drawPath(shape, Brush.verticalGradient(listOf(lerp(Color(item.color), Color.White, .12f), lerp(Color(item.color), Color.Black, .14f)), top, low))
+            if (item.color.isClear || item.color.second != null) place(cell.center).let { at -> painter.flat(this, shape, item.color, Offset(at.x - (low - top) * .43f, top), Offset(at.x + (low - top) * .43f, low)) }
+            else drawPath(shape, Brush.verticalGradient(listOf(lerp(item.color.middle, Color.White, .12f), lerp(item.color.middle, Color.Black, .14f)), top, low))
         }
         holding?.let { drawPath(flat(it), ink.copy(alpha = .3f * glow.value)) }
 
@@ -275,7 +276,7 @@ fun HexField(
             if (item is FieldItem.Widget && item.cells(cell).any { visible(place(it.center)) }) {
                 if (cell == placing?.from) continue
                 val picture = art[cell] ?: item.data["picture"]?.let { icons["file:$it"] }
-                painter.block(this, plate, at, lift, picture?.color ?: Color(groundOf(item, hosted)), picture, joinedOutline(item.cells(cell), cell), scale)
+                painter.block(this, plate, at, lift, picture?.color ?: groundOf(item, hosted).middle, picture, joinedOutline(item.cells(cell), cell), scale, fill = groundOf(item, hosted))
             }
         }
         carried?.let { held ->
@@ -284,7 +285,7 @@ fun HexField(
             if (held.tile != null) painter.tile(this, plate, at, 1.3f, held.tile, icons, measurer)
             if (held.widget != null) {
                 val picture = art[held.from] ?: held.widget.data["picture"]?.let { icons["file:$it"] }
-                painter.block(this, plate, at, 1f, picture?.color ?: Color(groundOf(held.widget, hosted)), picture, joinedOutline(held.widget.shape, Cell(0, 0)), scale)
+                painter.block(this, plate, at, 1f, picture?.color ?: groundOf(held.widget, hosted).middle, picture, joinedOutline(held.widget.shape, Cell(0, 0)), scale, fill = groundOf(held.widget, hosted))
             }
         }
         for (cell in placing?.cells.orEmpty()) flat(cell).let {
@@ -326,6 +327,7 @@ fun HexField(
                 val speed = VelocityTracker()
                 val start = Cell.at(at, before.side)
                 if (drawing) {
+                    foldColors()
                     draw(at)
                     show()
                 } else {
@@ -485,30 +487,12 @@ fun HexField(
                 TextButton(onUndo, enabled = canUndo) { Text("Undo") }
                 TextButton(onDonePainting) { Text("Done") }
             }
-            Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { ColorRow(color) { color = it; tool = Tool.Brush } }
+            Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { Box(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) { BlendChoice(color, null, null, "Paint: ", "Paint with") { to -> to?.let { color = it; tool = Tool.Brush } } } }
         }
     } }
     PlacingBar(placing, Modifier.align(Alignment.BottomCenter), onCancel, onPlace)
 }
 
 /** The color of a widget's block: for another app's, the one it has along its own sides unless you chose one. */
-fun groundOf(widget: FieldItem.Widget, hosted: PhoneWidgets?): Int = if (widget.kind == WidgetKind.Phone && widget.color == SLATE) widget.phoneId?.let { hosted?.edges?.get(it) } ?: SLATE else widget.color
+fun groundOf(widget: FieldItem.Widget, hosted: PhoneWidgets?): Blend = widget.color ?: Blend(widget.takeIf { it.kind == WidgetKind.Phone }?.phoneId?.let { hosted?.edges?.get(it) } ?: SLATE)
 
-/** Chooses one plain color from the open palette. [first] is offered before the others. */
-@Composable
-fun ColorRow(selected: Int, first: Pair<String, Int>? = null, onPick: (Int) -> Unit) = Column(Modifier.fillMaxWidth()) {
-    val palettes = palettesFor(null, gradients = false)
-    val open = openPalette(palettes)
-    PalettePick(palettes, open)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        for ((name, paint) in listOfNotNull(first) + open.colors.map { it.first to it.second.first }) Box(
-            Modifier.size(48.dp).selectable(selected == paint, role = Role.RadioButton) { onPick(paint) }.semantics { contentDescription = name },
-            Alignment.Center,
-        ) {
-            Box(
-                Modifier.size(38.dp).clip(HexShape).then(if (selected == paint) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, HexShape).padding(5.dp) else Modifier.padding(4.dp))
-                    .clip(HexShape).background(Color(paint))
-            )
-        }
-    }
-}

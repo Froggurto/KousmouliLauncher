@@ -54,6 +54,8 @@ data class Look(
     /** Whether the side menu shows hexagons instead of a list, and which of its parts are folded. */
     val menuGrid: Boolean = false, val folded: Set<String> = emptySet(),
     val feel: Feel = Feel(),
+    /** How much see-through colors blur and bend the background picture, from 0 to 1. */
+    val glassBlur: Float = .5f, val glassBend: Float = .5f,
     /** What each gesture on the home tab does, as in [Deed.id], for those that don't do the usual. */
     val gestures: Map<Gesture, String> = emptyMap(),
 ) {
@@ -63,7 +65,7 @@ data class Look(
     fun toMap(): Map<String, Any?> = mapOf(
         "backdrop" to backdrop.name, "picture" to picture, "dim" to dim, "twoRings" to twoRings, "tint" to tint, "theme" to theme?.toString(), "shine" to shine, "symbols" to symbols, "symbolLook" to symbolLook.name,
         "stay" to stay, "behind" to behind, "autoWorkspace" to autoWorkspace, "watch" to watch, "vibrancy" to vibrancy, "flow" to flow, "appsOnly" to appsOnly, "font" to font, "textSize" to textSize, "draw" to draw.name, "line" to line,
-        "weight" to weight, "logos" to logos.name, "logoBlend" to logoBlend?.toString(), "shaded" to shaded, "logosOnly" to logosOnly, "menuGrid" to menuGrid, "folded" to folded,
+        "weight" to weight, "logos" to logos.name, "logoBlend" to logoBlend?.toString(), "shaded" to shaded, "logosOnly" to logosOnly, "menuGrid" to menuGrid, "folded" to folded, "glassBlur" to glassBlur, "glassBend" to glassBend,
     ) + Area.entries.associate { "area.$it" to areas[it]?.toString() } + Gesture.entries.associate { "gesture.$it" to gestures[it] } + feel.toMap()
 
     fun save(prefs: SharedPreferences) = prefs.edit().apply {
@@ -97,7 +99,7 @@ data class Look(
                 yes("flow", base.flow), all("appsOnly"), text("font"), number("textSize", base.textSize, .8f..1.4f),
                 SymbolDraw.entries.find { it.name == text("draw") } ?: base.draw, number("line", base.line, 1f..3f), number("weight", base.weight, -1f..1f),
                 LogoPaint.entries.find { it.name == text("logos") } ?: base.logos, Blend.read(text("logoBlend")), yes("shaded", base.shaded), all("logosOnly"),
-                yes("menuGrid", base.menuGrid), all("folded").orEmpty(), Feel.read(map), Gesture.entries.mapNotNull { gesture -> text("gesture.$gesture")?.let { gesture to it } }.toMap(),
+                yes("menuGrid", base.menuGrid), all("folded").orEmpty(), Feel.read(map), number("glassBlur", base.glassBlur, 0f..1f), number("glassBend", base.glassBend, 0f..1f), Gesture.entries.mapNotNull { gesture -> text("gesture.$gesture")?.let { gesture to it } }.toMap(),
             )
         }
     }

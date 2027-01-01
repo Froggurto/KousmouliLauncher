@@ -58,6 +58,8 @@ sealed interface Panel {
     /** The theme and what follows it, and the font, both from Settings. */
     data object Theme : Panel
     data object Font : Panel
+    /** Which palettes are on offer. */
+    data object Palettes : Panel
     /** Naming and sizing a workspace: a new one if [id] is null. */
     data class NameWorkspace(val id: String?) : Panel
     data class Repository(val repo: Repo, val from: Panel = Projects) : Panel
@@ -88,8 +90,8 @@ const val HOME_GRID = "home"
 const val EVERY_APP = "*"
 
 /** A named grid of its own. One with a [tile] waits behind that app whenever it opens. [icon] is the key of a [Glyph]. */
-data class Workspace(val name: String, val tile: Tile?, val id: String = tile!!.workspaceId, val icon: String? = null) {
-    fun toJson(): JSONObject = (tile?.toJson() ?: JSONObject()).put("workspace", name).put("id", id).putOpt("glyph", icon)
+data class Workspace(val name: String, val tile: Tile?, val id: String = tile!!.workspaceId, val icon: String? = null, /** Null for the color of its app. */ val color: Blend? = null) {
+    fun toJson(): JSONObject = (tile?.toJson() ?: JSONObject()).put("workspace", name).put("id", id).putOpt("glyph", icon).putOpt("shade", color?.toString())
 }
 
 /** What is added to the file name of a picture for the whole one it was cut from. */
@@ -188,7 +190,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val usual = if (look.fill(Area.Buttons).from == From.Standard) null else plainScheme.run { Blend(primary.toArgb(), tertiary.toArgb()) }
         return Skin(
             theme, blendOf(Area.Menu), blendOf(Area.Pages), blendOf(Area.MenuButton) ?: usual, blendOf(Area.Buttons), blendOf(Area.Switches), blendOf(Area.Outlines) ?: usual,
-            blendOf(Area.Widgets), blendOf(Area.Symbols), look.symbolLook, font, look.textSize, look.draw, look.line, wallpaper.takeIf { look.backdrop == Backdrop.Picture },
+            blendOf(Area.Widgets), blendOf(Area.Symbols), blendOf(Area.PopUps), look.symbolLook, font, look.textSize, look.draw, look.line, wallpaper.takeIf { look.backdrop == Backdrop.Picture },
         )
     }
     val log = CrashLog(application)
@@ -626,7 +628,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             if (before == tiles to grids.toMap()) message = "There's no room for it there."
             return
         }
-        val folder = if (there is Tile.Folder) there.copy(tiles = there.tiles + moving) else Tile.Folder("Folder", listOf(there, moving), theme.first)
+        val folder = if (there is Tile.Folder) there.copy(tiles = there.tiles + moving) else Tile.Folder("Folder", listOf(there, moving), theme)
         when {
             from is Spot.Home && to is Spot.Home -> saveHome(tiles.put(from.slot, null).put(to.slot, folder))
             from is Spot.Grid && to is Spot.Grid && from.id == to.id -> change(to.id, grid(to.id).remove(from.cell).put(to.cell, folder))
@@ -700,7 +702,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             List(list.length()) { i ->
                 val json = list.getJSONObject(i)
                 val tile = if (json.has("app") || json.has("url")) Tile.fromJson(json) else null
-                Workspace(json.getString("workspace"), tile, json.optString("id").ifEmpty { tile!!.workspaceId }, json.optString("glyph").ifEmpty { null })
+                Workspace(json.getString("workspace"), tile, json.optString("id").ifEmpty { tile!!.workspaceId }, json.optString("glyph").ifEmpty { null }, Blend.read(json.optString("shade")))
             }
         }.getOrDefault(emptyList())
         if (saved.any { it.id == APPS_GRID } || prefs.getBoolean("appsMoved", false)) return saved
@@ -711,13 +713,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** The color a workspace has in the menu: the one you chose, or its app's. */
+    fun colorOf(workspace: Workspace): Blend? = workspace.color ?: workspace.tile?.let { tile -> tile.iconKey?.let { icons[it] }?.let { Blend(it.color) } ?: (tile as? Tile.Link)?.color }
+
     fun workspaceOf(tile: Tile) = workspaces.find { it.tile?.workspaceId == tile.workspaceId }
 
     /** Names and sizes a workspace, making it first if [id] is null, and goes there. */
-    fun nameWorkspace(id: String?, name: String, side: Int = grid(id.orEmpty()).side, icon: String? = workspaces.find { it.id == id }?.icon) {
+    fun nameWorkspace(id: String?, name: String, side: Int = grid(id.orEmpty()).side, icon: String? = workspaces.find { it.id == id }?.icon, color: Blend? = workspaces.find { it.id == id }?.color) {
         val to = id ?: "own:${UUID.randomUUID()}"
         val old = workspaces.find { it.id == id }
-        saveWorkspaces(if (id == null) workspaces + Workspace(name, null, to, icon) else workspaces.map { if (it.id == id) it.copy(name = name, icon = icon) else it })
+        saveWorkspaces(if (id == null) workspaces + Workspace(name, null, to, icon, color) else workspaces.map { if (it.id == id) it.copy(name = name, icon = icon, color = color) else it })
         // Buttons for it follow, as far as they weren't given a name or icon of their own.
         if (old != null) {
             val (before, after) = Place.of(old).tile to Place.of(old.copy(name = name, icon = icon)).tile
@@ -800,7 +805,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         Panel.Troubles -> show(Panel.Part(SettingsPart.Help))
         Panel.Saved -> show(Panel.Settings)
         Panel.Welcome -> welcomed()
-        Panel.Theme, Panel.Font -> show(Panel.Part(SettingsPart.Look))
+        Panel.Theme, Panel.Font, Panel.Palettes -> show(Panel.Part(SettingsPart.Look))
         is Panel.Part -> show(Panel.Settings)
         Panel.Shared -> { shared = null; show(Panel.Home) }
         is Panel.NameWorkspace -> show(from.id?.let { Panel.Grid(it) } ?: Panel.Home)

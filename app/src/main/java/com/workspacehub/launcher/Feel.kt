@@ -75,6 +75,8 @@ object Steps {
     val dim = listOf("Not at all" to 0f, "A little" to .2f, "Medium" to .35f, "Dark" to .6f, "Very dark" to .8f)
     val text = listOf("Small" to .85f, "Normal" to 1f, "Big" to 1.15f, "Huge" to 1.35f)
     val strength = listOf("Hint" to .2f, "Soft" to .4f, "Medium" to .7f, "Full" to 1f)
+    val clear = listOf("Solid" to 0f, "A little" to .25f, "Half" to .5f, "Glass" to .8f, "Clear" to .95f)
+    val glass = listOf("None" to 0f, "A little" to .25f, "Medium" to .5f, "Strong" to 1f)
     val content = listOf("Small" to .7f, "Normal" to 1f, "Big" to 1.25f, "Huge" to 1.5f)
     val round = listOf("Square" to 0f, "Soft" to 16f, "Round" to 28f, "Very round" to 40f)
     val side = listOf("Tiny" to 2f, "Small" to 4f, "Medium" to 7f, "Normal" to 10f, "Huge" to 16f)

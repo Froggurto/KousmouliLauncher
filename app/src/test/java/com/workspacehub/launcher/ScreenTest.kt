@@ -182,9 +182,11 @@ class ScreenTest : PhoneTest() {
         hexagon("Paint hexagons").performClick()
         compose.waitForIdle()
         touch { click(at(Cell(0, 0))) }
-        assertEquals(FieldItem.Painted(Paints[0].second), grid().items[Cell(0, 0)])
+        assertEquals(FieldItem.Painted(Blend(Paints[0].second)), grid().items[Cell(0, 0)])
         // One stroke across three hexagons, faster than one event per hexagon.
-        hexagon("Red").performClick()
+        unfold("Paint with")
+        hexagon("Paint: Red").performScrollTo().performClick()
+        compose.waitForIdle()
         touch { down(at(Cell(-1, -3))); moveTo(at(Cell(1, -3))); up() }
         assertEquals(setOf(Cell(0, 0), Cell(-1, -3), Cell(0, -3), Cell(1, -3)), grid().items.keys)
         press("Undo")
@@ -224,7 +226,8 @@ class ScreenTest : PhoneTest() {
         hexagon("Paint hexagons").performClick()
         compose.waitForIdle()
         fun stroke(color: String, vararg points: Pair<Cell, Offset>) {
-            hexagon(color).performScrollTo().performClick()
+            unfold("Paint with")
+            hexagon("Paint: $color").performScrollTo().performClick()
             compose.waitForIdle()
             touch { down(at(points[0].first, points[0].second)); points.drop(1).forEach { moveTo(at(it.first, it.second)) }; up() }
         }
@@ -433,6 +436,7 @@ class ScreenTest : PhoneTest() {
         go("Add another chat")
         compose.onNodeWithText("Chat 2 link").performScrollTo().performTextInput("https://claude.ai/chat/def")
         shot("project-form")
+        unfold("Color behind the letter")
         hexagon("Purple").performScrollTo().performClick()
         go("Save")
         press("Claude chat 2")
@@ -580,15 +584,15 @@ class ScreenTest : PhoneTest() {
     @Test fun `every sky and season, for the picture`() {
         openApps()
         for ((i, code) in listOf(0, 2, 61, 71, 95, 45).withIndex()) {
-            val icon = paintScene(Scene(WidgetKind.Weather, footprint(3, true), SLATE, hour = listOf(12f, 16.5f, 12f, 12f, 21f, 7f)[i], weather = code), 120f)
+            val icon = paintScene(Scene(WidgetKind.Weather, footprint(3, true), null, hour = listOf(12f, 16.5f, 12f, 12f, 21f, 7f)[i], weather = code), 120f)
             java.io.File("build/outputs/roborazzi/scene-weather-$i.png").outputStream().use { icon.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }
         for ((i, hour) in listOf(3f, 6.6f, 12f, 18f, 19.5f, 22f).withIndex()) {
-            val icon = paintScene(Scene(WidgetKind.Clock, footprint(3, true), SLATE, hour = hour), 120f)
+            val icon = paintScene(Scene(WidgetKind.Clock, footprint(3, true), null, hour = hour), 120f)
             java.io.File("build/outputs/roborazzi/scene-clock-$i.png").outputStream().use { icon.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }
         for ((i, month) in listOf(1, 4, 7, 10).withIndex()) {
-            val icon = paintScene(Scene(WidgetKind.Month, footprint(4, true), SLATE, month = month), 120f)
+            val icon = paintScene(Scene(WidgetKind.Month, footprint(4, true), null, month = month), 120f)
             java.io.File("build/outputs/roborazzi/scene-month-$i.png").outputStream().use { icon.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }
     }

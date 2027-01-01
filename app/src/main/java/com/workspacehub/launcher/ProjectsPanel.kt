@@ -35,20 +35,20 @@ private fun dayOf(time: String) = runCatching {
 }.getOrNull()
 
 /** A letter on a color, as a picture. */
-private fun letterIcon(letter: String, color: Color, face: Typeface): HexIcon {
+private fun letterIcon(letter: String, color: Blend, face: Typeface): HexIcon {
     val side = 200
     val picture = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = (if (color.luminance() > .6f) Color.Black else Color.White).toArgb()
+        this.color = (if (color.middle.luminance() > .6f) Color.Black else Color.White).toArgb()
         textSize = side * .4f
         textAlign = Paint.Align.CENTER
         typeface = face
     }
     Canvas(picture).run {
-        drawColor(color.toArgb())
+        if (color.second == null) drawColor(color.first) else drawPaint(Paint().apply { shader = slope(side, color.angle, color.first, color.second) })
         drawText(letter.take(1).uppercase(), side / 2f, side / 2f - (paint.ascent() + paint.descent()) / 2, paint)
     }
-    return HexIcon(picture, color)
+    return HexIcon(picture, color.middle)
 }
 
 /** Your repositories as a honeycomb of their logos, favorites in a group of their own. */
@@ -60,10 +60,10 @@ fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -
     val font = LocalSkin.current.font ?: FontFamily.Default
     val resolver = LocalFontFamilyResolver.current
     val face = remember(font, resolver) { resolver.resolve(font, FontWeight.Bold).value as Typeface }
-    val letters = remember(face) { HashMap<Pair<String, Int>, HexIcon>() }
+    val letters = remember(face) { HashMap<Pair<String, Blend>, HexIcon>() }
     val entries = model.repos.filter { it.name.contains(query.trim(), ignoreCase = true) }.map { repo ->
         val project = model.projects[repo.name] ?: Project()
-        val icon = repo.tile(project).iconKey?.let(icons::get) ?: letters.getOrPut(repo.short.take(1) to project.color) { letterIcon(repo.short, Color(project.color), face) }
+        val icon = repo.tile(project).iconKey?.let(icons::get) ?: letters.getOrPut(repo.short.take(1) to project.color) { letterIcon(repo.short, project.color, face) }
         project.favorite to AppEntry(repo.name, repo.short, icon)
     }
     val (favorites, others) = entries.partition { it.first }.let { (a, b) -> a.map { it.second } to b.map { it.second } }
@@ -90,7 +90,7 @@ fun ProjectsPanel(model: Projects, icons: Map<String, HexIcon>, onRepo: (Repo) -
 
 @Composable
 private fun RepoLogo(repo: Repo, project: Project?, icons: Map<String, HexIcon>, size: Int) =
-    HexBadge(repo.tile(project).iconKey?.let(icons::get), repo.short, Color(project?.color ?: SLATE), size)
+    HexBadge(repo.tile(project).iconKey?.let(icons::get), repo.short, project?.color ?: Blend(SLATE), size)
 
 @Composable
 private fun SignIn(model: Projects, onLink: (String) -> Unit) = Column(
