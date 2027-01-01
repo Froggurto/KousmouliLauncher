@@ -108,7 +108,7 @@ $widgets = @(
   @{ q = -3; r = -1; kind = 'Weather'; shape = @(0,0,1,0,1,-1,0,-1,-1,0,-1,1,0,1); data = @{ city = 'Paris' } },
   @{ q = 1; r = 2; kind = 'Clock'; shape = @(0,0,1,0); data = @{} }, @{ q = -2; r = 2; kind = 'Battery'; shape = @(0,0,1,0); data = @{} },
   @{ q = -2; r = 3; kind = 'Music'; shape = @(-1,0,0,0,1,0); data = @{} }, @{ q = 1; r = 3; kind = 'Storage'; shape = @(0,0,1,0); data = @{} })
-@{ version = 1; settings = @{ background = 'Windows'; dim = .1; hexSize = 58 }; workspaces = @(); fields = @{ home = $items }; widgets = @{ home = $widgets } } | ConvertTo-Json -Depth 8 | Set-Content "$env:APPDATA\WorkspaceHub\hub.json"
+@{ version = 1; settings = @{ background = 'Windows'; dim = .1; hexSize = 58 }; workspaces = @(@{ id = 'games'; name = 'Games' }); fields = @{ home = $items; games = @(@{ q = 0; r = 0; tile = $items[1].tile }, @{ q = 1; r = 0; tile = $items[2].tile }, @{ q = -1; r = 1; tile = $items[3].tile }) }; widgets = @{ home = $widgets } } | ConvertTo-Json -Depth 8 | Set-Content "$env:APPDATA\WorkspaceHub\hub.json"
 Remove-Item $log
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $app = Start-Process $Exe -PassThru
@@ -128,6 +128,11 @@ Shot 'windows-10-mouse-waves'
 [W]::SetCursorPos(562, 125); Start-Sleep 1; [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 1
 [Windows.Forms.SendKeys]::SendWait('hexagons'); Start-Sleep 1; Shot 'windows-12-search-bar'
 [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+# Menu, then the second workspace: caught halfway and at the end.
+function Click-At($x, $y) { [W]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero) }
+[W]::SetCursorPos(500, 0); [W]::mouse_event(1,1,0,0,[IntPtr]::Zero); Start-Sleep 1
+Click-At 32 25; Start-Sleep -Milliseconds 120; Shot 'windows-13-menu-opening'; Start-Sleep 1; Shot 'windows-14-menu'
+Click-At 120 158; Start-Sleep -Milliseconds 150; Shot 'windows-15-turning'; Start-Sleep 2; Shot 'windows-16-workspace'
 Get-Content $log
 if ($app.HasExited) { throw 'It stopped' }
 Stop-Process $app

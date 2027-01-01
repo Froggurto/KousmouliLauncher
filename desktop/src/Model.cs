@@ -80,6 +80,8 @@ public record Settings
     /// <summary>How strong the waves from the mouse are. 0 turns them off.</summary>
     public double Ripples { get; init; } = 1;
     public bool HideBar { get; init; } = true;
+    /// <summary>The light line around raised hexagons and the glow of their color on the floor.</summary>
+    public bool Shine { get; init; } = true;
     public bool PauseOnBattery { get; init; } = true;
 }
 

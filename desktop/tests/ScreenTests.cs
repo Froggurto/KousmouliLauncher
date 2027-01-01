@@ -67,6 +67,17 @@ public class ScreenTests
         window.CaptureRenderedFrame()!.Save(Path.Combine(Pictures, name + ".png"));
     }
 
+    /// <summary>The landscape alone, exactly as it stands in the middle of a movement.</summary>
+    static void Draw(MainWindow window, string name)
+    {
+        using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo((int)window.View.Bounds.Width, (int)window.View.Bounds.Height));
+        window.View.DrawTo(surface.Canvas);
+        using var image = surface.Snapshot();
+        using var data = image.Encode();
+        using var file = File.Create(Path.Combine(Directory.CreateDirectory(Pictures).FullName, name + ".png"));
+        data.SaveTo(file);
+    }
+
     static void Click(MainWindow window, Point at, MouseButton button = MouseButton.Left)
     {
         window.MouseMove(at);
@@ -118,19 +129,85 @@ public class ScreenTests
         window.MouseMove(middle);
         window.MouseDown(middle, MouseButton.Left);
         window.MouseUp(middle, MouseButton.Left);
-        Directory.CreateDirectory(Pictures);
-        window.CaptureRenderedFrame()!.Save(Path.Combine(Pictures, "wave.png")); // The middle is a hexagon like any other.
         Assert.Equal("Calculator", Assert.Single(_platform.OpenedTiles).Name);
-        Assert.True(window.View.Waves > 0);
+        // Each click above already played its whole wave, so these are started by hand to be seen halfway.
+        window.View.RaiseWave(default, click: true);
+        window.View.RaiseWave(new(6, 0), click: false);
+        for (var i = 0; i < 20; i++) window.View.Step(1 / 60f);
+        Draw(window, "wave");
         Settle(window, 600);
         Assert.Equal(0, window.View.Waves);
         Assert.False(window.View.Moving);
-        for (var x = 300; x < 900; x += 120) window.MouseMove(new(x, 500));
+        window.View.RaiseWave(default, click: true);
         Assert.True(window.View.Waves > 0);
         window.TogglePause();
         Assert.Equal(0, window.View.Waves);
         window.MouseMove(new(300, 300));
         Assert.Equal(0, window.View.Waves);
+    }
+
+    [AvaloniaFact]
+    public void Waves_stay_near_where_they_began()
+    {
+        var window = Start(new Hub());
+        var view = window.View;
+        float Most(int ring, Action start)
+        {
+            start();
+            var most = 0f;
+            for (var i = 0; i < 200 && view.Waves > 0; i++) { most = Math.Max(most, Math.Abs(view.CrestOn(new(ring, 0)))); view.Step(1 / 60f); }
+            Assert.Equal(0, view.Waves);
+            return most;
+        }
+        void Press() => view.RaiseWave(default, click: true);
+        void Pass() => view.RaiseWave(default, click: false);
+        Assert.True(Most(0, Press) > .5f && Most(2, Press) > .25f && Most(3, Press) > .1f, $"{Most(0, Press)} {Most(2, Press)} {Most(3, Press)}");
+        Assert.Equal(0, Most(4, Press));
+        Assert.True(Most(1, Pass) > .25f && Most(2, Pass) > .05f, $"{Most(1, Pass)} {Most(2, Pass)}");
+        Assert.Equal(0, Most(3, Pass));
+    }
+
+    [AvaloniaFact]
+    public void Shine_can_be_turned_off_and_stays_off()
+    {
+        var hub = WithWidgets();
+        hub.Settings = hub.Settings with { Shine = false };
+        hub.Save(_file);
+        var loaded = Hub.Load(_file)!;
+        Assert.False(loaded.Settings.Shine);
+        var window = Start(loaded);
+        Assert.False(window.View.Shine);
+        Snap(window, "no-shine-widgets");
+        var plain = Filled();
+        plain.Settings = plain.Settings with { Shine = false };
+        Snap(Start(plain), "no-shine");
+    }
+
+    [AvaloniaFact]
+    public void Going_to_a_workspace_turns_one_screen_into_the_other()
+    {
+        MainWindow.AllowAnimation = true;
+        try
+        {
+            var hub = Filled();
+            if (hub.Workspaces.All(w => w.Id != "games")) hub.Workspaces.Add(new("games", "Games"));
+            hub.Fields["games"] = new Field().Put(new(0, 0), SamplePlatform.App("Steam")).Put(new(1, 0), SamplePlatform.App("Blender")).Put(new(-1, 1), SamplePlatform.App("Spotify"));
+            var window = Start(hub);
+            window.View.Step(5);
+            window.GoTo("games");
+            for (var i = 1; i <= 5; i++)
+            {
+                window.View.Step(.1f);
+                Draw(window, $"turn-{i}");
+            }
+            Assert.True(window.View.Moving);
+            for (var i = 0; i < 300; i++) window.View.Step(1 / 60f);
+            Assert.False(window.View.Moving);
+            window.TogglePause();
+            window.GoTo(Hub.Home);
+            Assert.False(window.View.Moving);
+        }
+        finally { MainWindow.AllowAnimation = false; }
     }
 
     [AvaloniaFact]

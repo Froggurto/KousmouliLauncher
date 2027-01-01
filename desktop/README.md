@@ -28,7 +28,9 @@ What you set up is saved in `%AppData%\WorkspaceHub\hub.json`. Problems are note
   clock, clock with hands, date, month, weather, note, to-do list, countdown, photo, music buttons, battery, storage.
 - The top bar hides by itself. Move the mouse to the top of the screen to bring it back. It stays while you use it.
   Settings has a switch to keep it there.
-- Waves follow the mouse and spread from what you click. Settings has a slider for their strength. The pause button
+- Small waves follow the mouse (about 2 hexagons) and what you click (about 3). Settings has a slider for the mouse's.
+- Settings > Shine turns the light edges and the glow of the hexagons off.
+- The pause button
   stops all movement, menus too. The launcher also pauses by itself on battery or behind a full-screen app, and says so.
 - The ground is flat. Settings has a slider that raises it toward the top.
 

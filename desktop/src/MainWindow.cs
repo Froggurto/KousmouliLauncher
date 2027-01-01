@@ -87,7 +87,7 @@ public sealed partial class MainWindow : Window
         GoTo(Hub.Home);
 
         _watch.Tick += (_, _) => Watch();
-        Opened += async (_, _) => { _watch.Start(); await FindApps(); };
+        Opened += async (_, _) => { _watch.Start(); if (Animated) _view.Enter(); await FindApps(); };
         Closed += (_, _) => _watch.Stop();
     }
 
@@ -239,6 +239,9 @@ public sealed partial class MainWindow : Window
 
     public void GoTo(string screen)
     {
+        // Workspaces stand in a row to the right of the home screen, in the order of the menu.
+        int Place(string id) => _hub.Workspaces.FindIndex(w => w.Id == id);
+        if (screen != _screen && Animated) _view.Turn(Place(screen) >= Place(_screen) ? 1 : -1);
         _views[_screen] = (_view.Pan, _view.Zoom);
         _screen = screen;
         _view.Home = screen == Hub.Home;
@@ -356,7 +359,7 @@ public sealed partial class MainWindow : Window
         }
         _view.Look = _look;
         _view.Dim = (float)s.Dim;
-        (_view.HexSize, _view.Rise, _view.Ripples) = (s.HexSize, s.Rise, s.Ripples);
+        (_view.HexSize, _view.Rise, _view.Ripples, _view.Shine) = (s.HexSize, s.Rise, s.Ripples, s.Shine);
         BuildBar();
     }
 
@@ -388,6 +391,7 @@ public sealed partial class MainWindow : Window
             VerticalContentAlignment = VerticalAlignment.Center,
         };
         button.Click += (_, _) => click();
+        if (content is string) Lively(button, "scale(1.05)", "scale(.94)");
         return button;
     }
 
@@ -412,6 +416,9 @@ public sealed partial class MainWindow : Window
         Avalonia.Automation.AutomationProperties.SetName(button, name);
         ToolTip.SetTip(button, name);
         button.Click += (_, _) => click();
+        Lively(button, "scale(1.14)", "scale(.88)");
+        // The drawing turns on its own: a plus or a cross looks the same again after a quarter turn.
+        if (name is "Add something" or "Close" or "Paint hexagons") Lively(button, name == "Paint hexagons" ? "rotate(-16deg)" : "rotate(90deg)", "rotate(0deg)", ((Panel)button.Content!).Children[1]);
         return button;
     }
 
@@ -463,6 +470,11 @@ public sealed partial class MainWindow : Window
             right.Children.Add(HexButton("Paint hexagons", "M27,12 L19,21 M17,21 C13,21 15,26 11.5,27.5 C16,29 20,27 19.5,23.5 Z", () => { _view.Painting = true; BuildBar(); }));
             right.Children.Add(HexButton("Add something", "M20,12 V28 M12,20 H28", () => { _view.Choosing = true; BuildBar(); }));
         }
+        // Something else in the bar moves in. The same again, with only a color changed, just stays.
+        var now = (_screen, _view.Painting, _view.Choosing, _placing != null);
+        _barParts = [.. left.Children, .. right.Children.Reverse()];
+        if (now != _barHeld && BarShown) Arrive(_barParts, now._screen != _barHeld._screen ? "translateX(18px)" : "translateY(-16px)");
+        _barHeld = now;
         _bar.Children.Clear();
         _bar.Children.Add(new Border
         {
@@ -479,6 +491,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Shows something over the landscape. From is where it moves in from.</summary>
     void ShowLayer(Control content, bool dim = true, string from = "translateY(14px) scale(.96)")
     {
+        _inSettings = false;
         // One side panel after another only swaps what is in it.
         var swap = _layer.IsVisible && _from == from && from.StartsWith("translateX");
         if (!swap && _layer.IsVisible) Leave();
@@ -502,7 +515,7 @@ public sealed partial class MainWindow : Window
 
     public void CloseLayer()
     {
-        (_gallery, _search, _refill) = (null, null, null);
+        (_gallery, _search, _refill, _inSettings) = (null, null, null, false);
         if (_layer.IsVisible) Leave();
         _layer.Children.Clear();
         _layer.IsVisible = false;
@@ -545,6 +558,7 @@ public sealed partial class MainWindow : Window
         var row = Push(new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis }, click, bare: !here);
         row.HorizontalAlignment = HorizontalAlignment.Stretch;
         row.HorizontalContentAlignment = HorizontalAlignment.Left;
+        Lively(row, "translateX(7px)", "translateX(3px)", (Control)row.Content!);
         return row;
     }
 
@@ -576,6 +590,7 @@ public sealed partial class MainWindow : Window
         list.Children.Add(Row("Settings", OpenSettings));
         list.Children.Add(Row("Close WorkspaceHub", () => ExitAsked?.Invoke()));
         ShowLayer(Side(list), from: "translateX(-320px)");
+        Arrive(list.Children, "translateX(-36px)");
     }
 
     void Rename(Workspace workspace) => Ask("Rename workspace", "Rename", [("Name", workspace.Name)], v =>
@@ -615,6 +630,7 @@ public sealed partial class MainWindow : Window
             slider.ValueChanged += (_, _) => { wait.Stop(); wait.Start(); };
             return slider;
         }
+        var fresh = !_inSettings;
         list.Children.Add(Push("Back", OpenMenu));
         list.Children.Add(Words("Settings", 24, weight: FontWeight.SemiBold));
 
@@ -643,6 +659,8 @@ public sealed partial class MainWindow : Window
         list.Children.Add(Slide(0, 1.6, s.Ripples, v => Change(_hub.Settings with { Ripples = v }), "Waves from the mouse"));
         list.Children.Add(Title("Top bar"));
         list.Children.Add(Switch("Hide it until the mouse reaches the top", s.HideBar, on => { Change(_hub.Settings with { HideBar = on }); Inset(); }));
+        list.Children.Add(Title("Hexagons"));
+        list.Children.Add(Switch("Shine: light edges and glow", s.Shine, on => Change(_hub.Settings with { Shine = on })));
         list.Children.Add(Title("Hexagon size"));
         list.Children.Add(Slide(40, 100, s.HexSize, v => Change(_hub.Settings with { HexSize = v }), "Hexagon size"));
 
@@ -666,6 +684,8 @@ public sealed partial class MainWindow : Window
             try { _platform.StartsWithWindows = on; } catch (Exception e) { Log.Write("Could not change start-up", e); Toast("Windows did not allow that change"); }
         }));
         ShowLayer(Side(list), dim: false, from: "translateX(-320px)");
+        if (fresh) Arrive(list.Children, "translateX(-36px)");
+        _inSettings = true;
     }
 
     /// <summary>A small form with one or more lines to fill in.</summary>
@@ -806,7 +826,7 @@ public sealed partial class MainWindow : Window
 
     void ShowApps(string text, Action<Tile>? pick = null, Cell? place = null)
     {
-        var gallery = new HexView { Gallery = true, Look = _look with { Picture = false }, Logos = _logos, Paused = _view.Paused };
+        var gallery = new HexView { Gallery = true, Look = _look with { Picture = false }, Logos = _logos, Paused = _view.Paused, Shine = _view.Shine };
         var search = new TextBox
         {
             Text = text, Watermark = pick == null ? "Search your apps" : "Search for an app to add", MinHeight = 46, FontSize = 18, MaxWidth = 520, CornerRadius = new(10),
@@ -886,7 +906,7 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(gallery, 1);
         Grid.SetRow(none, 1);
         ShowLayer(page, from: "scale(.97)");
-        gallery.Greet();
+        if (Animated) gallery.Enter();
         (_gallery, _search, _refill) = (gallery, search, Fill);
         Dispatcher.UIThread.Post(() => { search.Focus(); search.CaretIndex = search.Text?.Length ?? 0; }, DispatcherPriority.Input);
     }

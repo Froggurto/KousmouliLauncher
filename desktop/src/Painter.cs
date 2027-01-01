@@ -8,7 +8,19 @@ public readonly record struct Spot(Cell Cell, float X, float Y, float Ground, fl
 /// <summary>Everything needed to draw one frame.</summary>
 public sealed record Scene(
     Terrain Terrain, List<Spot> Spots, Field Field, IReadOnlyDictionary<string, Logo> Logos, Look Look, SKImage? Backdrop, float Dim,
-    Cell? Hover, bool Editing, Cell? Dragged, SKPoint DragAt, bool Names, List<Slab> Slabs, IReadOnlySet<Cell>? Shape = null);
+    Cell? Hover, bool Editing, Cell? Dragged, SKPoint DragAt, bool Names, List<Slab> Slabs, IReadOnlySet<Cell>? Shape = null)
+{
+    public bool Shine { get; init; } = true;
+    /// <summary>How far everything raised has grown in, 0 to 1. The middle of the screen goes first.</summary>
+    public float Entry { get; init; } = 1;
+    /// <summary>It is on its way out, again from the middle outward, so what comes next can follow.</summary>
+    public bool Leaving { get; init; }
+    /// <summary>How far it stands to the right of its place, in pixels.</summary>
+    public float Slide { get; init; }
+    /// <summary>The screen this one is replacing, and how much of this one's floor shows by now.</summary>
+    public Scene? Gone { get; init; }
+    public float Mix { get; init; } = 1;
+}
 
 /// <summary>One widget as it stands right now, with X and Y the middle of the hexagon it is kept at.</summary>
 public readonly record struct Slab(Face Face, float X, float Y, float Ground, float Lift, bool Held);
@@ -46,6 +58,25 @@ public static class Painter
         using var brush = new SKPaint { IsAntialias = true };
         using var path = new SKPath();
 
+        if (s.Gone is { } gone)
+        {
+            // On black the new floor covers the old one. Over a picture both are only lines, so those trade places.
+            Ground(canvas, gone, s.Look.Picture ? 1 - s.Mix : 1, brush, path);
+            Ground(canvas, s, s.Mix, brush, path);
+            Raised(canvas, gone, brush, path);
+        }
+        else Ground(canvas, s, 1, brush, path);
+        Raised(canvas, s, brush, path);
+        canvas.Restore();
+    }
+
+    static void Ground(SKCanvas canvas, Scene s, float show, SKPaint brush, SKPath path)
+    {
+        if (show <= 0) return;
+        var t = s.Terrain;
+        canvas.Save();
+        canvas.Translate(s.Slide, 0);
+        if (show < 1) { using var faint = new SKPaint { Color = SKColors.White.WithAlpha((byte)(show * 255)) }; canvas.SaveLayer(faint); }
         if (!s.Names) foreach (var spot in s.Spots) Floor(canvas, s, spot, brush, path);
         if (s.Shape is { } shape)
             foreach (var spot in s.Spots)
@@ -55,15 +86,41 @@ public static class Painter
                 brush.Color = s.Look.Accent.WithAlpha(150);
                 canvas.DrawPath(path, brush);
             }
+        if (show < 1) canvas.Restore();
+        canvas.Restore();
+    }
+
+    /// <summary>Draws one raised thing at the size it has grown to, around its own middle.</summary>
+    static void Grown(SKCanvas canvas, Scene s, SKPoint middle, Action draw)
+    {
+        if (s.Entry >= 1) { draw(); return; }
+        var far = middle.Length * 2 / MathF.Sqrt(s.Terrain.Width * s.Terrain.Width + s.Terrain.Height * s.Terrain.Height);
+        far = Math.Min(far, 1);
+        var at = Math.Clamp(s.Entry * 1.7f - (s.Leaving ? 1 - far : far) * .7f, 0, 1) - 1;
+        var size = 1 + 2.4f * at * at * at + 1.4f * at * at; // Goes a little too far, then settles.
+        if (size < .02f) return;
+        canvas.Save();
+        canvas.Scale(size, size, middle.X, middle.Y);
+        draw();
+        canvas.Restore();
+    }
+
+    static void Raised(SKCanvas canvas, Scene s, SKPaint brush, SKPath path)
+    {
+        var t = s.Terrain;
+        SKPoint Spot(Spot spot) => t.Project(spot.X, spot.Y, spot.Ground);
+        SKPoint Middle(Slab slab) { var b = slab.Face.Bounds; return t.Project(slab.X + b.MidX * t.Unit, slab.Y + b.MidY * t.Unit, slab.Ground); }
+        canvas.Save();
+        canvas.Translate(s.Slide, 0);
         // Shadows fall on the floor in front, so they come after all of it and before any block.
         foreach (var spot in s.Spots)
-            if (spot.Cell != s.Dragged && s.Field.Tile(spot.Cell) is { } tile) Cast(canvas, s, spot, ArtOf(s, tile), brush);
-        foreach (var slab in s.Slabs) if (!slab.Held) Widget(canvas, s, slab, brush, path);
+            if (spot.Cell != s.Dragged && s.Field.Tile(spot.Cell) is { } tile) Grown(canvas, s, Spot(spot), () => Cast(canvas, s, spot, ArtOf(s, tile), brush));
+        foreach (var slab in s.Slabs) if (!slab.Held) Grown(canvas, s, Middle(slab), () => Widget(canvas, s, slab, brush, path));
         foreach (var spot in s.Spots)
-            if (spot.Cell != s.Dragged && s.Field.Tile(spot.Cell) is { } tile) Block(canvas, s, spot, tile, brush, path);
+            if (spot.Cell != s.Dragged && s.Field.Tile(spot.Cell) is { } tile) Grown(canvas, s, Spot(spot), () => Block(canvas, s, spot, tile, brush, path));
         // Names last, or the next row would cover them.
         if (s.Names)
-            foreach (var spot in s.Spots) if (spot.Cell != s.Hover && s.Field.Tile(spot.Cell) is { } tile) Label(canvas, s, spot, tile.Name, false, brush);
+            foreach (var spot in s.Spots) if (spot.Cell != s.Hover && s.Field.Tile(spot.Cell) is { } tile) Grown(canvas, s, Spot(spot), () => Label(canvas, s, spot, tile.Name, false, brush));
 
         if (s.Dragged is { } held && s.Field.Tile(held) is { } moving)
         {
@@ -166,7 +223,7 @@ public static class Painter
             canvas.DrawImage(Shadow, SKRect.Create(at.X - reach, at.Y - reach, reach * 2, reach * 2), brush);
         }
         var side = art.Edge[Hex.Outline.Length / 2]; // The color at the bottom, where the light would come through.
-        Pool(0, r * .3f + tall * .5f, 1.12f + tall / r * .2f, Look.Mix(side, art.Side, .5f).WithAlpha((byte)((s.Look.Picture ? 60 : 78) + 40 * Math.Clamp(spot.Lift, 0, 1))));
+        if (s.Shine) Pool(0, r * .3f + tall * .5f, 1.12f + tall / r * .2f, Look.Mix(side, art.Side, .5f).WithAlpha((byte)((s.Look.Picture ? 60 : 78) + 40 * Math.Clamp(spot.Lift, 0, 1))));
         Pool(tall * .55f + r * .05f, tall * .8f + r * .1f, 1 + tall / r * .16f, SKColors.Black.WithAlpha(s.Look.Picture ? (byte)150 : (byte)190));
         Pool(0, r * .05f, .97f, SKColors.Black.WithAlpha(120));
         brush.ColorFilter = null;
@@ -202,6 +259,7 @@ public static class Painter
         canvas.DrawImage(art.Image, new SKRect(-1, -1, 1, 1), brush);
         canvas.Restore();
 
+        if (!s.Shine) return;
         // Light catching the upper edge.
         brush.Style = SKPaintStyle.Stroke;
         brush.StrokeWidth = 1.2f;
@@ -230,6 +288,7 @@ public static class Painter
             (tall * .55f + u * .05f, tall * .8f + u * .08f, u * .1f, SKColors.Black.WithAlpha(s.Look.Picture ? (byte)150 : (byte)190)),
         })
         {
+            if (!s.Shine && color.Red + color.Green + color.Blue > 0) continue;
             path.Rewind();
             path.AddPoly([.. outline.Select(p => At(p, slab.Ground, right, down))]);
             using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(soft, .5f));
@@ -262,6 +321,7 @@ public static class Painter
         canvas.DrawImage(slab.Face.Image, SKRect.Create(-box.Width / 2, -box.Height / 2, box.Width, box.Height), brush);
         canvas.Restore();
 
+        if (!s.Shine) return;
         (brush.Style, brush.StrokeWidth) = (SKPaintStyle.Stroke, 1.2f);
         using (var shine = SKShader.CreateLinearGradient(new(0, o.Y - box.Height / 2 * u), new(0, o.Y + box.Height / 2 * u), [SKColors.White.WithAlpha(150), SKColors.White.WithAlpha(35), SKColors.White.WithAlpha(90)], [0, .55f, 1], SKShaderTileMode.Clamp))
         {

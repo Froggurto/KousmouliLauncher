@@ -23,13 +23,45 @@ public partial class MainWindow
 
     static ITransform Move(string how) => TransformOperations.Parse(how);
 
-    static Transitions Smooth(double seconds) =>
+    static Transitions Smooth(double seconds, double wait = 0, Easing? way = null) =>
     [
-        new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromSeconds(seconds), Easing = new CubicEaseOut() },
-        new TransformOperationsTransition { Property = RenderTransformProperty, Duration = TimeSpan.FromSeconds(seconds), Easing = new CubicEaseOut() },
+        new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromSeconds(seconds), Delay = TimeSpan.FromSeconds(wait), Easing = new CubicEaseOut() },
+        new TransformOperationsTransition { Property = RenderTransformProperty, Duration = TimeSpan.FromSeconds(seconds), Delay = TimeSpan.FromSeconds(wait), Easing = way ?? new CubicEaseOut() },
     ];
 
+    /// <summary>Moves things in one after another.</summary>
+    void Arrive(IReadOnlyList<Control> parts, string from)
+    {
+        if (!Animated) return;
+        var all = parts.ToList();
+        foreach (var part in all) (part.Transitions, part.Opacity, part.RenderTransform) = (null, 0, Move(from));
+        Dispatcher.UIThread.Post(() =>
+        {
+            for (var i = 0; i < all.Count; i++)
+            {
+                all[i].Transitions = Smooth(.3, .04 + Math.Min(i * .03, .3), new BackEaseOut());
+                (all[i].Opacity, all[i].RenderTransform) = (1, Move("none"));
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Makes a button, or a part of it, answer the mouse with a small movement.</summary>
+    void Lively(Button button, string over, string pressed, Control? part = null)
+    {
+        var moving = part ?? button;
+        button.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != IsPointerOverProperty && e.Property != Button.IsPressedProperty) return;
+            moving.Transitions = Animated ? Smooth(.18, 0, new BackEaseOut()) : null;
+            moving.RenderTransform = Move(!Animated ? "none" : button.IsPressed ? pressed : button.IsPointerOver ? over : "none");
+        };
+    }
+
     // --- The bar comes and goes ---
+
+    IReadOnlyList<Control> _barParts = [];
+    (string _screen, bool, bool, bool) _barHeld = (Hub.Home, false, false, false);
+    bool _inSettings;
 
     readonly DispatcherTimer _barTimer = new();
     Thickness _screenInset;
@@ -78,6 +110,7 @@ public partial class MainWindow
 
     void SetBar(bool shown)
     {
+        if (shown && !BarShown) Arrive(_barParts, "translateY(-22px)");
         BarShown = shown;
         _bar.IsHitTestVisible = shown;
         if (!Animated) { _bar.Transitions = null; }

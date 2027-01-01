@@ -30,6 +30,9 @@ public sealed class HexView : Control
     /// <summary>How strong the waves from the mouse are, where 1 is normal.</summary>
     public double Ripples { get; set; } = 1;
 
+    /// <summary>The light line around raised hexagons and the glow of their color on the floor.</summary>
+    public bool Shine { get => field; set { field = value; InvalidateVisual(); } } = true;
+
     /// <summary>The home screen: fixed in place.</summary>
     public bool Home { get => field; set { field = value; InvalidateVisual(); } }
     /// <summary>Shows every name and only the hexagons that hold something. For choosing an app.</summary>
@@ -101,20 +104,23 @@ public sealed class HexView : Control
 
     // --- Waves ---
 
-    sealed class Wave { public float X, Y, Strength, Age; }
+    sealed class Wave { public float X, Y, Strength, Reach, Age; public float Life => (Reach * Hex.Root3 + 1.5f) / WaveSpeed; }
 
-    const float WaveSeconds = 1.9f;
+    /// <summary>In hexagon radii a second.</summary>
+    const float WaveSpeed = 6.5f;
+    /// <summary>How many hexagons out a wave gets before it is gone.</summary>
+    const float ClickReach = 3, MouseReach = 2;
     readonly List<Wave> _waves = [];
     Point _lastWave;
 
     public int Waves => _waves.Count;
 
     /// <summary>Sends a ripple out from a point, in pixels from the middle of the screen.</summary>
-    void Ripple(float x, float y, float strength)
+    void Ripple(float x, float y, float strength, float reach)
     {
         if (Paused) return;
-        if (_waves.Count >= 14) _waves.Remove(_waves.MinBy(w => w.Strength * (1 - w.Age / WaveSeconds))!);
-        _waves.Add(new() { X = x, Y = y, Strength = strength });
+        if (_waves.Count >= 14) _waves.Remove(_waves.MinBy(w => w.Strength * (1 - w.Age / w.Life))!);
+        _waves.Add(new() { X = x, Y = y, Strength = strength, Reach = reach });
         Run();
     }
 
@@ -125,10 +131,13 @@ public sealed class HexView : Control
         foreach (var wave in _waves)
         {
             float dx = (x - wave.X) / unit, dy = (y - wave.Y) / unit;
-            var behind = MathF.Sqrt(dx * dx + dy * dy) - wave.Age * 8;
-            // One swell with a dip on each side of it, fading as it spreads.
-            if (Math.Abs(behind) >= 5) continue;
-            var push = wave.Strength * MathF.Pow(1 - wave.Age / WaveSeconds, .9f) * MathF.Cos(behind * 1.15f) * MathF.Exp(-behind * behind * .3f);
+            var far = MathF.Sqrt(dx * dx + dy * dy);
+            // It stays near where it began: full at first, then less with every hexagon, and nothing past its reach.
+            var room = Math.Clamp((wave.Reach + .5f - far / Hex.Root3) / 1.5f, 0, 1);
+            if (room <= 0) continue;
+            var behind = far - wave.Age * WaveSpeed;
+            // One swell with a dip on each side of it.
+            var push = wave.Strength * room * MathF.Pow(1 - wave.Age / wave.Life, .5f) * MathF.Cos(behind * 1.15f) * MathF.Exp(-behind * behind * .3f);
             (high, low) = (Math.Max(high, push), Math.Min(low, push));
         }
         // Waves run through each other. Added up, the dips of one would wipe out the crest of the next.
@@ -136,7 +145,46 @@ public sealed class HexView : Control
     }
 
     /// <summary>Whether anything is still moving.</summary>
-    public bool Moving => _waves.Count > 0 || !(_leanX.Resting && _leanY.Resting && _swell.Resting && _nearX.Resting && _nearY.Resting && _lifts.Values.All(l => l.Resting));
+    public bool Moving => _waves.Count > 0 || _turn < 1 || !(_leanX.Resting && _leanY.Resting && _swell.Resting && _nearX.Resting && _nearY.Resting && _lifts.Values.All(l => l.Resting));
+
+    public void RaiseWave(Cell at, bool click) => Ripple(at.Center.X * Unit + Origin.X, at.Center.Y * Unit + Origin.Y, click ? 1.15f : .8f * (float)Ripples, click ? ClickReach : MouseReach);
+
+    /// <summary>How far the waves push a hexagon up or down right now, about -1 to 1.</summary>
+    public float CrestOn(Cell cell) => Crest(cell.Center.X * Unit + Origin.X, cell.Center.Y * Unit + Origin.Y, Unit);
+
+    // --- One screen making way for another ---
+
+    const float TurnSeconds = .6f;
+    float _turn = 1;
+    int _way;
+    Scene? _gone;
+
+    /// <summary>Call this just before showing something else. What is here now shrinks away while the next things grow
+    /// in, from the middle outward. Way is 1 when the next screen is to the right of this one, -1 to the left.</summary>
+    public void Turn(int way)
+    {
+        if (Paused || Bounds.Width <= 0) return;
+        _gone = Capture() with { Gone = null, Entry = 1, Slide = 0, Leaving = true, Hover = null };
+        (_way, _turn) = (way, 0);
+        Run();
+    }
+
+    /// <summary>Lets what is here grow in, with nothing before it.</summary>
+    public void Enter()
+    {
+        if (Paused) return;
+        (_gone, _way, _turn) = (null, 0, 0);
+        Run();
+    }
+
+    Scene Turning(Scene now)
+    {
+        if (_turn >= 1) return now;
+        static float Part(float at, float from, float to) => Math.Clamp((at - from) / (to - from), 0, 1);
+        if (_gone == null) return now with { Entry = _turn };
+        float eased = 1 - MathF.Pow(1 - _turn, 3), slide = _way * Unit * 1.6f;
+        return now with { Entry = Part(_turn, .25f, 1), Slide = slide * (1 - eased), Mix = Part(_turn, .1f, .7f), Gone = _gone with { Entry = 1 - Part(_turn, 0, .5f), Slide = -slide * eased } };
+    }
 
     float Unit => (float)((Home ? Fitted() : HexSize) * Zoom);
     (Field, double, double, Thickness, Size) _fitFor;
@@ -181,6 +229,7 @@ public sealed class HexView : Control
         _nearY.Snap(_nearY.Target);
         _lifts.Clear();
         _waves.Clear();
+        (_turn, _gone) = (1, null);
     }
 
     // --- Where things are ---
@@ -263,8 +312,8 @@ public sealed class HexView : Control
         var terrain = Terrain();
         _spots = Layout(terrain);
         var tile = _downCell is { } d && Field.Tile(d) != null;
-        return new(terrain, _spots, Field, Logos, Look, Backdrop, Dim, Hover, Choosing || Painting || Shape != null,
-            _press == Press.Carrying && tile ? _downCell : null, new((float)(_at.X - Bounds.Width / 2), (float)(_at.Y - Bounds.Height / 2)), Gallery, Slabs(terrain), Shape);
+        return Turning(new(terrain, _spots, Field, Logos, Look, Backdrop, Dim, Hover, Choosing || Painting || Shape != null,
+            _press == Press.Carrying && tile ? _downCell : null, new((float)(_at.X - Bounds.Width / 2), (float)(_at.Y - Bounds.Height / 2)), Gallery, Slabs(terrain), Shape) { Shine = Shine });
     }
 
     /// <summary>The hexagon drawn under a point. Where a raised one covers another, the nearer one wins.</summary>
@@ -316,7 +365,7 @@ public sealed class HexView : Control
         if (Ripples > 0 && Point.Distance(point, _lastWave) > 70)
         {
             _lastWave = point;
-            Ripple(x, y, .8f * (float)Ripples);
+            Ripple(x, y, .8f * (float)Ripples, MouseReach);
         }
         Run();
     }
@@ -331,9 +380,6 @@ public sealed class HexView : Control
         up.Target = 1;
         Run();
     }
-
-    /// <summary>One wave from the middle, for a greeting.</summary>
-    public void Greet() => Ripple(0, 0, .9f);
 
     void Rest()
     {
@@ -371,7 +417,8 @@ public sealed class HexView : Control
             if (spring.Resting && spring.Value == 0) _lifts.Remove(cell);
         }
         foreach (var wave in _waves) wave.Age += seconds;
-        _waves.RemoveAll(w => w.Age >= WaveSeconds);
+        _waves.RemoveAll(w => w.Age >= w.Life);
+        if (_turn < 1 && (_turn = Math.Min(1, _turn + seconds / TurnSeconds)) >= 1) _gone = null;
         InvalidateVisual();
     }
 
@@ -512,7 +559,7 @@ public sealed class HexView : Control
         if (Shape is { } shape) { _adding = !shape.Contains(cell); Reshape(cell); return; }
         if (Choosing) { Picked?.Invoke(cell); return; }
         if (Painting) { Change(Field, Field.Brush(cell, BrushColor)); return; }
-        if (_spots.Find(s => s.Cell == cell) is { Cell: var c } at && c == cell) Ripple(at.X, at.Y, 1.15f);
+        if (_spots.Find(s => s.Cell == cell) is { Cell: var c } at && c == cell) Ripple(at.X, at.Y, 1.15f, ClickReach);
         if (Field.WidgetAt(cell) is { } place)
         {
             var outline = Field.Widgets[place].Shape.Select(c => PointOf(place.Plus(c)).X).ToList();
