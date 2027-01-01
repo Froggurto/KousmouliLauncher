@@ -10,6 +10,7 @@ import android.os.Process
 import android.util.DisplayMetrics
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import java.text.Collator
 import java.text.Normalizer
 import java.util.Locale
@@ -22,9 +23,11 @@ data class AppEntry(val key: String, val label: String, val icon: HexIcon? = nul
  * and at each point of the outline. With [flow], a gradient goes on from hexagon to hexagon behind [loose], the same icon without its background.
  */
 @Immutable
-class HexIcon(val bitmap: Bitmap, val color: Color, val edge: Color = color, val rims: List<Color> = emptyList(), val flow: Blend? = null, val loose: Bitmap? = null) {
+class HexIcon(val bitmap: Bitmap, val color: Color, val edge: Color = color, val rims: List<Color> = emptyList(), val flow: Blend? = null, val loose: Bitmap? = null,
+    /** Whether it is in the Kousmouli style, and if so whether its colors were picked for it. */
+    val duo: Boolean = false, val bland: Boolean = false) {
     /** The color group it is sorted under. */
-    val shade by lazy { mainShade(bitmap) }
+    val shade by lazy { if (duo) shadeOf(color.toArgb()) else mainShade(bitmap) }
 }
 
 /** Lower-cases and drops accents, so "cafe" finds "Café" and "αθηνα" finds "Αθήνα". */

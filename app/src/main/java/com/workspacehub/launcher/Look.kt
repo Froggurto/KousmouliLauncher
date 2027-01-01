@@ -83,7 +83,15 @@ data class Look(
     /** The clock while everything is hidden: its size, place from 0 at the top to 1, color (null for white), font (null for the usual) and what else it says. */
     val clock: Boolean = false, val clockSize: Float = 1f, val clockAt: Float = .12f, val clockSide: ClockSide = ClockSide.Middle, val clockColor: Blend? = null, val clockFont: String? = null,
     val clockDate: Boolean = true, val clockEvent: Boolean = false,
+    /** Whether all icons are in the Kousmouli style, those of projects too, and whether hexagons have their light rim then. */
+    val duo: Boolean = false, val duoProjects: Boolean = false, val duoRim: Boolean = false,
+    /** Whether the menu button is the launcher's logo. */
+    val logoMenu: Boolean = true,
+    /** The size of hexagons on the Projects tab, and how round they are if not as everywhere. */
+    val projectSize: Float = 1f, val projectCorner: Float? = null,
 ) {
+    /** Whether hexagons have a light rim now. The style has a choice of its own for it, so that leaving it brings back what was there. */
+    val rim get() = if (duo) duoRim else shine
     fun fill(area: Area) = areas[area] ?: Fill()
     fun sizeOf(ring: Int) = ringSize[ring] ?: 1f
     fun gapOf(ring: Int) = ringGap[ring] ?: 1f
@@ -101,7 +109,8 @@ data class Look(
         "clock" to clock, "clockSize" to clockSize, "clockAt" to clockAt, "clockSide" to clockSide.name, "clockColor" to clockColor?.toString(), "clockFont" to clockFont, "clockDate" to clockDate, "clockEvent" to clockEvent,
     ) + Area.entries.associate { "area.$it" to areas[it]?.toString() } + Gesture.entries.associate { "gesture.$it" to gestures[it] } + feel.toMap() +
         (0..HOME_RINGS).flatMap { listOf("ring.$it.size" to ringSize[it], "ring.$it.gap" to ringGap[it]) } + showHome.toMap("show.home") + showApps.toMap("show.apps") + showFolder.toMap("show.folder") + disk.toMap() +
-        mapOf("swipe" to swipe, "slideHome" to slideHome, "slideApps" to slideApps, "again" to showAgain, "pageSolid" to pageSolid, "cardSolid" to cardSolid, "cardRound" to cardRound, "cardEdge" to cardEdge, "cardTint" to cardTint)
+        mapOf("swipe" to swipe, "slideHome" to slideHome, "slideApps" to slideApps, "again" to showAgain, "pageSolid" to pageSolid, "cardSolid" to cardSolid, "cardRound" to cardRound, "cardEdge" to cardEdge, "cardTint" to cardTint,
+            "duo" to duo, "duoProjects" to duoProjects, "duoRim" to duoRim, "logoMenu" to logoMenu, "projectSize" to projectSize, "projectCorner" to projectCorner)
 
     fun save(prefs: SharedPreferences) = prefs.edit().apply {
         for ((name, value) in toMap()) "look.$name".let { key ->
@@ -151,6 +160,7 @@ data class Look(
                 number("showBlur", base.showBlur, 0f..1f), number("hideBlur", base.hideBlur, 0f..1f), number("hideDim", base.hideDim, 0f..1f), yes("lock", base.lock), yes("lockAsk", base.lockAsk),
                 yes("clock", base.clock), number("clockSize", base.clockSize, .5f..1.8f), number("clockAt", base.clockAt, 0f..1f), ClockSide.entries.find { it.name == text("clockSide") } ?: base.clockSide,
                 Blend.read(text("clockColor")), text("clockFont"), yes("clockDate", base.clockDate), yes("clockEvent", base.clockEvent),
+                yes("duo", base.duo), yes("duoProjects", base.duoProjects), yes("duoRim", base.duoRim), yes("logoMenu", base.logoMenu), number("projectSize", base.projectSize, DiskLook.SIZE), (map["projectCorner"] as? Number)?.let { number("projectCorner", base.feel.corner, Feel.CORNER) },
             )
         }
     }

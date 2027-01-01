@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What shows for the moment before the launcher is there, on Android 11 and older. Newer ones have a page of their own for it. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@android:color/black" />
+    <item android:width="160dp" android:height="160dp" android:gravity="center" android:drawable="@drawable/ic_kousmouli" />
+</layer-list>

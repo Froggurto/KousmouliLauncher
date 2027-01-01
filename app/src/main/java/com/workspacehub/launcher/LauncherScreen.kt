@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.Image as Picture
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -118,12 +120,12 @@ fun LauncherScreen(
     )
     val askCalendar = rememberLauncherForActivityResult(RequestPermission()) { allowed ->
         CalendarAccess.version++
-        if (!allowed) say("To show events, allow Calendar for WorkspaceHub in the phone's settings.")
+        if (!allowed) say("To show events, allow Calendar for Kousmouli in the phone's settings.")
     }
     var calling by remember { mutableStateOf<Calling?>(null) }
     var allowed by remember { mutableStateOf<Calling?>(null) }
     val askCall = rememberLauncherForActivityResult(RequestPermission()) { yes ->
-        if (!yes) say("Allow phone calls for WorkspaceHub to skip the dialer.")
+        if (!yes) say("Allow phone calls for Kousmouli to skip the dialer.")
         // Without permission this opens the dialer.
         allowed?.run?.invoke()
         allowed = null
@@ -137,7 +139,7 @@ fun LauncherScreen(
     /** Runs something after the phone's fingerprint, face or PIN. Without a screen lock there is nothing to ask. */
     fun unlocked(why: String, run: () -> Unit) {
         @Suppress("DEPRECATION") // Its replacement needs another permission.
-        val question = context.getSystemService(KeyguardManager::class.java)?.createConfirmDeviceCredentialIntent("WorkspaceHub", why)
+        val question = context.getSystemService(KeyguardManager::class.java)?.createConfirmDeviceCredentialIntent("Kousmouli", why)
         if (question == null) { say("Set a screen lock on this phone first. Until then, locked apps open without asking."); return run() }
         behindLock = run
         runCatching { askLock.launch(question) }.onFailure { behindLock = null; say("The phone's lock didn't open.") }
@@ -168,7 +170,7 @@ fun LauncherScreen(
         if (activity != null && hosted?.configure(activity, id) == true) activity.onSetUp = { done -> if (done) place() else hosted.release(id) } else place()
     }
     val askWidget = rememberLauncherForActivityResult(StartActivityForResult()) { answer ->
-        adding?.let { (spot, widget) -> if (answer.resultCode == android.app.Activity.RESULT_OK) settle(spot, widget, reserved) else { hosted?.release(reserved); say("Android needs your yes before it lets WorkspaceHub show widgets.") } }
+        adding?.let { (spot, widget) -> if (answer.resultCode == android.app.Activity.RESULT_OK) settle(spot, widget, reserved) else { hosted?.release(reserved); say("Android needs your yes before it lets Kousmouli show widgets.") } }
         adding = null
     }
     fun addPhoneWidget(spot: Spot.Grid, widget: PhoneWidget) {
@@ -314,7 +316,7 @@ fun LauncherScreen(
                         onWidget = { cell, across -> use(Spot.Grid(HOME_GRID, cell), across) }, onWidgetMenu = { cell, at -> menu(Spot.Grid(HOME_GRID, cell), at) },
                         here = model.panel == Panel.Home, onPull = veil::drag,
                     ) else if (panel == Panel.Settings) Box(rest) { SettingsPart(null) }
-                    else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, { model.panel = Panel.Repository(it) }, { repo, at -> projectMenu = repo to at }, ::openLink) }
+                    else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, look, model::findLogos, { model.panel = Panel.Repository(it) }, { repo, at -> projectMenu = repo to at }, ::openLink, if (look.disk.hub) nameOf(look.disk.hubTap) else "", { perform(look.disk.hubTap) }, { perform(look.disk.hubHold) }) }
                 }
                 is Panel.NameWorkspace -> WorkspacePage(model.workspaces.find { it.id == panel.id }, model.grid(panel.id.orEmpty()), look.feel.corner, { id, name, side, icon, color, more -> model.nameWorkspace(id, name, side, icon, color, more = more) }, model::leave, model.workspaces.find { it.id == panel.id }?.let { model.colorOf(it.copy(color = null)) }, model.apps.orEmpty(), look.centered)
                 is Panel.EditIcon -> IconPage(
@@ -334,7 +336,7 @@ fun LauncherScreen(
                     look, model.icons, nameOf(look.disk.hubTap), { perform(look.disk.hubTap) }, { perform(look.disk.hubHold) },
                 )
                 is Panel.Repository -> ProjectPage(
-                    panel.repo, model.projects, model.icons, ::openLink, { to, logo -> model.setProject(panel.repo, to, logo) }, model::leave,
+                    panel.repo, model.projects, model.icons, ::openLink, { to, logo -> model.setProject(panel.repo, to, logo) }, model::leave, panel.editing, { model.refind(panel.repo) },
                 )
                 is Panel.Add -> AppList(
                     "Add to hexagon", model.apps, onPick = { model.put(panel.spot, Tile.App(it.key)) },
@@ -361,7 +363,7 @@ fun LauncherScreen(
             val workspace = grid?.let { model.workspaces.find { w -> w.id == it.id } }
             AnimatedVisibility(grid != null || panel == Panel.Home || panel == Panel.Projects || panel == Panel.Settings, enter = fadeIn(tween(350)), exit = fadeOut(tween(200))) {
                 TopControls(
-                    backdrop = backdrop, menuOpen = drawer.targetValue == DrawerValue.Open, onMenu = { scope.launch { drawer.glide(DrawerValue.Open) } },
+                    backdrop = backdrop, logo = look.logoMenu, menuOpen = drawer.targetValue == DrawerValue.Open, onMenu = { scope.launch { drawer.glide(DrawerValue.Open) } },
                     title = workspace?.name, onTitle = { workspace?.let { model.show(Panel.NameWorkspace(it.id)) } },
                     onOpen = workspace?.tile?.let { tile -> { open(tile) } },
                     painting = model.painting,
@@ -405,6 +407,10 @@ fun LauncherScreen(
         }
         if (tile is Tile.App && remember(tile) { hosted?.any(tile.key.substringBefore('/')) } == true) Action("Add its widgets", "hexagons") { model.addWorkspace(tileName(tile, model.apps).ifEmpty { "Workspace" }, tile) }
         tile?.iconKey?.let { key -> Action("Icon and background", "palette") { model.show(Panel.EditIcon(key, tileName(tile, model.apps), panel, (tile as? Tile.Link)?.takeIf { it.chat != null }?.let { Person(it.name, it.to.orEmpty()) })) } }
+        tile?.iconKey?.takeIf { key -> model.look.duo && (key in model.iconLocks || model.isDuo(key)) || tile is Tile.App }?.let { key ->
+            val locked = key in model.iconLocks
+            Action(if (locked) "Unlock its icon" else "Lock its icon", "shield") { model.lockIcons(if (locked) model.iconLocks - key else model.iconLocks + key); say(if (locked) "Its icon follows the Kousmouli style again." else "Its icon stays as it is now.") }
+        }
         if (tile != null && tile !is Tile.Folder) Action("Make a folder", "folder") { model.set(spot, Tile.Folder("Folder", listOf(tile), model.theme)); folder = spot }
         Action("Move", "target") { model.choosing = Choosing(spot) }
         if (tile != null) Action("Replace", "refresh") { model.panel = Panel.Add(spot) }
@@ -415,6 +421,7 @@ fun LauncherScreen(
     appMenu?.let { (app, at) ->
         PopMenu(app.label, at, { appMenu = null }) {
             MenuAction("Icon and background", "palette") { appMenu = null; model.show(Panel.EditIcon(app.key, app.label, Panel.AllApps)) }
+            (app.key in model.iconLocks).let { locked -> MenuAction(if (locked) "Unlock its icon" else "Lock its icon", "shield") { appMenu = null; model.lockIcons(if (locked) model.iconLocks - app.key else model.iconLocks + app.key); say(if (locked) "Its icon follows the Kousmouli style again." else "Its icon stays as it is now.") } }
             MenuAction("Change genre (${model.genreOf(app).title})", "tag") { appMenu = null; genreFor = app to at }
             MenuAction("Hide it here", "eye-off") { appMenu = null; model.hide(model.hidden + app.key); say("Hidden. Show it again in Settings, Opening apps.") }
             if (app.key in model.locked) MenuAction("Unlock it", "lock-open") { appMenu = null; unlocked("Stop locking ${app.label}") { model.lock(model.locked - app.key) } }
@@ -426,6 +433,7 @@ fun LauncherScreen(
         val project = model.projects.projects[repo.name] ?: Project()
         PopMenu(repo.short, at, { projectMenu = null }) {
             MenuAction(if (project.favorite) "Remove from favorites" else "Add to favorites", "star") { projectMenu = null; model.projects.set(repo.name, project.copy(favorite = !project.favorite)) }
+            MenuAction("Change its icon", "palette") { projectMenu = null; model.panel = Panel.Repository(repo, editing = true) }
             MenuAction("Open on GitHub", "world") { projectMenu = null; openLink(repo.page) }
         }
     }
@@ -538,11 +546,11 @@ val TOP_CONTROLS = 60.dp
 /** The menu button and a workspace's controls, floating over the hexagons with nothing behind them but the background. */
 @Composable
 private fun TopControls(
-    backdrop: Boolean, menuOpen: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, onOpen: (() -> Unit)?, painting: Boolean, onPaint: (() -> Unit)?,
+    backdrop: Boolean, logo: Boolean, menuOpen: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, onOpen: (() -> Unit)?, painting: Boolean, onPaint: (() -> Unit)?,
 ) = Row(Modifier.statusBarsPadding().fillMaxWidth().height(TOP_CONTROLS).padding(horizontal = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     // Each has its own small backing, so it can be read over any picture.
     val plate = MaterialTheme.colorScheme.bar(backdrop)
-    MenuButton(menuOpen, onMenu)
+    if (logo) LogoButton(menuOpen, onMenu) else MenuButton(menuOpen, onMenu)
     Box(Modifier.weight(1f)) {
         if (title != null) Surface(shape = CircleShape, color = plate) {
             TextButton(onTitle, Modifier.semantics { onClick("Change name or size", null) }) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -555,6 +563,17 @@ private fun TopControls(
             checkedContainerColor = MaterialTheme.colorScheme.primary, checkedContentColor = MaterialTheme.colorScheme.onPrimary,
         ),
     ) { Icon(painterResource(R.drawable.ic_brush), "Paint hexagons") } }
+}
+
+/** The launcher's own logo, which opens the side menu. It sinks under a finger. */
+@Composable
+private fun LogoButton(open: Boolean, onClick: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val size by animateFloatAsState(if (pressed) .86f else if (open) .94f else 1f, spring(.5f, 420f), label = "press")
+    Box(Modifier.size(52.dp).clickable(touch, null, role = Role.Button, onClick = onClick), Alignment.Center) {
+        Picture(painterResource(R.drawable.ic_kousmouli), "Menu", Modifier.size(52.dp).graphicsLayer { scaleX = size; scaleY = size })
+    }
 }
 
 /** A raised hexagon in the strongest colors, so it stands out over any background. */

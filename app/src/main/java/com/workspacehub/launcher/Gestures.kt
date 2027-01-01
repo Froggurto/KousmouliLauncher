@@ -13,7 +13,7 @@ data class Deed(val id: String, val title: String) {
     companion object {
         val all = listOf(
             Deed("none", "Nothing"), Deed("home", "Home"), Deed("hide", "Hide everything"), Deed("apps", "All apps"), Deed("search", "Search apps"), Deed("notifications", "Notifications"), Deed("controls", "Quick settings"), Deed("menu", "Side menu"),
-            Deed("projects", "Projects"), Deed("settings", "WorkspaceHub's settings"), Deed("torch", "Flashlight"),
+            Deed("projects", "Projects"), Deed("settings", "Kousmouli's settings"), Deed("torch", "Flashlight"),
         )
     }
 }

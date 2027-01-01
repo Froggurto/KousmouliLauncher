@@ -36,7 +36,7 @@ fun fetchSiteIcon(page: String): Bitmap? {
     }
 }
 
-private fun readBitmap(bytes: ByteArray, side: Int = 900): Bitmap? {
+fun readBitmap(bytes: ByteArray, side: Int = 900): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     val options = BitmapFactory.Options().apply { inSampleSize = maxOf(1, minOf(bounds.outWidth, bounds.outHeight) / side) }

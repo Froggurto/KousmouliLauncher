@@ -24,10 +24,10 @@ class RescueActivity : ComponentActivity() {
             MaterialTheme(BlackScheme) {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Column(Modifier.fillMaxWidth().padding(24.dp), Arrangement.spacedBy(8.dp)) {
-                        Text("WorkspaceHub is frozen", style = MaterialTheme.typography.titleLarge)
+                        Text("Kousmouli is frozen", style = MaterialTheme.typography.titleLarge)
                         Text("$stuck. Restarting it may help, and nothing you arranged is lost. Safe mode starts with a plain look, so you can undo a setting that causes this. You can also go back to your normal home screen.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(4.dp))
-                        Button({ restart(false) }, Modifier.fillMaxWidth()) { Text("Restart WorkspaceHub") }
+                        Button({ restart(false) }, Modifier.fillMaxWidth()) { Text("Restart Kousmouli") }
                         OutlinedButton({ restart(true) }, Modifier.fillMaxWidth()) { Text("Restart in safe mode") }
                         OutlinedButton(::normalHome, Modifier.fillMaxWidth()) { Text("Use my normal home screen") }
                         TextButton(::finish, Modifier.fillMaxWidth()) { Text("Keep waiting") }

@@ -42,7 +42,7 @@ fun WidgetList(onPick: (WidgetKind) -> Unit, onPhone: (PhoneWidget) -> Unit, onB
         TitleRow("Add a widget", "Back", onBack)
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (widgets != null) item { Link(WidgetKind.Phone.title, WidgetKind.Phone.about, "layout-grid", 0xFF7A63E8, Modifier.clip(CardShape).background(colors.surfaceContainerHigh)) { phone = true } }
-            item { Text("Made for WorkspaceHub", Modifier.padding(start = 8.dp, top = 12.dp), colors.primary, style = MaterialTheme.typography.titleSmall) }
+            item { Text("Made for Kousmouli", Modifier.padding(start = 8.dp, top = 12.dp), colors.primary, style = MaterialTheme.typography.titleSmall) }
             items(WidgetKind.entries - WidgetKind.Phone) { kind -> Link(kind.title, kind.about, kind.glyph, kind.hue, Modifier.clip(CardShape).background(colors.surfaceContainer)) { onPick(kind) } }
         }
     }

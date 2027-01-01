@@ -142,7 +142,7 @@ enum class Area(val title: String, val about: String, val soft: Boolean = false)
     Buttons("Buttons", "Save, Add and the like, and the words that act as buttons."),
     Switches("Switches and sliders", "Also the small choices like these."),
     Outlines("Empty hexagons", "Their outlines, and the lines in workspaces."),
-    Symbols("WorkspaceHub's own icons", "Basic apps and shortcut buttons."),
+    Symbols("Kousmouli's own icons", "Basic apps and shortcut buttons."),
     Apps("App icons", "Behind every app's logo, or only the ones you choose."),
     Hub("Middle of All apps", "The hexagon that the others roll out of."),
     Widgets("Widgets", "Those without a color of their own."),

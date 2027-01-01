@@ -161,7 +161,7 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
 
     add(SettingsPart.Look, "Colors and font", "Theme and colors", "gradient vibrancy menu buttons pages dark black saved mix") { Link("Theme and colors", "One color or gradient for everything, or a different one for each part.", "palette", 0xFF7A63E8, onClick = actions.theme) }
     add(SettingsPart.Look, "Colors and font", "Palettes", "colors share import install glass gradients recent saved") { Link("Palettes", "Which colors are on offer, and palettes from other people.", "color-swatch", 0xFF2FA866, onClick = actions.palettes) }
-    add(SettingsPart.Look, "Colors and font", "Font", "text size letters writing") { Link("Font", "The font and size of everything WorkspaceHub writes.", "writing", 0xFFD99A26, onClick = actions.font) }
+    add(SettingsPart.Look, "Colors and font", "Font", "text size letters writing") { Link("Font", "The font and size of everything Kousmouli writes.", "writing", 0xFFD99A26, onClick = actions.font) }
     add(SettingsPart.Look, "Background", "Background", "wallpaper picture black crop darken dim photo") {
         Block("Background") {
             Pick("Behind the hexagons", Backdrop.entries, look.backdrop, { it.title }) { option -> if (option == Backdrop.Picture && look.picture == null) cropper.pick() else onLook(look.copy(backdrop = option)) }
@@ -177,6 +177,17 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
         }
     }
 
+    add(SettingsPart.Icons, "Kousmouli style", "Kousmouli style for all icons", "theme black gradient matte one tap") {
+        Toggle("Kousmouli style for all icons", "Every logo in two shades on matte black, over anything you changed. Locked icons stay as they are. Turning it off brings all of yours back.", look.duo, 20.dp) { onLook(look.copy(duo = it)) }
+    }
+    if (look.duo && actions.model != null) add(SettingsPart.Icons, "Kousmouli style", "Shuffle colors", "random other") {
+        Block("Shuffle colors", "For basic apps and logos that are only white, gray or black.") { SideButton(actions.model::shuffle) { Text("Shuffle") } }
+    }
+    if (look.duo) add(SettingsPart.Icons, "Kousmouli style", "Icons of projects too", "github") { Toggle("Icons of projects too", "Otherwise they keep their own colors.", look.duoProjects, 20.dp) { onLook(look.copy(duoProjects = it)) } }
+    actions.model?.let { model ->
+        val locks = apps.count { it.key in model.iconLocks }
+        add(SettingsPart.Icons, "Kousmouli style", "Locked icons", "keep protect") { Link("Locked icons", (if (locks == 0) "None" else if (locks == 1) "1 app" else "$locks apps") + ". They keep their icon, colors and background. You can also hold an app to lock it.", "shield", 0xFF7A63E8) { picked = model.iconLocks.filter { key -> apps.any { it.key == key } }.toSet() to { chosen -> model.lockIcons(chosen + model.iconLocks.filter { key -> apps.none { it.key == key } }) } } }
+    }
     add(SettingsPart.Icons, "App icons", "Ready-made looks", "brand mono original style") {
         Block("Ready-made looks") {
             if (samples.isNotEmpty()) Samples(samples, Modifier.padding(vertical = 6.dp))
@@ -197,8 +208,8 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
         }
     }
     add(SettingsPart.Icons, "App icons", "Background of every app icon", "zoom gradient color") { Link("Background of every app icon", "A color, gradient and zoom for all apps you haven't changed yourself.", "palette", 0xFFE5774B, onClick = actions.icons) }
-    add(SettingsPart.Icons, "Drawn by WorkspaceHub", "WorkspaceHub's own icons", "camera clock files calculator symbols") { Toggle("WorkspaceHub's own icons", "For basic apps such as the camera, clock and files. The clock shows the real time.", look.symbols, 20.dp) { onLook(look.copy(symbols = it)) } }
-    add(SettingsPart.Icons, "Drawn by WorkspaceHub", "How icons are drawn", "lines two-tone filled thickness color") {
+    add(SettingsPart.Icons, "Drawn by Kousmouli", "Kousmouli's own icons", "camera clock files calculator symbols") { Toggle("Kousmouli's own icons", "For basic apps such as the camera, clock and files. The clock shows the real time.", look.symbols, 20.dp) { onLook(look.copy(symbols = it)) } }
+    add(SettingsPart.Icons, "Drawn by Kousmouli", "How icons are drawn", "lines two-tone filled thickness color") {
         Block("How icons are drawn", "Also for buttons and the menu.") {
             Row(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { for (name in listOf("calculator", "files", "camera", "message-dots", "calendar")) Box(Modifier.size(48.dp).clipHex()) { GlyphBadge(name) } }
             Pick("Style", SymbolDraw.entries, look.draw, { it.title }) { onLook(look.copy(draw = it)) }
@@ -240,7 +251,7 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
         if (look.hiding) add(page, "Hiding", "Where the pull can start", "height zone distance top") { Block("Where the pull can start", "How far below the status bar. Further down, a swipe does what you chose for it.") { Measure("Down to", look.hideZone, 60f..500f, Steps.zone, "Where the pull can start", { "${it.roundToInt()} dp" }) { onLook(look.copy(hideZone = (it / 10).roundToInt() * 10f)) } } }
         if (model != null) add(page, "Hiding", "Try it", "") { Link("Try it now", "Hides everything until you swipe up.", "eye-off", 0xFF5C6FD6) { model.rest(true) } }
         add(page, "Background", "Blur of the background", "blurry sharp focus dim darken") {
-            Block("Blur of the background", if (look.backdrop == Backdrop.Picture) null else "For a picture you choose in Look. Android doesn't let WorkspaceHub read the phone's own wallpaper.") {
+            Block("Blur of the background", if (look.backdrop == Backdrop.Picture) null else "For a picture you choose in Look. Android doesn't let Kousmouli read the phone's own wallpaper.") {
                 if (look.backdrop == Backdrop.Picture) {
                     Measure("With the icons there", look.showBlur, 0f..1f, Steps.glass) { onLook(look.copy(showBlur = (it * 20).roundToInt() / 20f)) }
                     Measure("With everything hidden", look.hideBlur, 0f..1f, Steps.glass) { onLook(look.copy(hideBlur = (it * 20).roundToInt() / 20f)) }
@@ -248,7 +259,7 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
                 if (look.backdrop != Backdrop.Black) Measure("Darken it while hidden", look.hideDim, 0f..(.85f), Steps.dim) { onLook(look.copy(hideDim = (it * 20).roundToInt() / 20f)) }
             }
         }
-        add(page, "Lock", "A lock to pull down", "secure child keep hidden") { Toggle("A lock to pull down", "Pull down again while everything is hidden and press the hexagon. Until you do that again, nothing comes back. This only locks WorkspaceHub, not your phone.", look.lock, 20.dp) { onLook(look.copy(lock = it)) } }
+        add(page, "Lock", "A lock to pull down", "secure child keep hidden") { Toggle("A lock to pull down", "Pull down again while everything is hidden and press the hexagon. Until you do that again, nothing comes back. This only locks Kousmouli, not your phone.", look.lock, 20.dp) { onLook(look.copy(lock = it)) } }
         if (look.lock) add(page, "Lock", "Ask for your fingerprint or PIN", "security password unlock") { Toggle("Ask for your fingerprint or PIN", "Before it unlocks.", look.lockAsk, 20.dp) { onLook(look.copy(lockAsk = it)) } }
         add(page, "Clock", "Show the time", "clock lock screen text") { Toggle("Show the time", "In plain large numbers, while everything is hidden. It moves a little every minute to protect the screen.", look.clock, 20.dp) { onLook(look.copy(clock = it)) } }
         if (look.clock) {
@@ -267,7 +278,7 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
                 }
             }
             add(page, "Clock", "Show the date", "day month") { Toggle("Show the date", "Under the time.", look.clockDate, 20.dp) { onLook(look.copy(clockDate = it)) } }
-            add(page, "Clock", "Show what is next in your calendar", "event appointment") { Toggle("Show what is next in your calendar", "Within a week. Android asks whether WorkspaceHub may read your calendar.", look.clockEvent, 20.dp) { on -> if (on) actions.calendar(); onLook(look.copy(clockEvent = on)) } }
+            add(page, "Clock", "Show what is next in your calendar", "event appointment") { Toggle("Show what is next in your calendar", "Within a week. Android asks whether Kousmouli may read your calendar.", look.clockEvent, 20.dp) { on -> if (on) actions.calendar(); onLook(look.copy(clockEvent = on)) } }
         }
     }
 
@@ -383,7 +394,15 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
             ShowChoice(look.showFolder, "in folders") { onLook(look.copy(showFolder = it)) }
         }
     }
-    add(SettingsPart.Home, "Hexagons", "Shine on hexagons", "light edge 3d") { Toggle("Shine on hexagons", "A line of light along the edge of each hexagon.", look.shine, 20.dp) { onLook(look.copy(shine = it)) } }
+    add(SettingsPart.Home, "Hexagons", "Light rim on hexagons", "shine edge 3d white line") { Toggle("Light rim on hexagons", "A line of light along the edge of each hexagon." + if (look.duo) " The Kousmouli style has its own switch for it, which starts off." else "", look.rim, 20.dp) { onLook(if (look.duo) look.copy(duoRim = it) else look.copy(shine = it)) } }
+    add(SettingsPart.Home, "Side menu", "Logo as the menu button", "three lines hamburger kousmouli") { Toggle("Logo as the menu button", "At the top left. Off brings back the three lines.", look.logoMenu, 20.dp) { onLook(look.copy(logoMenu = it)) } }
+    add(SettingsPart.Disks, "Projects", "Hexagons in Projects", "github size round shape repositories") {
+        Block("Hexagons in Projects", "They follow Shape and movement, and the layout and opening animation of All apps. These are only for them.") {
+            Measure("Size", look.projectSize, DiskLook.SIZE, Steps.disk, "Size of hexagons in Projects") { onLook(look.copy(projectSize = (it * 20).roundToInt() / 20f)) }
+            Toggle("Their own roundness", "Otherwise they are as round as everywhere.", look.projectCorner != null, 0.dp) { onLook(look.copy(projectCorner = if (it) look.feel.corner else null)) }
+            look.projectCorner?.let { now -> Measure("Roundness", now, Feel.CORNER, Steps.corner, "Roundness in Projects") { onLook(look.copy(projectCorner = (it * 50).roundToInt() / 50f)) } }
+        }
+    }
     add(SettingsPart.Home, "Workspaces", "Keep workspaces centered", "move pan drag fixed middle wobble") { Toggle("Keep workspaces centered", "They stay in the middle and lean like the home tab, with the same swipes, instead of being dragged around. Each workspace can have its own way.", look.centered, 20.dp) { onLook(look.copy(centered = it)) } }
     add(SettingsPart.Home, "Side menu", "Side menu as hexagons", "grid list drawer") { Toggle("Side menu as hexagons", "Instead of a list.", look.menuGrid, 20.dp) { onLook(look.copy(menuGrid = it)) } }
 
@@ -395,19 +414,19 @@ private fun settings(isDefaultHome: Boolean, look: Look, apps: List<AppEntry>, s
         fun which(now: Set<String>, then: (Set<String>) -> Unit) { picked = now to then }
         fun count(set: Set<String>) = apps.count { it.key in set }.let { if (it == 0) "None" else if (it == 1) "1 app" else "$it apps" }
         add(SettingsPart.Apps, "Private apps", "Hidden apps", "hide secret invisible") { Link("Hidden apps", "${count(model.hidden)}. Left out of All apps. They still open from a hexagon you put them on.", "eye-off", 0xFF4A5563) { if (model.locked.any { it in model.hidden }) actions.unlocked("Change hidden apps") { which(model.hidden, model::hide) } else which(model.hidden, model::hide) } }
-        add(SettingsPart.Apps, "Private apps", "Locked apps", "lock fingerprint pin password private") { Link("Locked apps", "${count(model.locked)}. Ask for the phone's fingerprint or PIN when opened from WorkspaceHub. Opening them from elsewhere isn't stopped.", "lock", 0xFFD9534A) { if (model.locked.isEmpty()) which(model.locked, model::lock) else actions.unlocked("Change locked apps") { which(model.locked, model::lock) } } }
+        add(SettingsPart.Apps, "Private apps", "Locked apps", "lock fingerprint pin password private") { Link("Locked apps", "${count(model.locked)}. Ask for the phone's fingerprint or PIN when opened from Kousmouli. Opening them from elsewhere isn't stopped.", "lock", 0xFFD9534A) { if (model.locked.isEmpty()) which(model.locked, model::lock) else actions.unlocked("Change locked apps") { which(model.locked, model::lock) } } }
         add(SettingsPart.Help, "If something goes wrong", "Safe mode", "plain reset broken look") { Toggle("Safe mode", "Shows the plainest look, without other apps' widgets, so you can undo a setting that causes trouble. Nothing of yours is lost.", model.safe, 20.dp) { actions.safe() } }
     }
 
     add(SettingsPart.People, "Pictures", "Find pictures for all contacts", "photo face profile whatsapp viber") { Link("Find pictures for all contacts", "Takes them from your phone's contacts for everyone on your hexagons.", "user", 0xFFC94F8D, onClick = actions.faces) }
     add(SettingsPart.People, "Pictures", "A picture from a chat app", "whatsapp viber telegram profile share photo") {
-        Block("A picture from a chat app", "Open the picture in that app, press Share and choose “Use in WorkspaceHub”. If the app has no Share button, take a screenshot and share that, then crop it.") {}
+        Block("A picture from a chat app", "Open the picture in that app, press Share and choose “Use in Kousmouli”. If the app has no Share button, take a screenshot and share that, then crop it.") {}
     }
 
-    add(SettingsPart.Help, "If something goes wrong", "Offer help when it freezes", "stuck restart") { Toggle("Offer help when it freezes", "A window lets you restart WorkspaceHub or go back to your normal home screen.", look.watch, 20.dp) { onLook(look.copy(watch = it)) } }
+    add(SettingsPart.Help, "If something goes wrong", "Offer help when it freezes", "stuck restart") { Toggle("Offer help when it freezes", "A window lets you restart Kousmouli or go back to your normal home screen.", look.watch, 20.dp) { onLook(look.copy(watch = it)) } }
     add(SettingsPart.Help, "If something goes wrong", "Crash log", "report error share") { Link("Crash log", "What went wrong and when, to read or share.", "bug", 0xFF35A9C9, onClick = actions.troubles) }
     add(SettingsPart.Help, "About", "Version", "about license tabler") {
-        Block("Version ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", "Icon library by Tabler (MIT License). Built-in fonts under the SIL Open Font License.") {}
+        Block("Kousmouli Launcher ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", "Icon library by Tabler (MIT License). Built-in fonts under the SIL Open Font License.") {}
     }
     return parts.values.flatten()
 }

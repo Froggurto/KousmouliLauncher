@@ -89,6 +89,8 @@ fun DiskView(
     leaving: Boolean = false, onGone: () -> Unit = {},
     /** Whether what a sliding finger rests on comes to the middle. Without [slide] it stays there until it is tapped. */
     snap: Boolean = false,
+    /** How round its hexagons are, if not as everywhere. */
+    corner: Float? = null,
 ) = BoxWithConstraints(modifier.clipToBounds().testTag("disk")) {
     if (disks.isEmpty()) return@BoxWithConstraints
     val density = LocalDensity.current
@@ -336,7 +338,7 @@ fun DiskView(
         }
     })
 
-    val painter = rememberPainter()
+    val painter = rememberPainter(corner)
     val font = LocalSkin.current.font
     val theme = LocalSkin.current.theme
     val colors = MaterialTheme.colorScheme

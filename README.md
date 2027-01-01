@@ -1,14 +1,16 @@
-# WorkspaceHub for Android
+# Kousmouli Launcher
 
 A native home screen made of hexagons. Kotlin and Jetpack Compose, Android 8 or newer.
 
 ## Install on a phone
 
-1. Get [`WorkspaceHub-0.14.1.apk`](apk/WorkspaceHub-0.14.1.apk) onto the phone and open it.
+1. Get [`Kousmouli-1.0.0.apk`](apk/Kousmouli-1.0.0.apk) onto the phone and open it.
 2. If Android asks, allow installs from the app you opened it with, then tap Install.
-3. Open WorkspaceHub, then use the menu (top left) > Settings and switch on "Use as my home screen".
+3. Open Kousmouli, then tap the logo (top left) > Settings and switch on "Use as my home screen".
 
 To go back, open the phone's Settings, search for "default home app" and pick the old one.
+
+It installs over WorkspaceHub, its old name, and keeps everything you set up.
 
 ## Build
 

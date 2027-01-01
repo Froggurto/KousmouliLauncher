@@ -67,7 +67,7 @@ data class Palette(val name: String, val colors: List<Pair<String, Blend>>) {
          */
         fun fromText(text: String): Palette? {
             val whole = text.take(20_000)
-            val code = Regex("WorkspaceHub palette: *([^|\n]*)\\|(.*)", RegexOption.DOT_MATCHES_ALL).find(whole)
+            val code = Regex("(?:Kousmouli|WorkspaceHub) palette: *([^|\n]*)\\|(.*)", RegexOption.DOT_MATCHES_ALL).find(whole)
             fun color(hex: String) = hex.toInt(16) or (255 shl 24)
             val colors = if (code != null) Regex("#([0-9a-fA-F]{6})(?:>#([0-9a-fA-F]{6})@(\\d{1,3}))?(?:/(\\d{1,3}))?").findAll(code.groupValues[2]).map { found ->
                 val (a, b, angle, percent) = found.destructured
@@ -84,7 +84,7 @@ data class Palette(val name: String, val colors: List<Pair<String, Blend>>) {
     }
 
     /** As text that can be sent in any chat and pasted back here. */
-    fun toText() = "WorkspaceHub palette: $name | " + colors.joinToString(" ") { (_, blend) ->
+    fun toText() = "Kousmouli palette: $name | " + colors.joinToString(" ") { (_, blend) ->
         fun hex(color: Int) = "#%06X".format(color and 0xFFFFFF)
         hex(blend.first) + (blend.second?.let { ">${hex(it)}@${blend.angle}" } ?: "") + if (blend.isClear) "/${(blend.alpha * 100).roundToInt()}" else ""
     }

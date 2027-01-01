@@ -1,8 +1,17 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#F2B366" android:pathData="M64.25,25.95L73.17,31.10L73.17,41.40L64.25,46.55L55.33,41.40L55.33,31.10z" />
-    <path android:fillColor="#F08D83" android:pathData="M74.50,43.70L83.42,48.85L83.42,59.15L74.50,64.30L65.58,59.15L65.58,48.85z" />
-    <path android:fillColor="#C3A3F2" android:pathData="M64.25,61.45L73.17,66.60L73.17,76.90L64.25,82.05L55.33,76.90L55.33,66.60z" />
-    <path android:fillColor="#86B6F6" android:pathData="M43.75,61.45L52.67,66.60L52.67,76.90L43.75,82.05L34.83,76.90L34.83,66.60z" />
-    <path android:fillColor="#6FD3B5" android:pathData="M33.50,43.70L42.42,48.85L42.42,59.15L33.50,64.30L24.58,59.15L24.58,48.85z" />
-    <path android:fillColor="#D8E27A" android:pathData="M43.75,25.95L52.67,31.10L52.67,41.40L43.75,46.55L34.83,41.40L34.83,31.10z" />
+<!-- The logo as the app icon: the dark plate behind it fills whatever shape the phone cuts. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="1875" android:viewportHeight="1875">
+  <group android:translateX="310.5" android:translateY="327.5">
+    <path android:fillAlpha="0.5" android:pathData="M266.2,393.0L263.1,395.4L260.7,398.5L259.2,402.1L258.7,406.0L258.7,814.0L259.2,817.9L260.7,821.5L263.1,824.6L266.2,827.0L357.7,879.8L365.4,849.6L288.7,805.3L288.7,414.7L627.0,219.3L853.3,350.0L891.8,337.6L634.5,189.0L630.9,187.5L627.0,187.0L623.1,187.5L619.5,189.0ZM619.5,1031.0L623.1,1032.5L627.0,1033.0L630.9,1032.5L634.5,1031.0L987.8,827.0L990.9,824.6L993.3,821.5L994.8,817.9L995.3,814.0L995.3,406.0L994.8,402.1L993.3,398.5L990.9,395.4L987.8,393.0L944.4,367.9L915.0,385.6L965.3,414.7L965.3,805.3L627.0,1000.7L412.7,876.9L399.4,903.9Z">
+        <aapt:attr name="android:fillColor"><gradient android:startX="330" android:startY="330" android:endX="900" android:endY="880" android:startColor="#0C96FF" android:endColor="#9420FF" /></aapt:attr>
+    </path>
+    <path android:strokeWidth="8" android:strokeLineJoin="round" android:pathData="M812.0,598.0L844.9,617.0L844.9,655.0L812.0,674.0L779.1,655.0L779.1,617.0ZM812.0,510.0L844.9,529.0L844.9,567.0L812.0,586.0L779.1,567.0L779.1,529.0ZM812.0,686.0L844.9,705.0L844.9,743.0L812.0,762.0L779.1,743.0L779.1,705.0ZM735.8,554.0L768.7,573.0L768.7,611.0L735.8,630.0L702.9,611.0L702.9,573.0ZM735.8,642.0L768.7,661.0L768.7,699.0L735.8,718.0L702.9,699.0L702.9,661.0ZM888.2,554.0L921.1,573.0L921.1,611.0L888.2,630.0L855.3,611.0L855.3,573.0ZM888.2,642.0L921.1,661.0L921.1,699.0L888.2,718.0L855.3,699.0L855.3,661.0Z">
+        <aapt:attr name="android:strokeColor"><gradient android:startX="330" android:startY="330" android:endX="900" android:endY="880" android:startColor="#0C96FF" android:endColor="#9420FF" /></aapt:attr>
+    </path>
+    <path android:pathData="M522,310 C530,486 478,750 348,966 C402,800 430,610 438,438 C396,450 352,476 314,510 C384,442 464,394 522,310 Z">
+        <aapt:attr name="android:fillColor"><gradient android:startX="330" android:startY="330" android:endX="900" android:endY="880" android:startColor="#0C96FF" android:endColor="#9420FF" /></aapt:attr>
+    </path>
+    <path android:pathData="M972,334 C782,366 502,524 500,640 C500,734 674,826 816,852 C726,798 596,718 594,640 C594,562 784,446 972,334 Z">
+        <aapt:attr name="android:fillColor"><gradient android:startX="330" android:startY="330" android:endX="900" android:endY="880" android:startColor="#0C96FF" android:endColor="#9420FF" /></aapt:attr>
+    </path>
+  </group>
 </vector>

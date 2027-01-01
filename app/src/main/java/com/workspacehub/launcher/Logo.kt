@@ -49,9 +49,11 @@ data class IconStyle(
     val brand: Boolean = false,
     /** How much thicker the strokes of the logo are, from -1 to 1. */
     val weight: Float = 0f,
+    /** Whether it is drawn in the Kousmouli style, see [Duo]. Then only [zoom] and [shape] with its second color count. */
+    val duo: Boolean = false,
 ) {
     override fun toString() = listOf(
-        fill ?: "auto", zoom, second ?: "none", angle, keep, carry ?: "auto", symbol ?: "auto", shape ?: "auto", inner ?: "auto", joined, shapeSecond ?: "none", shapeAngle, shaded, brand, "w$weight",
+        fill ?: "auto", zoom, second ?: "none", angle, keep, carry ?: "auto", symbol ?: "auto", shape ?: "auto", inner ?: "auto", joined, shapeSecond ?: "none", shapeAngle, shaded, brand, "w$weight", if (duo) "duo" else "plain",
     ).joinToString(" ")
 
     /** The color or gradient for the logo itself. */
@@ -73,7 +75,7 @@ data class IconStyle(
                 parts.getOrNull(7)?.toIntOrNull(), parts.getOrNull(8)?.toIntOrNull(), parts.getOrNull(9) == "true",
                 parts.getOrNull(10)?.toIntOrNull(), (parts.getOrNull(11)?.toIntOrNull() ?: 135).mod(360), parts.getOrNull(12) == "true", parts.getOrNull(13) == "true", 
                 // 0.10 could turn logos into lines and kept how detailed those were here.
-                parts.getOrNull(14)?.takeIf { it.startsWith("w") }?.drop(1)?.toFloatOrNull()?.coerceIn(-1f, 1f) ?: 0f,
+                parts.getOrNull(14)?.takeIf { it.startsWith("w") }?.drop(1)?.toFloatOrNull()?.coerceIn(-1f, 1f) ?: 0f, parts.getOrNull(15) == "duo",
             )
         }.getOrDefault(IconStyle())
     }
@@ -92,6 +94,9 @@ class Logo private constructor(
     private val front: Bitmap, private val middle: Offset, private val reach: Float, val ground: Blend, private val back: Bitmap? = null,
     private val round: IconPlate? = null, val carries: Boolean = false, private val ink: Color? = null, private val full: Boolean = false,
 ) {
+    /** The colors for the Kousmouli style if it has none to go by. */
+    var tone: Blend = Duo.tones[0]
+
     /** Whether it has colors of its own that can go on to the sides. */
     val canCarry get() = round != null
     /** Whether its own background can be taken away. */
@@ -157,11 +162,50 @@ class Logo private constructor(
 
     /** Draws it as a square around the hexagon. With [flow] there is also a version without its background, for one that goes on across hexagons. */
     fun at(style: IconStyle, size: Int, flow: Boolean = false): HexIcon {
+        if (style.duo) return duo(style, size)
         if (style.weight != 0f && canWeigh) weighing(style.weight).let { if (it !== this) return it.at(style.copy(weight = 0f), size, flow) }
         val result = draw(style, size, true)
         val rims = rimColors(result)
         val spread = (style.blend ?: ground).takeIf { flow && (style.fill != null || ink != null) }
         return HexIcon(result, mainColor(result), averageOf(rims), rims, spread, if (spread != null) draw(style, size, false) else null)
+    }
+
+    /** The logo and nothing behind it, or null if it is a picture that has no logo to take out. */
+    private val essence: Bitmap? by lazy {
+        if (ink != null) front
+        // A plate that is the icon's whole background goes, but a smaller disc belongs to the logo.
+        else if (round != null && !pieced && round.cover == null && (full || back != null && round.width > front.width * .58f)) (round.strokes ?: round.bare)?.takeIf { logo ->
+            // Out of a photo that takes only scraps.
+            round.varied < .3f || colorGroups(logo).let { all -> all.isNotEmpty() && all.maxOf { it.second } > .55f }
+        }
+        else front.takeIf { !full && it.pixels().let { all -> all.count { p -> p ushr 24 > 127 } > all.size / 150 } }
+    }
+
+    /** The Kousmouli style: the logo in two shades on a black plate. A picture without a logo lies on it as a smaller hexagon. */
+    private fun duo(style: IconStyle, size: Int): HexIcon {
+        val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(result)
+        canvas.drawColor(Duo.PLATE.toArgb())
+        val soft = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        val half = size / 2f
+        val logo = essence
+        val painted = if (logo == null) {
+            val picture = draw(IconStyle(), size, true)
+            val r = half * .66f * style.zoom.coerceAtMost(1.4f)
+            val hole = android.graphics.Path().apply { HexPlate.outline.forEachIndexed { i, p -> if (i == 0) moveTo(half + p.x * r, half + p.y * r) else lineTo(half + p.x * r, half + p.y * r) }; close() }
+            canvas.drawPath(hole, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                shader = android.graphics.BitmapShader(picture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(android.graphics.Matrix().apply { setScale(r / half, r / half, half, half) }) }
+            })
+            Duo.Painted(Blend(brand), false)
+        } else {
+            val drawn = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            // Drawings already have the right size. Logos are made to match each other, whatever room they came with.
+            val (at, far) = if (ink != null) middle to reach else boxOf(logo)
+            val scale = half * (if (ink != null) 1f else .74f) * style.zoom / far
+            Canvas(drawn).drawBitmap(logo, null, RectF(half - at.x * scale, half - at.y * scale, half + (logo.width - at.x) * scale, half + (logo.height - at.y) * scale), soft)
+            Duo.paint(drawn, if (ink != null) null else brand, tone, style.paint, ground.middle.takeIf { back != null && ink == null }).also { canvas.drawBitmap(drawn, 0f, 0f, null) }
+        }
+        return HexIcon(result, painted.blend.middle, Duo.PLATE, duo = true, bland = painted.bland)
     }
 
     private fun draw(style: IconStyle, size: Int, grounded: Boolean): Bitmap {
@@ -319,6 +363,20 @@ class Logo private constructor(
             return dark
         }
     }
+}
+
+/** The middle of what is drawn in [picture], and the radius of the smallest hexagon around it. */
+private fun boxOf(picture: Bitmap): Pair<Offset, Float> {
+    val pixels = picture.pixels()
+    val w = picture.width
+    var left = w; var top = picture.height; var right = 0; var bottom = 0
+    fun each(run: (x: Int, y: Int) -> Unit) { for (y in 0 until picture.height) for (x in 0 until w) if (pixels[y * w + x] ushr 24 > 90) run(x, y) }
+    each { x, y -> left = minOf(left, x); top = minOf(top, y); right = maxOf(right, x + 1); bottom = maxOf(bottom, y + 1) }
+    if (right == 0) return Offset(w / 2f, picture.height / 2f) to w / 2f
+    val middle = Offset((left + right) / 2f, (top + bottom) / 2f)
+    var reach = 1f
+    each { x, y -> val dx = abs(x + .5f - middle.x); val dy = abs(y + .5f - middle.y); reach = maxOf(reach, dx * 2 / sqrt(3f), dy + dx / sqrt(3f)) }
+    return middle to reach
 }
 
 private fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }

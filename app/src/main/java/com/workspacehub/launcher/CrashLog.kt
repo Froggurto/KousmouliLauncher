@@ -72,7 +72,7 @@ class CrashLog(private val folder: File) {
         /** What is needed to make sense of a report. */
         fun about(context: Context): String {
             val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
-            return "WorkspaceHub $version, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}"
+            return "Kousmouli $version, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}"
         }
     }
 }
@@ -89,7 +89,7 @@ fun CrashLogPage(log: CrashLog, onBack: () -> Unit) {
         Text(if (troubles.isEmpty()) "Nothing has gone wrong since the log was last cleared." else "This stays on your phone. A report can mention things you were using, so look through it before you share it.", color = quiet)
         if (troubles.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MainButton({
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "WorkspaceHub crash log").putExtra(Intent.EXTRA_TEXT, text())
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Kousmouli crash log").putExtra(Intent.EXTRA_TEXT, text())
                 runCatching { context.startActivity(Intent.createChooser(send, "Share the crash log")) }
             }) { Text("Share") }
             SideButton({ context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Crash log", text())) }) { Text("Copy") }

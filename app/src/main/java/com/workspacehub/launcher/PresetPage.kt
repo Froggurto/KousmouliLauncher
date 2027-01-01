@@ -65,7 +65,7 @@ fun PresetPage(model: LauncherViewModel, onBack: () -> Unit) {
     val load = rememberLauncherForActivityResult(OpenDocument()) { from ->
         if (from != null) scope.launch {
             val preset = withContext(Dispatchers.IO) { readPreset(context.contentResolver, from) }
-            if (preset == null) model.message = "That file isn't a WorkspaceHub preset." else asking = preset
+            if (preset == null) model.message = "That file isn't a Kousmouli preset." else asking = preset
         }
     }
     @Composable fun One(preset: Preset, mine: Boolean) = Row(
@@ -136,7 +136,8 @@ fun WelcomePage(model: LauncherViewModel, isDefaultHome: Boolean, onSetHome: (Bo
         ).mapNotNull { context.packageManager.resolveActivity(it, 0)?.activityInfo?.packageName }.distinct()
         packages.mapNotNull { name -> model.apps?.find { it.key.startsWith("$name/") } }
     }
-    FormPage("Welcome to WorkspaceHub", model::welcomed) {
+    FormPage("Welcome to Kousmouli Launcher", model::welcomed) {
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_kousmouli), null, Modifier.size(120.dp).align(Alignment.CenterHorizontally))
         Text("Hold a hexagon to add something to it, and hold and drag to move it. Slide from the middle onto an app to open it. Here are some choices to begin with, and you can change all of them later.", color = quiet)
         Heading("How should it look?")
         Pick("Look", Presets.builtIn, Presets.builtIn.find { Presets.look(JSONObject(it.text).getJSONObject("look").let { look -> Presets.settings(look.toString()) }, model.own).copy(feel = model.own.feel) == model.own }, { it.name }, lead = { Taste(it) }) { model.change(Presets.look(Presets.settings(JSONObject(it.text).getJSONObject("look").toString()), model.own)) }

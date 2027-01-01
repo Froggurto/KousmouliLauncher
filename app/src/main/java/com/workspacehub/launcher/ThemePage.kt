@@ -84,7 +84,7 @@ fun ThemePage(look: Look, auto: Blend, presets: List<Pair<String, Int>>, apps: L
                 }
             }
         }
-        Toggle("One gradient across all hexagons", "Instead of starting again on each one. For app icons, WorkspaceHub's icons and shortcut buttons that follow a gradient above.", look.flow, 0.dp) { onLook(look.copy(flow = it)) }
+        Toggle("One gradient across all hexagons", "Instead of starting again on each one. For app icons, Kousmouli's icons and shortcut buttons that follow a gradient above.", look.flow, 0.dp) { onLook(look.copy(flow = it)) }
     }
     if (choosing) AppsDialog(apps, look.appsOnly ?: apps.map { it.key }.toSet(), "Save", { choosing = false }) { chosen ->
         choosing = false
