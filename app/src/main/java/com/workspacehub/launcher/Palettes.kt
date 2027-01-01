@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /** Colors, or gradients, that go well together. Each has a name for screen readers. */
 data class Palette(val name: String, val colors: List<Pair<String, Blend>>) {
@@ -30,50 +31,85 @@ data class Palette(val name: String, val colors: List<Pair<String, Blend>>) {
         /** What the launcher always offered for painting. */
         val Basic = Palette("Basic", Paints.map { it.first to Blend(it.second) })
 
+        /** On offer until you choose others in Settings. */
+        val usual = setOf("Icons", "Basic", "Glass", RECENT, SAVED)
+
         /** Those that come with WorkspaceHub. The first has the colors of its own icons. */
         val all: List<Palette> by lazy {
+            fun clear(color: Long, alpha: Float) = Blend(color.toInt()).clear(alpha)
             listOf(
                 of("Icons", listOf(Color(0xFFF4F5F6), Color(0xFF111316)).map { Blend(it) } + Symbol.entries.map { Blend(it.color.toInt()) }), Basic,
-                of("Vibrant", 0xFF3B30, 0xFF7A00, 0xFFC700, 0x34C759, 0x00C2A8, 0x00A3FF, 0x2F5BFF, 0x7B3FF2, 0xD62FE0, 0xFF2D78),
-                of("Neon", 0xFF1744, 0xFF6D00, 0xFFEA00, 0x76FF03, 0x00FF9D, 0x00F0FF, 0x2979FF, 0x9D00FF, 0xF000FF, 0xFF0080),
-                of("Rustic", 0x8C3B2A, 0xB5651D, 0xC98B3C, 0xA68A4F, 0x6F7247, 0x4C5B45, 0x5A6B6E, 0x3F4A56, 0x6B4A3A, 0x3E2C23, 0xD9C6A5),
-                of("Pastel", 0xFFB3BA, 0xFFCBA4, 0xFFE9A8, 0xD3F0B0, 0xB5EAD7, 0xB3E5FC, 0xB9CCFF, 0xCDB9FF, 0xF1C0E8, 0xF7E6DA),
-                of("Earth", 0x5B4636, 0x7D5A44, 0xA47551, 0xC9A27E, 0xE3CDB0, 0x8A8F5C, 0x5E6B3F, 0x3C4A33, 0x70655C, 0x2C2A26),
-                of("Ocean", 0x03254C, 0x0B4F8A, 0x1E7FC2, 0x3BA7DB, 0x7CCDE8, 0xB8E6EE, 0x2A9D8F, 0x14746F, 0x0F4C4A, 0xF0DDB6),
-                of("Forest", 0x132A13, 0x1F4D2B, 0x31572C, 0x4F772D, 0x90A955, 0xC6D68F, 0x7A5C3E, 0x4A3728, 0xB23A30, 0xE8E4C9),
-                of("Sunset", 0x2B1B4E, 0x5A2A82, 0x9B2C85, 0xD1386F, 0xF2545B, 0xFF7F50, 0xFFA552, 0xFFC971, 0xFFE3A3, 0x3D4C7C),
-                of("Jewels", 0x9B111E, 0xC2410C, 0xC58B14, 0x0F7B4B, 0x006D77, 0x0F52BA, 0x3B2E8C, 0x6A2C91, 0x9E1B64, 0x1B1B2F),
-                of("Candy", 0xFF5FA2, 0xFF8FC7, 0xFFB86B, 0xFFE066, 0x9BEC6F, 0x5FE3C0, 0x62C8FF, 0x8C9BFF, 0xC58CFF, 0xFFF3F8),
-                of("Retro", 0xE4572E, 0xF3A712, 0xF0E0B2, 0xA8C686, 0x669BBC, 0x29335C, 0x8D3B72, 0x3C7A78, 0xD98E73, 0x2E2E2E),
-                of("Nordic", 0x2E3440, 0x434C5E, 0x5E81AC, 0x81A1C1, 0x88C0D0, 0x8FBCBB, 0xA3BE8C, 0xEBCB8B, 0xD08770, 0xBF616A, 0xB48EAD, 0xECEFF4),
-                of("Coffee", 0x2B1A12, 0x4B2E20, 0x6F4532, 0x946246, 0xB98562, 0xD6AC87, 0xEAD0B3, 0xF6EBDD, 0x7B6A5B, 0x3A3A3A),
-                of("Grays", 0x000000, 0x16181C, 0x2A2D31, 0x40454B, 0x5B6169, 0x7C838C, 0xA0A7AF, 0xC4C9CF, 0xE2E5E9, 0xFFFFFF),
+                of("Glass", listOf(
+                    clear(0xFFFFFF, .06f), clear(0xFFFFFF, .22f), clear(0xFFFFFF, .45f), clear(0x0B0D10, .3f), clear(0x0B0D10, .6f), clear(0x4DA3FF, .3f), clear(0x2FE0C0, .28f), clear(0x8A6BFF, .32f), clear(0xFF6FA8, .3f), clear(0xFFB45A, .3f),
+                    Blend(0x7FD8FF, 0xB48CFF).clear(.34f), Blend(0xFFC46B, 0xFF6FA8).clear(.34f),
+                )),
                 of("Gradients", listOf(
                     0xFF7C3AEDL to 0xFFEC4899L, 0xFF2563EBL to 0xFF06B6D4L, 0xFFFF512FL to 0xFFF09819L, 0xFF11998EL to 0xFF38EF7DL, 0xFF8E2DE2L to 0xFF4A00E0L, 0xFFFC466BL to 0xFF3F5EFBL,
                     0xFF0F2027L to 0xFF2C5364L, 0xFFF7971EL to 0xFFFFD200L, 0xFFEE9CA7L to 0xFFFFDDE1L, 0xFF232526L to 0xFF414345L, 0xFFFF9A9EL to 0xFFA18CD1L, 0xFF00C6FFL to 0xFF0072FFL,
                 ).map { (a, b) -> Blend(a.toInt(), b.toInt()) }),
+                of("Vibrant", 0xFF3B30, 0xFF7A00, 0xFFC700, 0x34C759, 0x00C2A8, 0x00A3FF, 0x2F5BFF, 0x7B3FF2, 0xD62FE0, 0xFF2D78),
+                of("Neon", 0xFF1744, 0xFF6D00, 0xFFEA00, 0x76FF03, 0x00FF9D, 0x00F0FF, 0x2979FF, 0x9D00FF, 0xF000FF, 0xFF0080),
+                of("Pastel", 0xFFB3BA, 0xFFCBA4, 0xFFE9A8, 0xD3F0B0, 0xB5EAD7, 0xB3E5FC, 0xB9CCFF, 0xCDB9FF, 0xF1C0E8, 0xF7E6DA),
+                of("Jewels", 0x9B111E, 0xC2410C, 0xC58B14, 0x0F7B4B, 0x006D77, 0x0F52BA, 0x3B2E8C, 0x6A2C91, 0x9E1B64, 0x1B1B2F),
+                of("Ocean", 0x03254C, 0x0B4F8A, 0x1E7FC2, 0x3BA7DB, 0x7CCDE8, 0xB8E6EE, 0x2A9D8F, 0x14746F, 0x0F4C4A, 0xF0DDB6),
+                of("Sunset", 0x2B1B4E, 0x5A2A82, 0x9B2C85, 0xD1386F, 0xF2545B, 0xFF7F50, 0xFFA552, 0xFFC971, 0xFFE3A3, 0x3D4C7C),
+                of("Forest", 0x132A13, 0x1F4D2B, 0x31572C, 0x4F772D, 0x90A955, 0xC6D68F, 0x7A5C3E, 0x4A3728, 0xB23A30, 0xE8E4C9),
+                of("Rustic", 0x8C3B2A, 0xB5651D, 0xC98B3C, 0xA68A4F, 0x6F7247, 0x4C5B45, 0x5A6B6E, 0x3F4A56, 0x6B4A3A, 0x3E2C23, 0xD9C6A5),
+                of("Nordic", 0x2E3440, 0x434C5E, 0x5E81AC, 0x81A1C1, 0x88C0D0, 0x8FBCBB, 0xA3BE8C, 0xEBCB8B, 0xD08770, 0xBF616A, 0xB48EAD, 0xECEFF4),
+                of("Coffee", 0x2B1A12, 0x4B2E20, 0x6F4532, 0x946246, 0xB98562, 0xD6AC87, 0xEAD0B3, 0xF6EBDD, 0x7B6A5B, 0x3A3A3A),
+                of("Grays", 0x000000, 0x16181C, 0x2A2D31, 0x40454B, 0x5B6169, 0x7C838C, 0xA0A7AF, 0xC4C9CF, 0xE2E5E9, 0xFFFFFF),
             )
         }
+
+        /**
+         * Finds a palette in whatever someone pasted or sent: one shared from here, a list of color codes, a link with them in it or a GIMP palette.
+         * Null if there is no color in it.
+         */
+        fun fromText(text: String): Palette? {
+            val whole = text.take(20_000)
+            val code = Regex("WorkspaceHub palette: *([^|\n]*)\\|(.*)", RegexOption.DOT_MATCHES_ALL).find(whole)
+            fun color(hex: String) = hex.toInt(16) or (255 shl 24)
+            val colors = if (code != null) Regex("#([0-9a-fA-F]{6})(?:>#([0-9a-fA-F]{6})@(\\d{1,3}))?(?:/(\\d{1,3}))?").findAll(code.groupValues[2]).map { found ->
+                val (a, b, angle, percent) = found.destructured
+                Blend(color(a), if (b.isEmpty()) null else color(b), (angle.toIntOrNull() ?: 135) % 360).let { if (percent.isEmpty()) it else it.clear(percent.toInt().coerceIn(0, 100) / 100f) }
+            }.toList()
+            else if (whole.startsWith("GIMP Palette")) Regex("(?m)^ *(\\d{1,3})\\s+(\\d{1,3})\\s+(\\d{1,3})").findAll(whole).map { Blend(Color(it.groupValues[1].toInt().coerceAtMost(255), it.groupValues[2].toInt().coerceAtMost(255), it.groupValues[3].toInt().coerceAtMost(255))) }.toList()
+            else Regex("(?<![0-9a-zA-Z])(?:#|0x)?([0-9a-fA-F]{6})(?![0-9a-zA-Z])").findAll(whole).toList().let { all ->
+                // Words such as "decade" could be codes too, so they only count next to real ones.
+                if (all.none { '#' in it.value || it.groupValues[1].any(Char::isDigit) }) emptyList() else all.map { Blend(color(it.groupValues[1])) }
+            }
+            val name = code?.groupValues?.get(1)?.trim() ?: Regex("(?m)^Name: *(.+)$").find(whole)?.groupValues?.get(1)?.trim()
+            return colors.distinct().take(24).ifEmpty { null }?.let { of(name.orEmpty().take(20).ifBlank { "New palette" }, it) }
+        }
+    }
+
+    /** As text that can be sent in any chat and pasted back here. */
+    fun toText() = "WorkspaceHub palette: $name | " + colors.joinToString(" ") { (_, blend) ->
+        fun hex(color: Int) = "#%06X".format(color and 0xFFFFFF)
+        hex(blend.first) + (blend.second?.let { ">${hex(it)}@${blend.angle}" } ?: "") + if (blend.isClear) "/${(blend.alpha * 100).roundToInt()}" else ""
     }
 }
 
 private const val SUGGESTED = "Suggested"
-private const val RECENT = "Recent"
-private const val SAVED = "Saved"
+const val RECENT = "Recent"
+const val SAVED = "Saved"
 
 /** The palettes to choose from here. [suggested] are colors that suit what is being colored, such as an icon's own. Without [gradients], only single colors. */
 @Composable
-fun palettesFor(suggested: List<Pair<String, Int>>?, gradients: Boolean): List<Palette> {
+fun palettesFor(suggested: List<Pair<String, Int>>?, gradients: Boolean, clear: Boolean): List<Palette> {
     val store = LocalSwatches.current
     val own = store?.palettes.orEmpty()
+    val shown = store?.shown ?: Palette.usual
     return buildList {
         // The basic colors are in the list anyway.
         if (suggested != null && suggested !== Paints) add(Palette(SUGGESTED, suggested.map { it.first to Blend(it.second) }))
-        if (store != null && store.recent.isNotEmpty()) add(Palette(RECENT, store.recent.mapIndexed { i, blend -> "Recent ${i + 1}" to blend }))
-        if (store != null && store.saved.isNotEmpty()) add(Palette(SAVED, store.saved.map { "Saved ${it.first}" to it.second }))
+        if (store != null && store.recent.isNotEmpty() && RECENT in shown) add(Palette(RECENT, store.recent.mapIndexed { i, blend -> "Recent ${i + 1}" to blend }))
+        if (store != null && store.saved.isNotEmpty() && SAVED in shown) add(Palette(SAVED, store.saved.map { "Saved ${it.first}" to it.second }))
         addAll(own)
-        addAll(Palette.all)
-    }.map { if (gradients) it else it.copy(colors = it.colors.filter { color -> color.second.second == null }) }.filter { it.colors.isNotEmpty() || it in own }
+        addAll(Palette.all.filter { it.name in shown })
+        // There is always something to choose from.
+        if (isEmpty()) add(Palette.Basic)
+    }.map { it.copy(colors = it.colors.filter { (_, color) -> (gradients || color.second == null) && (clear || !color.isClear) }) }.filter { it.colors.isNotEmpty() }.ifEmpty { listOf(Palette.Basic) }
 }
 
 /** The one of [all] that was open last, or the first choice here. */
@@ -98,7 +134,7 @@ fun PalettePick(all: List<Palette>, open: Palette) {
 
 /** The first colors of a palette, side by side. */
 @Composable
-private fun Strip(palette: Palette) = Row(Modifier.clip(MaterialTheme.shapes.extraSmall)) {
+fun Strip(palette: Palette) = Row(Modifier.clip(MaterialTheme.shapes.extraSmall)) {
     for ((_, blend) in palette.colors.take(5)) Box(Modifier.size(11.dp, 22.dp).background(blend.brush))
 }
 
@@ -125,7 +161,8 @@ private fun PaletteForm(start: Palette, old: String?, taken: Set<String>, onClos
         }
     }
     colors.getOrNull(at)?.let { blend ->
-        key(at) { ColorMixer(blend.first, "") { colors[at] = blend.copy(first = it) } }
+        key(at) { ColorMixer(blend.solid.first, "") { colors[at] = blend.copy(first = it).clear(blend.alpha) } }
+        Measure("Transparency", 1 - blend.alpha, 0f..1f, Steps.clear) { colors[at] = blend.clear(1 - (it * 20).roundToInt() / 20f) }
         TextButton({ colors.removeAt(at); at = -1 }, contentPadding = PaddingValues(0.dp)) { Text("Take this color out") }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {

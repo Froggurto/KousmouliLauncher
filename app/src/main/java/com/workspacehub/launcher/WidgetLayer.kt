@@ -60,7 +60,7 @@ fun relayTo(widgets: PhoneWidgets?, cell: Cell, widget: FieldItem.Widget, cellPi
 @Composable
 fun WidgetLayer(
     widgets: List<Pair<Cell, FieldItem.Widget>>, minute: State<LocalDateTime>, view: () -> GridView, lean: () -> Offset,
-    onPress: (Cell) -> Unit, onMenu: (Cell) -> Unit,
+    onPress: (Cell) -> Unit, onMenu: (Cell) -> Unit, corner: Float = Feel.now.corner,
 ) {
     for ((cell, widget) in widgets) key(cell) {
         val phone = widget.kind == WidgetKind.Phone
@@ -68,7 +68,7 @@ fun WidgetLayer(
         val shrink = if (phone) widget.shrink() else 1f
         val (wide, high) = box.width * CELL_DP / shrink to box.height * CELL_DP / shrink
         val at = cell.center + box.center
-        val outline = remember(widget.shape) { joinedOutline(widget.shape, Cell(0, 0)) }
+        val outline = remember(widget.shape, corner) { joinedOutline(widget.shape, Cell(0, 0), corner) }
         val round = widget.data["round"]?.toFloatOrNull() ?: 16f
         val modifier = Modifier.graphicsLayer {
             val now = view()
@@ -105,7 +105,7 @@ private fun PhoneFace(widget: FieldItem.Widget, wide: Float, high: Float, modifi
     val there = remember(id) { id != null && widgets?.infoOf(id) != null }
     if (!there || widgets == null) return Box(modifier, Alignment.Center) { Text("This widget is gone. Hold it to remove it.", Modifier.padding(8.dp), Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
     val theme = LocalSkin.current.theme
-    val tint = when (widget.data["tint"]) { null -> null; "theme" -> theme.middle.toArgb(); else -> widget.data["tint"]!!.toIntOrNull() }
+    val tint = when (widget.data["tint"]) { null -> null; "theme" -> theme.solid.middle.toArgb(); else -> widget.data["tint"]!!.toIntOrNull() }
     Box(modifier) {
         // Touches come through the grid, which also has to tell a tap from a drag.
         AndroidView({ FrameLayout(it) }, Modifier.fillMaxSize()) { frame ->

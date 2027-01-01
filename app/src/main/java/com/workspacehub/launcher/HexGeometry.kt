@@ -16,7 +16,10 @@ val BLOCK_HEIGHT get() = Feel.now.height
  * [eye] is how far away it is seen from; nearer looks more dramatic. [tip] is how far the blocks
  * themselves lean, which shows the sides away from the finger. A wide grid leans less than its blocks.
  */
-class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val eye: Float = radius * 9, tip: Offset = lean) {
+class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val eye: Float = radius * 9, private val tip: Offset = lean, private val base: Float = radius) {
+    /** The same plate for a hexagon that is [by] times as large as the rest. */
+    fun sized(by: Float) = if (by == 1f) this else HexPlate(radius * by, lean, eye, tip, base)
+
     private val sinX = sin(lean.x * MAX_LEAN)
     private val cosX = cos(lean.x * MAX_LEAN)
     private val sinY = sin(lean.y * MAX_LEAN)
@@ -29,13 +32,7 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
     /** Sorts blocks for drawing: those farthest the way everything leans come first, since the rest cover their sides. */
     fun depth(at: Offset) = -(at.x * toward.x + at.y * toward.y)
 
-    fun center(slot: Int): Offset {
-        val outer = slot - HOME_SLOTS
-        val angle = (if (outer < 0) 30 + 60 * slot else 30 * outer) * RAD
-        // In the outer ring, every second hexagon sits in the notch between two inner ones, so a little closer.
-        val distance = radius * sqrt(3f) * GAP * if (outer < 0) 1f else if (outer % 2 == 1) 2f else sqrt(3f)
-        return Offset(distance * sin(angle), -distance * cos(angle))
-    }
+    fun center(slot: Int): Offset = homeCell(slot).center * (radius * GAP)
 
     /**
      * Where a point lands on screen. A block's top face keeps its true place and its foot shows
@@ -50,7 +47,7 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
         val y1 = y0 * cosY + z1 * sinY
         val z2 = -y0 * sinY + z1 * cosY
         val scale = eye / (eye - z2)
-        return Offset((x1 + lean.x * radius * SHIFT) * scale, (y1 + lean.y * radius * SHIFT) * scale)
+        return Offset((x1 + lean.x * base * SHIFT) * scale, (y1 + lean.y * base * SHIFT) * scale)
     }
 
     /** The point on the plate's top face that is drawn at [screen]. */
@@ -61,14 +58,16 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
         return p
     }
 
-    /** The home slot under [point] as drawn right now, or null for the center and the space outside. */
-    fun slotAt(point: Offset, height: Float, slots: Int = HOME_SLOTS): Int? = (0 until slots).firstOrNull { slot ->
-        val c = center(slot)
+    /** The home slot under [point] as drawn right now, or null for the space outside. */
+    fun slotAt(point: Offset, height: Float, slots: Int = HOME_SLOTS): Int? = (0 until slots).firstOrNull { covers(point, center(it), height) }
+
+    /** Whether the hexagon at [c] is under [point] as drawn right now. */
+    fun covers(point: Offset, c: Offset, height: Float = radius * BLOCK_HEIGHT): Boolean {
         val d = point - project(c.x, c.y, height * .75f)
         val x = abs(d.x)
         // A little larger than the drawn hexagon, so edges are forgiving.
         val r = radius * 1.06f
-        x <= r * sqrt(3f) / 2 && abs(d.y) <= r - x / sqrt(3f)
+        return x <= r * sqrt(3f) / 2 && abs(d.y) <= r - x / sqrt(3f)
     }
 
     companion object {
@@ -88,8 +87,16 @@ class HexPlate(val radius: Float, val lean: Offset = Offset.Zero, private val ey
             val fine = roundCorners(points, corner = corner)
             val simple = roundCorners(points, 3, corner)
         }
-        private var made = Outlines(Feel.now.corner)
-        @Synchronized private fun now() = made.let { if (it.corner == Feel.now.corner) it else Outlines(Feel.now.corner).also { fresh -> made = fresh } }
+        // A few, since a workspace can have a shape of its own.
+        private var made = emptyList<Outlines>()
+        @Synchronized private fun of(corner: Float) = made.find { it.corner == corner } ?: Outlines(corner).also { made = (listOf(it) + made).take(6) }
+        private fun now() = of(Feel.now.corner)
+
+        /** The same two outlines with corners as round as [corner]. */
+        fun outline(corner: Float): List<Offset> = of(corner).fine
+        fun simpleOutline(corner: Float): List<Offset> = of(corner).simple
+        /** Whether a shape is one hexagon, rather than several joined. */
+        fun isSingle(shape: List<Offset>) = made.any { it.fine === shape || it.simple === shape }
 
         /** A unit pointy-top hexagon with rounded corners, as points in order around the edge. */
         val outline: List<Offset> get() = now().fine

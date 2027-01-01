@@ -21,11 +21,11 @@ data class Chat(val name: String, val link: String)
 
 /** What you keep for one repository: its logo, Claude chats, to-dos and notes. */
 data class Project(
-    val chats: List<Chat> = emptyList(), val color: Int = SLATE, val logo: String? = null,
+    val chats: List<Chat> = emptyList(), val color: Blend = Blend(SLATE), val logo: String? = null,
     val favorite: Boolean = false, val tasks: String? = null, val notes: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().put("chats", JSONArray(chats.map { JSONObject().put("name", it.name).put("link", it.link) }))
-        .put("color", color).putOpt("logo", logo).put("favorite", favorite).putOpt("tasks", tasks).putOpt("notes", notes)
+        .put("color", color.toJson()).putOpt("logo", logo).put("favorite", favorite).putOpt("tasks", tasks).putOpt("notes", notes)
 
     companion object {
         fun fromJson(json: JSONObject): Project {
@@ -33,13 +33,13 @@ data class Project(
             val list = json.optJSONArray("chats") ?: JSONArray()
             // Before 0.6 a project had one chat without a name.
             val chats = List(list.length()) { i -> list.getJSONObject(i).let { Chat(it.getString("name"), it.getString("link")) } } + listOfNotNull(text("chat")?.let { Chat("Claude chat", it) })
-            return Project(chats, json.optInt("color", SLATE), text("logo"), json.optBoolean("favorite"), text("tasks"), text("notes"))
+            return Project(chats, Blend.of(json.opt("color")) ?: Blend(SLATE), text("logo"), json.optBoolean("favorite"), text("tasks"), text("notes"))
         }
     }
 }
 
 /** A project as something to put on a hexagon. */
-fun Repo.tile(project: Project?) = Tile.Link(short, PROJECT_LINK + name, project?.color ?: SLATE, project?.logo)
+fun Repo.tile(project: Project?) = Tile.Link(short, PROJECT_LINK + name, project?.color ?: Blend(SLATE), project?.logo)
 
 /** A Claude chat's link: on claude.ai, or one that opens the Claude app directly. */
 fun chatLink(text: String): String? = claudeLink(text) ?: text.trim().takeIf { Regex("claude://\\S+").matches(it) }

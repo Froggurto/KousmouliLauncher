@@ -79,7 +79,7 @@ fun PresetPage(model: LauncherViewModel, onBack: () -> Unit) {
         }
         if (mine) IconButton({ model.dropPreset(preset) }, Modifier.semantics { contentDescription = "Delete ${preset.name}" }) { Glyphs.find("trash")?.let { GlyphIcon(it, 20.dp, quiet) } }
     }
-    FormPage("Presets and backup", onBack) {
+    FormPage("Presets and backup", onBack, keep = true) {
         Text("Tap one to try it. You then choose whether to keep it or go back.", color = quiet)
         if (model.canGoBack) SideButton(model::undoPreset) { Text("Go back to before the last preset") }
         Heading("Ready-made looks")

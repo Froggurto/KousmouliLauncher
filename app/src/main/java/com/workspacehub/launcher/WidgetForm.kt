@@ -110,8 +110,11 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
             else -> Unit
         }
         note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (kind == WidgetKind.Phone) Text("Color around it", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-        if (kind != WidgetKind.Photo || widget.data["picture"] == null && photo == null) ColorRow(widget.color, (if (kind == WidgetKind.Phone) "Matches the widget" else "Its own colors") to SLATE) { widget = widget.copy(color = it) }
+        if (kind != WidgetKind.Photo || widget.data["picture"] == null && photo == null) {
+            val skin = LocalSkin.current
+            BlendChoice(widget.color, skin.widgets ?: Blend(if (kind == WidgetKind.Phone) SLATE else kind.hue.toInt()), null, title = if (kind == WidgetKind.Phone) "Color around it" else "Color", autoName = if (kind == WidgetKind.Phone) "Matches the widget" else if (skin.widgets != null) "As in Theme and colors" else "Its own colors") { widget = widget.copy(color = it) }
+            if (kind != WidgetKind.Phone && (widget.color != null || skin.widgets != null)) Pick("Filled with", listOf("A picture in this color", "Only the color"), if (widget.plain) "Only the color" else "A picture in this color", { it }) { set("plain", if (it == "Only the color") "true" else null) }
+        }
         val ready = when (kind) {
             WidgetKind.Weather -> !widget.data["city"].isNullOrBlank()
             WidgetKind.Countdown -> widget.data["date"] != null
@@ -243,8 +246,8 @@ private fun PhoneFields(widget: FieldItem.Widget, set: (String, String?) -> Unit
     }
     val tint = widget.data["tint"]
     val kinds = listOf("Its own", "Your theme", "One color")
-    Pick("Colors", kinds, kinds[if (tint == null) 0 else if (tint == "theme") 1 else 2], { it }) { set("tint", when (it) { kinds[0] -> null; kinds[1] -> "theme"; else -> "${theme.first}" }) }
-    tint?.toIntOrNull()?.let { color -> ColorChoice(color, Color(theme.first), Paints, "Widget: ") { set("tint", "${it ?: theme.first}") } }
+    Pick("Colors", kinds, kinds[if (tint == null) 0 else if (tint == "theme") 1 else 2], { it }) { set("tint", when (it) { kinds[0] -> null; kinds[1] -> "theme"; else -> "${theme.solid.first}" }) }
+    tint?.toIntOrNull()?.let { color -> BlendChoice(Blend(color), Blend(theme.solid.first), Paints, "Widget: ", "Its color", gradients = false) { set("tint", "${(it ?: theme.solid).first}") } }
     val id = widget.phoneId
     if (id != null && activity != null && widgets?.canConfigure(id) == true) SideButton({ widgets.configure(activity, id, again = true) }) { Text("The widget's own settings") }
 }

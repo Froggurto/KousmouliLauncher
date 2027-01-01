@@ -172,6 +172,15 @@ abstract class PhoneTest {
 
     fun near(message: String, wanted: Int, seen: Int, by: Float = 6f) { for (part in listOf(Color::red, Color::green, Color::blue)) assertEquals(message, part(wanted).toFloat(), part(seen).toFloat(), by) }
 
+    fun manyApps(count: Int): List<AppEntry> {
+        val names = listOf("Bank", "Books", "Browser", "Calculator", "Camera", "Chat", "Chess", "Clock", "Drive", "Email", "Files", "Gallery", "Maps", "Music", "News", "Notes", "Phone", "Podcasts", "Racing", "Shop", "Solitaire", "Taxi", "Translate", "Video", "Wallet", "Weather")
+        return List(count) { i ->
+            val name = names[i * names.size / count]
+            val color = if (i % 4 == 0) Color.rgb(200 + i % 50, 200 + i % 50, 205 + i % 50) else if (i % 9 == 0) Color.rgb(20, 20, 24) else Color.HSVToColor(floatArrayOf(i * 47f % 360, .7f, .85f))
+            AppEntry("many.$i/.Main", "$name ${i + 1}", hexIcon(AdaptiveIconDrawable(ColorDrawable(color), LetterLayer(name.take(1))), 200), Genre.entries[i * 7 % 13])
+        }
+    }
+
     /** Opens the list named [label] and picks from it. */
     fun choose(label: String, option: String) {
         val list = compose.onNode(hasText(label) and androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.DropdownList))
@@ -179,6 +188,12 @@ abstract class PhoneTest {
         list.performClick()
         compose.waitForIdle()
         compose.onAllNodesWithText(option).let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+    }
+
+    /** Opens or closes the color choice called [title]. */
+    fun unfold(title: String) {
+        compose.onNode(hasText(title) and androidx.compose.ui.test.hasClickAction() and androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button)).performScrollTo().performClick()
         compose.waitForIdle()
     }
 
@@ -208,7 +223,7 @@ abstract class PhoneTest {
     /** Puts a widget over an area whose left end is [cell]: a bar, or three rows when [tall]. */
     fun widget(cell: Cell, kind: WidgetKind, width: Int = kind.width, tall: Boolean = kind.tall, color: Int = SLATE, vararg data: Pair<String, String>) {
         compose.runOnUiThread {
-            model().putWidget(Spot.Grid(tab(), cell), FieldItem.Widget(kind, color = color, data = mapOf(*data)), true, null)
+            model().putWidget(Spot.Grid(tab(), cell), FieldItem.Widget(kind, color = color.takeIf { it != SLATE }?.let { Blend(it) }, data = mapOf(*data)), true, null)
         }
         compose.waitForIdle()
         compose.runOnUiThread {

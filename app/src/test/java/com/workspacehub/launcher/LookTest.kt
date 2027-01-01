@@ -58,7 +58,9 @@ class LookTest : PhoneTest() {
         press("Icon and background")
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Save").fetchSemanticsNodes().isNotEmpty() }
         shot("icon")
-        hexagon("Any color").performClick()
+        unfold("Background")
+        hexagon("Any color").performScrollTo().performClick()
+        compose.waitForIdle()
         hexagon("Color").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(300f) }
         hexagon("Zoom").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(1.6f) }
         compose.waitForIdle()
@@ -82,7 +84,8 @@ class LookTest : PhoneTest() {
         compose.waitForIdle()
         val colors = model().themeColors
         assertTrue("$colors", colors.size in 2..6 && colors !== Paints)
-        hexagon(colors[1].first).performClick()
+        unfold("Theme")
+        hexagon(colors[1].first).performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(Blend(colors[1].second), model().look.theme)
         hexagon("Any color").performClick()
@@ -309,7 +312,8 @@ class LookTest : PhoneTest() {
         fill()
         hold("Phone")
         press("Icon and background")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Fill").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Background").fetchSemanticsNodes().isNotEmpty() }
+        unfold("Background")
         choose("Fill", "Gradient")
         choose("Goes", "Diagonal ↘")
         shot("icon-gradient")
@@ -397,6 +401,7 @@ class LookTest : PhoneTest() {
     @Test fun `colors are remembered, saved under a name and typed as a code`() {
         compose.runOnUiThread { model().show(Panel.Theme) }
         compose.waitForIdle()
+        unfold("Theme")
         hexagon("Any color").performScrollTo().performClick()
         compose.waitForIdle()
         hexagon("Color code").performScrollTo().performTextReplacement("#3366cc")
@@ -415,6 +420,7 @@ class LookTest : PhoneTest() {
         assertEquals(made, model().swatches.recent.first())
         compose.runOnUiThread { model().show(Panel.Theme) }
         compose.waitForIdle()
+        unfold("Theme")
         choose("Palette", "Saved")
         hexagon("Saved Evening").performScrollTo().performClick()
         compose.waitForIdle()
@@ -432,6 +438,7 @@ class LookTest : PhoneTest() {
         background(Color.rgb(20, 60, 140), Color.rgb(240, 120, 90))
         compose.runOnUiThread { model().show(Panel.Theme) }
         compose.waitForIdle()
+        unfold("Theme")
         hexagon("Any color").performScrollTo().performClick()
         compose.waitForIdle()
         flip("Pick from background")

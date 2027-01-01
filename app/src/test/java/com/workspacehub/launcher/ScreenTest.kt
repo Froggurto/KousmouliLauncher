@@ -75,7 +75,7 @@ class ScreenTest : PhoneTest() {
 
     @Test fun `a second ring holds twelve more and keeps them when it is off`() {
         fill()
-        compose.runOnUiThread { model().change(model().look.copy(twoRings = true)) }
+        compose.runOnUiThread { model().change(model().look.copy(rings = setOf(0, 1, 2))) }
         compose.waitForIdle()
         hold("Empty hexagon 18")
         pickApp("Weather")
@@ -84,7 +84,7 @@ class ScreenTest : PhoneTest() {
         shot("home-two-rings")
         tap("Weather")
         assertEquals("sample.weather", started().component!!.packageName)
-        compose.runOnUiThread { model().change(model().look.copy(twoRings = false)) }
+        compose.runOnUiThread { model().change(model().look.copy(rings = setOf(0, 1))) }
         compose.waitForIdle()
         hexagon("Weather").assertDoesNotExist()
         assertEquals(7, model().tiles.slots.count { it != null })
@@ -182,9 +182,11 @@ class ScreenTest : PhoneTest() {
         hexagon("Paint hexagons").performClick()
         compose.waitForIdle()
         touch { click(at(Cell(0, 0))) }
-        assertEquals(FieldItem.Painted(Paints[0].second), grid().items[Cell(0, 0)])
+        assertEquals(FieldItem.Painted(Blend(Paints[0].second)), grid().items[Cell(0, 0)])
         // One stroke across three hexagons, faster than one event per hexagon.
-        hexagon("Red").performClick()
+        unfold("Paint with")
+        hexagon("Paint: Red").performScrollTo().performClick()
+        compose.waitForIdle()
         touch { down(at(Cell(-1, -3))); moveTo(at(Cell(1, -3))); up() }
         assertEquals(setOf(Cell(0, 0), Cell(-1, -3), Cell(0, -3), Cell(1, -3)), grid().items.keys)
         press("Undo")
@@ -224,7 +226,8 @@ class ScreenTest : PhoneTest() {
         hexagon("Paint hexagons").performClick()
         compose.waitForIdle()
         fun stroke(color: String, vararg points: Pair<Cell, Offset>) {
-            hexagon(color).performScrollTo().performClick()
+            unfold("Paint with")
+            hexagon("Paint: $color").performScrollTo().performClick()
             compose.waitForIdle()
             touch { down(at(points[0].first, points[0].second)); points.drop(1).forEach { moveTo(at(it.first, it.second)) }; up() }
         }
@@ -244,7 +247,7 @@ class ScreenTest : PhoneTest() {
         shot("tile-menu")
         press("Give it a workspace")
         assertEquals(Panel.Grid("ws:" + model().tiles.slots[3]!!.iconKey), model().panel)
-        addToGrid(Cell(0, 0), "Notes")
+        addToGrid(Cell(0, 1), "Notes")
         hexagon("Menu").performClick()
         compose.waitForIdle()
         shot("menu-workspaces")
@@ -433,6 +436,7 @@ class ScreenTest : PhoneTest() {
         go("Add another chat")
         compose.onNodeWithText("Chat 2 link").performScrollTo().performTextInput("https://claude.ai/chat/def")
         shot("project-form")
+        unfold("Color behind the letter")
         hexagon("Purple").performScrollTo().performClick()
         go("Save")
         press("Claude chat 2")
@@ -531,22 +535,13 @@ class ScreenTest : PhoneTest() {
         assertTrue("$action, was home: $wasHome", action == android.provider.Settings.ACTION_HOME_SETTINGS || action == "android.app.role.action.REQUEST_ROLE")
     }
 
-    private fun manyApps(count: Int): List<AppEntry> {
-        val names = listOf("Bank", "Books", "Browser", "Calculator", "Camera", "Chat", "Chess", "Clock", "Drive", "Email", "Files", "Gallery", "Maps", "Music", "News", "Notes", "Phone", "Podcasts", "Racing", "Shop", "Solitaire", "Taxi", "Translate", "Video", "Wallet", "Weather")
-        return List(count) { i ->
-            val name = names[i * names.size / count]
-            val color = if (i % 4 == 0) Color.rgb(200 + i % 50, 200 + i % 50, 205 + i % 50) else if (i % 9 == 0) Color.rgb(20, 20, 24) else Color.HSVToColor(floatArrayOf(i * 47f % 360, .7f, .85f))
-            AppEntry("many.$i/.Main", "$name ${i + 1}", hexIcon(AdaptiveIconDrawable(ColorDrawable(color), LetterLayer(name.take(1))), 200), Genre.entries[i * 7 % 13])
-        }
-    }
-
     @Test fun `every app fits on one screen in each order`() {
         // Real phones hold far more apps than the ten made up above.
         val apps = manyApps(120)
         var sort by androidx.compose.runtime.mutableStateOf(AppSort.Name)
-        compose.runOnUiThread { compose.activity.setContentForTest { AllApps(apps, sort, false, { it.genre }, { sort = it }, {}, { _, _ -> }, {}, {}) } }
+        compose.runOnUiThread { compose.activity.setContentForTest { AllApps(apps, sort, false, { it.genre }, { sort = it }, {}, { _, _ -> }, {}, {}, look = Look(disk = DiskLook(view = AppsView.Honeycomb))) } }
         for (order in AppSort.entries) {
-            choose("Order", order.title)
+            press(order.title)
             val space = compose.onNodeWithTag("honeycomb").fetchSemanticsNode().boundsInRoot
             val boxes = apps.map { hexagon(it.label).fetchSemanticsNode().boundsInRoot }
             for (box in boxes) assertTrue("$order $box in $space", box.left >= space.left && box.right <= space.right && box.top >= space.top && box.bottom <= space.bottom)
@@ -562,13 +557,17 @@ class ScreenTest : PhoneTest() {
         compose.waitForIdle()
         val from = hexagon("Browser").fetchSemanticsNode().boundsInRoot.center
         val to = hexagon("Notes").fetchSemanticsNode().boundsInRoot.center
-        touch { down(from); moveTo((from + to) / 2f); moveTo(to) }
+        // A short rest first, or it would be a swipe.
+        touch { down(from); advanceEventTime(250); moveTo((from + to) / 2f); moveTo(to) }
         shot("all-apps-sliding")
         assertNull(started())
         touch { advanceEventTime(300); up() }
         assertEquals("sample.notes", started().component!!.packageName)
         model().show(Panel.AllApps)
-        choose("Order", "Genre")
+        press("Genre")
+        // Each genre has a disk of its own.
+        hexagon("Go to ${model().genreOf(model().apps!!.first { it.label == "Notes" }).title}").performClick()
+        compose.waitForIdle()
         hexagon("Notes").performTouchInput { longClick() }
         compose.waitForIdle()
         compose.onNodeWithText("Change genre", substring = true).performClick()
@@ -580,15 +579,15 @@ class ScreenTest : PhoneTest() {
     @Test fun `every sky and season, for the picture`() {
         openApps()
         for ((i, code) in listOf(0, 2, 61, 71, 95, 45).withIndex()) {
-            val icon = paintScene(Scene(WidgetKind.Weather, footprint(3, true), SLATE, hour = listOf(12f, 16.5f, 12f, 12f, 21f, 7f)[i], weather = code), 120f)
+            val icon = paintScene(Scene(WidgetKind.Weather, footprint(3, true), null, hour = listOf(12f, 16.5f, 12f, 12f, 21f, 7f)[i], weather = code), 120f)
             java.io.File("build/outputs/roborazzi/scene-weather-$i.png").outputStream().use { icon.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }
         for ((i, hour) in listOf(3f, 6.6f, 12f, 18f, 19.5f, 22f).withIndex()) {
-            val icon = paintScene(Scene(WidgetKind.Clock, footprint(3, true), SLATE, hour = hour), 120f)
+            val icon = paintScene(Scene(WidgetKind.Clock, footprint(3, true), null, hour = hour), 120f)
             java.io.File("build/outputs/roborazzi/scene-clock-$i.png").outputStream().use { icon.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }
         for ((i, month) in listOf(1, 4, 7, 10).withIndex()) {
-            val icon = paintScene(Scene(WidgetKind.Month, footprint(4, true), SLATE, month = month), 120f)
+            val icon = paintScene(Scene(WidgetKind.Month, footprint(4, true), null, month = month), 120f)
             java.io.File("build/outputs/roborazzi/scene-month-$i.png").outputStream().use { icon.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }
     }

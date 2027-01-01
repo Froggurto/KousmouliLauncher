@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -41,29 +42,56 @@ import kotlin.math.roundToInt
 @Immutable
 data class Skin(
     val theme: Blend = Blend(Color(0xFFE9ECEF)), val menu: Blend? = null, val pages: Blend? = null, val menuButton: Blend? = null, val buttons: Blend? = null,
-    val switches: Blend? = null, val outlines: Blend? = null, val widgets: Blend? = null, val symbols: Blend? = null, val symbolLook: SymbolLook = SymbolLook.Wallpaper,
+    val switches: Blend? = null, val outlines: Blend? = null, val widgets: Blend? = null, val symbols: Blend? = null, val popUps: Blend? = null, val symbolLook: SymbolLook = SymbolLook.Wallpaper,
     val font: FontFamily? = null, val textSize: Float = 1f, val draw: SymbolDraw = SymbolDraw.Line, val line: Float = 2f,
     /** The background picture, to pick a color from. */
     val picture: Bitmap? = null,
+    /** The tabs in Settings, the small squares on them, the words on pages and the middle of All apps. */
+    val cards: Blend? = null, val badges: Blend? = null, val words: Blend? = null, val hub: Blend? = null,
+    /** See [Look.pageSolid] and those after it. */
+    val pageSolid: Float = 1f, val cardSolid: Float = 1f, val cardRound: Float = 22f, val cardEdge: Float = 0f, val cardTint: Boolean = true,
 )
 
 val LocalSkin = staticCompositionLocalOf { Skin() }
 /** Null where colors can't be saved, such as in a test. */
 val LocalSwatches = staticCompositionLocalOf<Swatches?> { null }
 
+/** One of the tabs in Settings, in the shape and color chosen for them, with everything on it readable. [hint] is a color of its own to start with. */
+@Composable
+fun Tab(modifier: Modifier = Modifier, hint: Color? = null, content: @Composable ColumnScope.() -> Unit) {
+    val skin = LocalSkin.current
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(skin.cardRound.dp)
+    val face = skin.cards ?: Blend(colors.surfaceContainer)
+    val glass = LocalGlass.current.tone
+    val brush = if (skin.cards == null && hint != null && skin.cardTint) androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(androidx.compose.ui.graphics.lerp(colors.surfaceContainer, hint, .26f), colors.surfaceContainer)) else face.brush
+    // Words have to show on the tab together with whatever shines through it.
+    val ground = if (skin.cards == null && skin.cardSolid == 1f) null else face.on(glass).map { androidx.compose.ui.graphics.lerp(colors.background, it, skin.cardSolid) }
+    Over(ground, skin.words.takeIf { ground != null }) {
+        Column(
+            modifier.fillMaxWidth().clip(shape).then(if (face.isClear) Modifier.pane(face) else Modifier.background(brush, alpha = skin.cardSolid)).then(if (skin.cardEdge > 0) Modifier.border(skin.cardEdge.dp, (skin.outlines ?: skin.theme).brush, shape) else Modifier),
+            content = content,
+        )
+    }
+}
+
 /** The launcher's look around [content]. */
 @Composable
-fun LauncherTheme(colors: ColorScheme = BlackScheme, shine: Boolean = true, skin: Skin = Skin(), swatches: Swatches? = null, content: @Composable () -> Unit) =
+fun LauncherTheme(colors: ColorScheme = BlackScheme, shine: Boolean = true, skin: Skin = Skin(), swatches: Swatches? = null, glass: Glass = Glass(), content: @Composable () -> Unit) =
     MaterialTheme(shifting(colors), typography = remember(skin.font, skin.textSize) { Typography().with(skin.font, skin.textSize) }) {
-        CompositionLocalProvider(LocalShine provides shine, LocalSkin provides skin, LocalSwatches provides swatches, content = content)
+        CompositionLocalProvider(LocalShine provides shine, LocalSkin provides skin, LocalSwatches provides swatches, LocalGlass provides glass, content = content)
     }
 
-/** A background with everything on it in colors that can be read there. Null changes nothing. */
+/** A background with everything on it in colors that can be read there. Null changes nothing. [words] is a color for text, which gives way as far as needed to be read. */
 @Composable
-fun Over(ground: Blend?, content: @Composable () -> Unit) {
-    if (ground == null) return content()
+fun Over(ground: Blend?, words: Blend? = null, content: @Composable () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val over = remember(scheme, ground) { scheme.over(ground) }
+    if (ground == null && words == null) return content()
+    val behind = LocalGlass.current.tone
+    val over = remember(scheme, ground, behind, words) {
+        val base = if (ground == null) scheme else scheme.over(ground, behind)
+        if (words == null) base else readable(words.middle, base.surface, 3.5f).let { base.copy(onSurface = it, onBackground = it, onSurfaceVariant = androidx.compose.ui.graphics.lerp(base.surface, it, .84f)) }
+    }
     MaterialTheme(over) { CompositionLocalProvider(LocalContentColor provides over.onSurface, content = content) }
 }
 

@@ -91,12 +91,17 @@ fun holes(cells: Set<Cell>, side: Int): Set<Cell> {
 
 sealed interface FieldItem {
     data class Holds(val tile: Tile) : FieldItem
-    data class Painted(val color: Int) : FieldItem
-    /** A widget covering [shape], given from the hexagon it is kept at. [data] holds whatever its kind needs. */
+    data class Painted(val color: Blend) : FieldItem
+    /** A widget covering [shape], given from the hexagon it is kept at. Without a [color] it has its own. [data] holds whatever its kind needs. */
     data class Widget(
-        val kind: WidgetKind, val shape: List<Cell> = kind.shape, val color: Int = SLATE, val data: Map<String, String> = emptyMap(),
+        val kind: WidgetKind, val shape: List<Cell> = kind.shape, val color: Blend? = null, val data: Map<String, String> = emptyMap(),
     ) : FieldItem {
         fun cells(at: Cell) = shape.map { at + it }
+        /** Whether it is only its color, without a picture drawn in it. */
+        val plain get() = data["plain"] == "true"
+        /** With the color that [all] widgets have, if it has none itself. A gradient spreads over the whole grid, which is [across] wide. */
+        fun tinted(all: Blend?, center: Offset, across: Float) =
+            if (all == null || color != null) this else copy(color = Blend(all.at(.5f + center.x / across, .5f + center.y / across, androidx.compose.ui.geometry.Size(1f, 1f))))
     }
 }
 
@@ -168,15 +173,15 @@ data class Field(val items: Map<Cell, FieldItem> = emptyMap(), val side: Int = F
     fun updateWidget(at: Cell, to: FieldItem.Widget): Field = if (items[at] is FieldItem.Widget) with(at, to) else this
 
     /** Paints a bare hexagon. Null rubs paint out. Apps and widgets are left alone. */
-    fun paint(cell: Cell, color: Int?): Field =
+    fun paint(cell: Cell, color: Blend?): Field =
         if (solid(cell) || (items[cell] as? FieldItem.Painted)?.color == color) this else with(cell, color?.let(FieldItem::Painted))
 
     fun toJson(): String = JSONArray(items.map { (cell, item) ->
         val json = when (item) {
             is FieldItem.Holds -> item.tile.toJson()
-            is FieldItem.Painted -> JSONObject().put("paint", item.color)
+            is FieldItem.Painted -> JSONObject().put("paint", item.color.toJson())
             is FieldItem.Widget -> JSONObject().put("widget", item.kind.name).put("shape", JSONArray(item.shape.flatMap { listOf(it.q, it.r) }))
-                .put("color", item.color).put("data", JSONObject(item.data))
+                .put("color", item.color?.toJson() ?: SLATE).put("data", JSONObject(item.data))
         }
         json.put("q", cell.q).put("r", cell.r)
     }).apply { if (side != FIELD_SIDE) put(JSONObject().put("side", side)) }.toString()
@@ -195,15 +200,15 @@ data class Field(val items: Map<Cell, FieldItem> = emptyMap(), val side: Int = F
                     val cell = Cell(json.getInt("q"), json.getInt("r"))
                     val triangles = json.optJSONArray("triangles")
                     val item = when {
-                        json.has("paint") -> FieldItem.Painted(json.getInt("paint"))
+                        json.has("paint") -> FieldItem.Painted(Blend.of(json.get("paint"))!!)
                         // Six triangles become one hexagon in the color most of them had.
-                        triangles != null -> List(6, triangles::getInt).filter { it != 0 }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.let { FieldItem.Painted(it.key) }
+                        triangles != null -> List(6, triangles::getInt).filter { it != 0 }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.let { FieldItem.Painted(Blend(it.key)) }
                         json.has("widget") -> {
                             val data = json.getJSONObject("data")
                             val shape = json.optJSONArray("shape")?.let { list -> List(list.length() / 2) { Cell(list.getInt(it * 2), list.getInt(it * 2 + 1)) } }
                                 ?: footprint(json.getInt("width"), json.getBoolean("tall")) // Before 0.5.
                             check(shape.all { (cell + it).ring < side } && Cell(0, 0) in shape)
-                            FieldItem.Widget(WidgetKind.valueOf(json.getString("widget")), shape, json.getInt("color"), data.keys().asSequence().associateWith(data::getString))
+                            FieldItem.Widget(WidgetKind.valueOf(json.getString("widget")), shape, Blend.of(json.opt("color")).takeIf { it != Blend(SLATE) }, data.keys().asSequence().associateWith(data::getString))
                         }
                         else -> FieldItem.Holds(Tile.fromJson(json))
                     }

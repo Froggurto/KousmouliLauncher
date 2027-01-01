@@ -85,7 +85,7 @@ fun CrashLogPage(log: CrashLog, onBack: () -> Unit) {
     var open by remember { mutableStateOf<Long?>(null) }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     fun text() = troubles.joinToString("\n\n--------\n\n") { it.whole }.take(100_000)
-    FormPage("Crash log", onBack) {
+    FormPage("Crash log", onBack, keep = true) {
         Text(if (troubles.isEmpty()) "Nothing has gone wrong since the log was last cleared." else "This stays on your phone. A report can mention things you were using, so look through it before you share it.", color = quiet)
         if (troubles.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MainButton({

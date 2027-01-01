@@ -7,6 +7,7 @@ import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.UserHandle
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -14,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.AndroidViewModel
@@ -58,6 +60,8 @@ sealed interface Panel {
     /** The theme and what follows it, and the font, both from Settings. */
     data object Theme : Panel
     data object Font : Panel
+    /** Which palettes are on offer. */
+    data object Palettes : Panel
     /** Naming and sizing a workspace: a new one if [id] is null. */
     data class NameWorkspace(val id: String?) : Panel
     data class Repository(val repo: Repo, val from: Panel = Projects) : Panel
@@ -88,8 +92,15 @@ const val HOME_GRID = "home"
 const val EVERY_APP = "*"
 
 /** A named grid of its own. One with a [tile] waits behind that app whenever it opens. [icon] is the key of a [Glyph]. */
-data class Workspace(val name: String, val tile: Tile?, val id: String = tile!!.workspaceId, val icon: String? = null) {
-    fun toJson(): JSONObject = (tile?.toJson() ?: JSONObject()).put("workspace", name).put("id", id).putOpt("glyph", icon)
+data class Workspace(val name: String, val tile: Tile?, val id: String = tile!!.workspaceId, val icon: String? = null, /** Null for the color of its app. */ val color: Blend? = null,
+    /** Whether tapping its app goes here first, and whether it stays in the middle, or null for what Settings says. */
+    val first: Boolean = false, val centered: Boolean? = null,
+    /** How round its hexagons are, if not as everywhere. */
+    val corner: Float? = null) {
+    /** The key of the app whose icon it has. */
+    val face get() = icon?.takeIf { it.startsWith("app:") }?.drop(4)
+
+    fun toJson(): JSONObject = (tile?.toJson() ?: JSONObject()).put("workspace", name).put("id", id).putOpt("glyph", icon).putOpt("shade", color?.toString()).putOpt("first", true.takeIf { first }).putOpt("centered", centered).putOpt("corner", corner?.toDouble())
 }
 
 /** What is added to the file name of a picture for the whole one it was cut from. */
@@ -188,7 +199,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val usual = if (look.fill(Area.Buttons).from == From.Standard) null else plainScheme.run { Blend(primary.toArgb(), tertiary.toArgb()) }
         return Skin(
             theme, blendOf(Area.Menu), blendOf(Area.Pages), blendOf(Area.MenuButton) ?: usual, blendOf(Area.Buttons), blendOf(Area.Switches), blendOf(Area.Outlines) ?: usual,
-            blendOf(Area.Widgets), blendOf(Area.Symbols), look.symbolLook, font, look.textSize, look.draw, look.line, wallpaper.takeIf { look.backdrop == Backdrop.Picture },
+            blendOf(Area.Widgets), blendOf(Area.Symbols), blendOf(Area.PopUps), look.symbolLook, font, look.textSize, look.draw, look.line, wallpaper.takeIf { look.backdrop == Backdrop.Picture },
+            cards = blendOf(Area.Cards), badges = blendOf(Area.Badges), words = blendOf(Area.Words), hub = blendOf(Area.Hub), pageSolid = look.pageSolid, cardSolid = look.cardSolid, cardRound = look.cardRound, cardEdge = look.cardEdge, cardTint = look.cardTint,
         )
     }
     val log = CrashLog(application)
@@ -332,7 +344,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Gives other apps the same background and zoom. Which drawing each shows stays its own. */
     fun copyStyle(style: IconStyle, to: Set<String>) = to.forEach { setStyle(it, style.copy(symbol = styleOf(it).symbol)) }
 
-    /** The way a swipe just turned the page: 1 when the next one comes from the right, -1 from the left. */
+    /** What pages remember while you are on another one. See [LocalKept]. */
+    val kept = HashMap<String, Any>()
+
+    /** The way All apps came in, for going back the same way. */
+    private var came: Int? = null
+
+    /** The way a swipe just turned the page: 1 when the next one comes from the right, -1 from the left, 2 from below and -2 from above. */
     var turn by mutableStateOf<Int?>(null)
         private set
 
@@ -340,6 +358,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun swipe(to: Panel, way: Int) {
         visit(to)
         turn = way
+        if (to == Panel.AllApps) came = way
     }
 
     var sort by mutableStateOf(AppSort.entries.find { it.name == prefs.getString("sort", null) } ?: AppSort.Name)
@@ -396,6 +415,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             tile.iconKey?.let(::add)
             (tile as? Tile.Link)?.badgeKey?.let(::add)
         }
+        workspaces.forEach { it.face?.let(::add) }
         for (grid in grids.values) for ((_, widget) in grid.widgets) for (part in listOf("picture", "face")) widget.data[part]?.let { add("file:$it") }
         for ((name, project) in projects.projects) iconKeyOf(project.logo, PROJECT_LINK + name)?.let(::add)
     }
@@ -626,7 +646,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             if (before == tiles to grids.toMap()) message = "There's no room for it there."
             return
         }
-        val folder = if (there is Tile.Folder) there.copy(tiles = there.tiles + moving) else Tile.Folder("Folder", listOf(there, moving), theme.first)
+        val folder = if (there is Tile.Folder) there.copy(tiles = there.tiles + moving) else Tile.Folder("Folder", listOf(there, moving), theme)
         when {
             from is Spot.Home && to is Spot.Home -> saveHome(tiles.put(from.slot, null).put(to.slot, folder))
             from is Spot.Grid && to is Spot.Grid && from.id == to.id -> change(to.id, grid(to.id).remove(from.cell).put(to.cell, folder))
@@ -647,7 +667,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             is Spot.Home -> {
                 val base = tiles.put(spot.slot, rest)
                 val covered = grid(HOME_GRID).widgets.flatMap { (at, widget) -> widget.cells(at) }.toSet()
-                val free = (0 until if (look.twoRings) ALL_SLOTS else HOME_SLOTS).firstOrNull { base.slots[it] == null && homeCell(it) !in covered }
+                val free = look.slots.firstOrNull { base.slots[it] == null && homeCell(it) !in covered }
                 if (free == null) { message = "There's no empty hexagon for it."; return }
                 saveHome(base.put(free, tile))
             }
@@ -671,7 +691,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Puts these apps on the empty hexagons of the home tab. */
     fun fillHome(keys: List<String>) {
         var home = tiles
-        for (key in keys.filter { key -> tiles.slots.none { it == Tile.App(key) } }) home.slots.take(HOME_SLOTS).indexOfFirst { it == null }.let { if (it >= 0) home = home.put(it, Tile.App(key)) }
+        for (key in keys.filter { key -> tiles.slots.none { it == Tile.App(key) } }) look.slots.firstOrNull { home.slots[it] == null }?.let { home = home.put(it, Tile.App(key)) }
         saveHome(home)
     }
 
@@ -700,7 +720,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             List(list.length()) { i ->
                 val json = list.getJSONObject(i)
                 val tile = if (json.has("app") || json.has("url")) Tile.fromJson(json) else null
-                Workspace(json.getString("workspace"), tile, json.optString("id").ifEmpty { tile!!.workspaceId }, json.optString("glyph").ifEmpty { null })
+                Workspace(json.getString("workspace"), tile, json.optString("id").ifEmpty { tile!!.workspaceId }, json.optString("glyph").ifEmpty { null }, Blend.read(json.optString("shade")), json.optBoolean("first"), if (json.has("centered")) json.optBoolean("centered") else null,
+                    json.optDouble("corner").toFloat().takeIf { it.isFinite() }?.coerceIn(Feel.CORNER))
             }
         }.getOrDefault(emptyList())
         if (saved.any { it.id == APPS_GRID } || prefs.getBoolean("appsMoved", false)) return saved
@@ -711,13 +732,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** The color a workspace has in the menu: the one you chose, or its app's. */
+    fun colorOf(workspace: Workspace): Blend? = workspace.color ?: workspace.face?.let { icons[it] }?.let { Blend(it.color) } ?: workspace.tile?.let { tile -> tile.iconKey?.let { icons[it] }?.let { Blend(it.color) } ?: (tile as? Tile.Link)?.color }
+
     fun workspaceOf(tile: Tile) = workspaces.find { it.tile?.workspaceId == tile.workspaceId }
 
     /** Names and sizes a workspace, making it first if [id] is null, and goes there. */
-    fun nameWorkspace(id: String?, name: String, side: Int = grid(id.orEmpty()).side, icon: String? = workspaces.find { it.id == id }?.icon) {
+    fun nameWorkspace(id: String?, name: String, side: Int = grid(id.orEmpty()).side, icon: String? = workspaces.find { it.id == id }?.icon, color: Blend? = workspaces.find { it.id == id }?.color, corner: Float? = workspaces.find { it.id == id }?.corner, more: (Workspace) -> Workspace = { it }) {
         val to = id ?: "own:${UUID.randomUUID()}"
         val old = workspaces.find { it.id == id }
-        saveWorkspaces(if (id == null) workspaces + Workspace(name, null, to, icon) else workspaces.map { if (it.id == id) it.copy(name = name, icon = icon) else it })
+        saveWorkspaces(if (id == null) workspaces + more(Workspace(name, null, to, icon, color, corner = corner)) else workspaces.map { if (it.id == id) more(it.copy(name = name, icon = icon, color = color, corner = corner)) else it })
         // Buttons for it follow, as far as they weren't given a name or icon of their own.
         if (old != null) {
             val (before, after) = Place.of(old).tile to Place.of(old.copy(name = name, icon = icon)).tile
@@ -729,9 +753,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Gives an app its own workspace and goes there. */
     fun addWorkspace(name: String, tile: Tile) {
-        if (workspaceOf(tile) == null) saveWorkspaces(workspaces + Workspace(name, tile))
+        if (workspaceOf(tile) == null) newWorkspace(name, tile)
         show(Panel.Grid(tile.workspaceId))
+        offering = tile.workspaceId
     }
+
+    /** An app's workspace starts with the app itself in the middle. */
+    private fun newWorkspace(name: String, tile: Tile) {
+        saveWorkspaces(workspaces + Workspace(name, tile))
+        tile.workspaceId.let { if (grid(it).items.isEmpty()) saveGrid(it, grid(it).put(Cell(0, 0), tile)) }
+    }
+
+    /** The workspace that is offering its app's widgets. */
+    var offering by mutableStateOf<String?>(null)
+
+    /** Chooses whether tapping an app starts it or goes to its workspace first. */
+    fun openFirst(workspace: Workspace, on: Boolean) = saveWorkspaces(workspaces.map { if (it.id == workspace.id) it.copy(first = on) else it })
+
+    /** Whether everything but the background is hidden, and whether it is locked that way. Kept, so that it is the same after the screen was off. */
+    var resting by mutableStateOf(prefs.getBoolean("rest", false))
+        private set
+    var restLocked by mutableStateOf(prefs.getBoolean("rest", false) && prefs.getBoolean("rest.locked", false))
+        private set
+    /** How often hiding was explained. */
+    var restTold by mutableIntStateOf(prefs.getInt("rest.told", 0))
+        private set
+    fun rest(on: Boolean) {
+        if (on == resting || restLocked) return
+        if (!on) restTold++
+        resting = on
+        prefs.edit().putBoolean("rest", on).putInt("rest.told", restTold).apply()
+    }
+    fun lockRest(on: Boolean) { restLocked = on && resting; prefs.edit().putBoolean("rest.locked", restLocked).apply() }
 
     /** How many hexagons lead to a workspace. */
     fun buttonsTo(workspace: Workspace) = Place.linkTo(workspace.id).let { link -> (tiles.slots.filterNotNull() + grids.values.flatMap { grid -> grid.tiles.map { it.second } }).flatMap { it.each }.count { (it as? Tile.Link)?.url == link } }
@@ -766,7 +819,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         choosing = null
         placing = null
         painting = false
-        turn = null
+        // Going back from All apps undoes the way there.
+        turn = if (panel == Panel.AllApps && to == Panel.Home) came?.let { -it } else null
+        came = null
         instant = false
         panel = to
     }
@@ -800,7 +855,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         Panel.Troubles -> show(Panel.Part(SettingsPart.Help))
         Panel.Saved -> show(Panel.Settings)
         Panel.Welcome -> welcomed()
-        Panel.Theme, Panel.Font -> show(Panel.Part(SettingsPart.Look))
+        Panel.Theme, Panel.Font, Panel.Palettes -> show(Panel.Part(SettingsPart.Look))
         is Panel.Part -> show(Panel.Settings)
         Panel.Shared -> { shared = null; show(Panel.Home) }
         is Panel.NameWorkspace -> show(from.id?.let { Panel.Grid(it) } ?: Panel.Home)
@@ -820,10 +875,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** The home tab as a grid, with its apps and links in the way of widgets. */
     private fun homeField(): Field {
-        val slots = if (look.twoRings) ALL_SLOTS else HOME_SLOTS
-        return Field(grid(HOME_GRID).items + tiles.slots.take(slots).mapIndexedNotNull { slot, tile -> tile?.let { homeCell(slot) to FieldItem.Holds(it) } }, if (look.twoRings) 3 else 2)
+        val side = look.outer + 1
+        // Rings that don't show are in the way too, or a widget could end up where nobody sees it.
+        val closed = Cell.all(side).filter { it.ring !in look.rings }.associateWith { FieldItem.Holds(Tile.Link("", "")) }
+        return Field(closed + grid(HOME_GRID).items + look.slots.mapNotNull { slot -> tiles.slots[slot]?.let { homeCell(slot) to FieldItem.Holds(it) } }, maxOf(side, FIELD_SIDES.first))
     }
-    private fun saveHomeWidgets(from: Field) = saveGrid(HOME_GRID, Field(from.items.filterValues { it is FieldItem.Widget }, 3))
+    private fun saveHomeWidgets(from: Field) = saveGrid(HOME_GRID, Field(from.items.filterValues { it is FieldItem.Widget }, HOME_RINGS + 1))
 
     private fun fieldOf(id: String) = if (id == HOME_GRID) homeField() else grid(id)
 
@@ -891,7 +948,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** A picture that another app shared with this one. */
     var shared by mutableStateOf<Bitmap?>(null)
 
-    fun receive(picture: Bitmap) { shared = picture; visit(Panel.Shared) }
+    fun receive(picture: Bitmap) { rest(false); shared = picture; visit(Panel.Shared) }
 
     /** Contacts anywhere in the launcher, each with its name and the places that show it. */
     val people: List<Person> get() {
@@ -996,7 +1053,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun open(tile: Tile, start: () -> Boolean): Boolean {
         val before = panel
         val stays = before == Panel.AllApps && look.stay
-        if (look.autoWorkspace && tile is Tile.App && workspaceOf(tile) == null) saveWorkspaces(workspaces + Workspace(tileName(tile, apps).ifEmpty { "Workspace" }, tile))
+        if (look.autoWorkspace && tile is Tile.App && workspaceOf(tile) == null) newWorkspace(tileName(tile, apps).ifEmpty { "Workspace" }, tile)
         val workspace = workspaceOf(tile).takeIf { look.behind }
         val to = if (stays) before else if (workspace != null) Panel.Grid(workspace.id) else if (before == Panel.AllApps) Panel.Home else before
         if (to != before) { show(to); instant = true }
@@ -1027,6 +1084,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** The Home button was pressed. The first press after an app only closes that app; [hidden] is whether the launcher was out of sight. */
     fun home(hidden: Boolean) {
+        if (resting) { if (!away && !hidden) rest(false); return back() }
         val stays = (away || hidden) && staying
         back()
         if (!stays) visit(Panel.Home)
