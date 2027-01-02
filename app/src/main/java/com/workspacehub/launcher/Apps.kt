@@ -24,7 +24,7 @@ data class AppEntry(val key: String, val label: String, val icon: HexIcon? = nul
  */
 @Immutable
 class HexIcon(val bitmap: Bitmap, val color: Color, val edge: Color = color, val rims: List<Color> = emptyList(), val flow: Blend? = null, val loose: Bitmap? = null,
-    /** Whether it is in the Kousmouli style, and if so whether its colors were picked for it. */
+    /** Whether it is in two shades as in the Kousmouli theme, and if so whether its colors were picked for it. */
     val duo: Boolean = false, val bland: Boolean = false) {
     /** The color group it is sorted under. */
     val shade by lazy { if (duo) shadeOf(color.toArgb()) else mainShade(bitmap) }

@@ -33,7 +33,7 @@ fun GlyphPicker(selected: String?, onClose: () -> Unit, onPick: (Glyph) -> Unit)
     TextField(
         query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("Search icons") }, singleLine = true, shape = CircleShape,
         leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
-        trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") } },
+        trailingIcon = { if (query.isNotEmpty()) SignButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") } },
         colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
     )
     LazyVerticalGrid(GridCells.Adaptive(54.dp), Modifier.fillMaxWidth().fillMaxHeight(.85f).semantics { contentDescription = "Icon library" }, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

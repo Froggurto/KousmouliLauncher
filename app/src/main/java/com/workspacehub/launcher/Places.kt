@@ -69,7 +69,7 @@ fun PlaceForm(old: Tile.Link, isNew: Boolean, onSave: (Tile.Link) -> Unit, onBac
     FormPage(if (isNew) "Add a button" else "Edit button", onBack) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(84.dp).clipHex()) { GlyphBadge(icon.orEmpty().takeIf { Glyphs.find(it) != null } ?: "hexagons") }
-            TextButton({ picking = true }, Modifier.padding(start = 12.dp)) { Text("Choose an icon") }
+            WordButton({ picking = true }, Modifier.padding(start = 12.dp)) { Text("Choose an icon") }
         }
         OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
         Text("Hold the button afterwards for its color, gradient and zoom.", color = MaterialTheme.colorScheme.onSurfaceVariant)

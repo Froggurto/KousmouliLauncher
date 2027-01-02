@@ -126,7 +126,7 @@ fun PalettePick(all: List<Palette>, open: Palette) {
     Column {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         Pick("Palette", all, open, { it.name }, Modifier.weight(1f), lead = { Strip(it) }, more = "Make a new palette" to { editing = Palette("", open.colors.takeIf { open.name == RECENT }.orEmpty()) to null }) { store.show(it.name) }
-        IconButton({ editing = if (own) open to open.name else Palette("My ${open.name.lowercase()}", open.colors) to null }) { Glyphs.find("pencil")?.let { GlyphIcon(it, 20.dp, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.semantics { contentDescription = if (own) "Change this palette" else "Make your own from this palette" }) } }
+        SignButton({ editing = if (own) open to open.name else Palette("My ${open.name.lowercase()}", open.colors) to null }) { Glyphs.find("pencil")?.let { GlyphIcon(it, 20.dp, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.semantics { contentDescription = if (own) "Change this palette" else "Make your own from this palette" }) } }
     }
     editing?.let { (palette, old) -> PaletteForm(palette, old, (store.palettes + Palette.all).map { it.name }.toSet() + setOf(SUGGESTED, RECENT, SAVED) - setOfNotNull(old), { editing = null }) { store.put(it, old); editing = null } }
     }
@@ -163,11 +163,11 @@ private fun PaletteForm(start: Palette, old: String?, taken: Set<String>, onClos
     colors.getOrNull(at)?.let { blend ->
         key(at) { ColorMixer(blend.solid.first, "") { colors[at] = blend.copy(first = it).clear(blend.alpha) } }
         Measure("Transparency", 1 - blend.alpha, 0f..1f, Steps.clear) { colors[at] = blend.clear(1 - (it * 20).roundToInt() / 20f) }
-        TextButton({ colors.removeAt(at); at = -1 }, contentPadding = PaddingValues(0.dp)) { Text("Take this color out") }
+        WordButton({ colors.removeAt(at); at = -1 }) { Text("Take this color out") }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         MainButton({ onSave(Palette.of(name.trim(), colors.toList())) }, enabled = name.isNotBlank() && !twice && colors.isNotEmpty()) { Text("Save palette") }
-        TextButton(onClose) { Text("Cancel") }
-        if (old != null) TextButton({ onSave(null) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        WordButton(onClose) { Text("Cancel") }
+        if (old != null) WordButton({ onSave(null) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
     }
 }

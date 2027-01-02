@@ -59,7 +59,7 @@ fun PalettePage(store: Swatches, say: (String) -> Unit, onBack: () -> Unit) {
     @Composable fun Share(palette: Palette) {
         var open by remember { mutableStateOf(false) }
         Box {
-            IconButton({ open = true }, Modifier.semantics { contentDescription = "Share ${palette.name}" }) { Glyphs.find("share")?.let { GlyphIcon(it, 20.dp, quiet) } }
+            SignButton({ open = true }, Modifier.semantics { contentDescription = "Share ${palette.name}" }) { Glyphs.find("share")?.let { GlyphIcon(it, 20.dp, quiet) } }
             DropdownMenu(open, { open = false }, shape = CardShape) {
                 DropdownMenuItem({ Text("Send as text") }, {
                     open = false
@@ -91,7 +91,7 @@ fun PalettePage(store: Swatches, say: (String) -> Unit, onBack: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(palette.name, Modifier.weight(1f))
                 Share(palette)
-                IconButton({ store.put(null, palette.name) }, Modifier.semantics { contentDescription = "Delete ${palette.name}" }) { Glyphs.find("trash")?.let { GlyphIcon(it, 20.dp, quiet) } }
+                SignButton({ store.put(null, palette.name) }, Modifier.semantics { contentDescription = "Delete ${palette.name}" }) { Glyphs.find("trash")?.let { GlyphIcon(it, 20.dp, quiet) } }
             }
             Band(palette)
         }
