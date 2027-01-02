@@ -30,13 +30,15 @@ jobs:
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v6
-        with: { gradle-version: "8.14.3" }
+        with: { gradle-version: "8.14.3", cache-read-only: false }
+      # The Android that the tests run on, which doesn't come through Gradle.
+      - uses: actions/cache@v6
+        with: { path: ~/.m2/repository/org/robolectric, key: "robolectric-${{ hashFiles('app/build.gradle.kts') }}", restore-keys: robolectric- }
 
       - name: Build the app
         id: app
         continue-on-error: true
-        shell: bash
-        run: gradle :app:assembleRelease :app:assembleNavigation --console=plain 2>&1 | tee build.log
+        run: tools/ci/gradle.sh :app:assembleRelease :app:assembleNavigation
       - name: Name the APK
         id: name
         if: steps.app.outcome == 'success'
@@ -54,8 +56,7 @@ jobs:
         id: tests
         if: steps.app.outcome == 'success'
         continue-on-error: true
-        shell: bash
-        run: gradle :app:testDebugUnitTest -Proborazzi.test.record=true --continue --console=plain 2>&1 | tee -a build.log
+        run: tools/ci/gradle.sh :app:testDebugUnitTest -Proborazzi.test.record=true --continue
 
       - name: Get the screens of main
         if: always()

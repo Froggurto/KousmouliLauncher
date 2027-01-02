@@ -4,3 +4,7 @@ local.properties
 .idea/
 *.iml
 .kotlin/
+/build.log
+/last.log
+/report/
+/screens-main/
