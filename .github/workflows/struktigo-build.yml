@@ -1,0 +1,193 @@
+# struktigo-workflow-version: 1
+# Added by struktigo. Builds only when asked, unless the repository variable
+# STRUKTIGO_AUTO_BUILD is "true".
+name: struktigo build
+run-name: struktigo build ${{ inputs.request_id || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Set by the struktigo app to find this run
+        type: string
+        default: ""
+      task:
+        description: Gradle task
+        type: string
+        default: assembleDebug
+      publish:
+        description: Publish the APK as a release
+        type: boolean
+        default: false
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: struktigo-build-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Pull requests from forks are never built.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.STRUKTIGO_AUTO_BUILD == 'true' &&
+      (github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        env:
+          TASK: ${{ inputs.task || 'assembleDebug' }}
+        run: |
+          set -o pipefail
+          if ! [[ "$TASK" =~ ^[A-Za-z0-9:_-]+$ ]] || [[ "$TASK" == -* ]]; then
+            echo "error: invalid Gradle task name" | tee build.log
+            exit 1
+          fi
+          chmod +x ./gradlew
+          ./gradlew "$TASK" --stacktrace --console=plain 2>&1 | tee build.log
+      - name: Collect APKs
+        run: |
+          mkdir -p apks
+          find . -path '*/build/outputs/apk/*' -name '*.apk' ! -name '*androidTest*' -exec cp {} apks/ \;
+          if [ -z "$(ls apks)" ]; then
+            echo "error: the build finished but produced no APK" | tee -a build.log
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-apk
+          path: apks/*.apk
+          retention-days: 1
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Signing runs apart from the build, so project code never sees the key.
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-apk
+          path: apks
+      - name: Sign
+        env:
+          KEYSTORE: ${{ secrets.STRUKTIGO_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.STRUKTIGO_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.STRUKTIGO_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::No struktigo signing key is set, so this APK may not install over an older one."
+            exit 0
+          fi
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/key.jks"
+          for apk in apks/*.apk; do
+            "$tools/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/key.jks" --ks-pass env:KS_PASS \
+              --ks-key-alias "$KS_ALIAS" --out "$apk" "$RUNNER_TEMP/aligned.apk"
+            rm -f "$apk.idsig"
+          done
+          rm -f "$RUNNER_TEMP/key.jks"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: apks/*.apk
+          retention-days: 7
+      - name: Publish release
+        if: inputs.publish || github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: build-${{ github.run_number }}
+          SHA: ${{ github.sha }}
+        run: gh release create "$TAG" apks/*.apk --target "$SHA" --title "$TAG" --generate-notes
+
+  report:
+    needs: [build, package]
+    if: always() && needs.build.result != 'skipped' && needs.build.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ github.head_ref || github.ref_name }}
+      SHA: ${{ github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      FAILED: ${{ needs.build.result == 'failure' || needs.package.result == 'failure' }}
+    steps:
+      - if: env.FAILED == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: build-log
+      - name: Open, update or close the failure issue
+        run: |
+          marker="<!-- struktigo:build-failed branch=$BRANCH -->"
+          gh label create build-failed --color B60205 --description "Opened by a failed struktigo build" 2>/dev/null || true
+          number="$(gh issue list --label build-failed --state open --limit 200 --json number,body |
+            MARKER="$marker" jq -r '[.[] | select(.body | contains(env.MARKER))][0].number // empty')"
+
+          if [ "$FAILED" != "true" ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "Build passes again at ${SHA:0:7}: $RUN_URL"
+            fi
+            exit 0
+          fi
+
+          touch build.log
+          redact() {
+            sed -E \
+              -e 's/(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/[redacted]/g' \
+              -e 's/AKIA[0-9A-Z]{16}/[redacted]/g' \
+              -e 's/AIza[0-9A-Za-z_-]{35}/[redacted]/g' \
+              -e 's/((password|passwd|secret|token|api_?key)["'"'"' ]*[=:] *)[^ ]+/\1[redacted]/Ig'
+          }
+          {
+            echo "$marker"
+            echo "**Branch:** \`$BRANCH\`  "
+            echo "**Commit:** $SHA  "
+            echo "**Full log:** $RUN_URL"
+            echo
+            echo '~~~~~~text'
+            {
+              grep -E '^(e: |error:|.*: error:|> Task .*FAILED)' build.log | head -n 60 || true
+              echo '---'
+              awk '/^FAILURE:/{on=1} /^\* Try:/{on=0} /^\* Exception is:/{on=0} on' build.log | head -n 80
+              echo '---'
+              grep -vE '^[[:space:]]+at |^> Task .*(UP-TO-DATE|NO-SOURCE|SKIPPED|FROM-CACHE)$' build.log | tail -n 40 || true
+            } | redact | cut -c1-500 | head -c 30000
+            echo
+            echo '~~~~~~'
+          } > body.md
+
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file body.md
+          else
+            gh issue create --title "Build failed on $BRANCH" --label build-failed --body-file body.md
+          fi
