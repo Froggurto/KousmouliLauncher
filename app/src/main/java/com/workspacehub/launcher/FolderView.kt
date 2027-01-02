@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -57,9 +56,9 @@ fun FolderView(
                 { key -> tiles[key]?.let(onOpen) }, { key, at -> tiles[key]?.let { if (onHold != null) onHold(it, at) else held = it to at } }, { leaving = true }, { onRename?.invoke() },
                 Modifier.weight(1f).fillMaxWidth(), size = look.disk.folderSize, morph = true, onOutside = { leaving = true }, hubTile = folder, leaving = leaving, onGone = onClose, snap = look.snap,
             )
-            if (onRename != null || onAdd != null) Row(Modifier.alpha(veil).background(colors.surfaceContainerHigh, CircleShape).padding(horizontal = 8.dp)) {
-                if (onRename != null) TextButton(onRename) { Text("Name and color") }
-                if (onAdd != null) TextButton(onAdd) { Text("Add") }
+            if (onRename != null || onAdd != null) Row(Modifier.alpha(veil), Arrangement.spacedBy(8.dp)) {
+                if (onRename != null) WordButton(onRename) { Text("Name and color") }
+                if (onAdd != null) WordButton(onAdd) { Text("Add") }
             }
         }
     }
@@ -75,7 +74,7 @@ fun FolderForm(old: Tile.Folder, onClose: () -> Unit, onSave: (Tile.Folder) -> U
         OutlinedTextField(name, { name = it.take(24) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
         BlendChoice(color, null, null, title = "Fill color") { to -> to?.let { color = it } }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
-            TextButton(onClose) { Text("Cancel") }
+            WordButton(onClose) { Text("Cancel") }
             MainButton({ onSave(old.copy(name = name.trim(), color = color)) }, enabled = name.isNotBlank()) { Text("Save") }
         }
     }

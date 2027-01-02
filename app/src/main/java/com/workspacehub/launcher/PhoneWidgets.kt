@@ -310,7 +310,7 @@ fun WidgetOffer(app: String, name: String, widgets: PhoneWidgets, onPick: (Phone
         Column(Modifier.navigationBarsPadding().padding(vertical = 12.dp)) {
             Row(Modifier.padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Put $name's widgets around it", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                androidx.compose.material3.TextButton(onClose) { Text("Done") }
+                WordButton(onClose) { Text("Done") }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(10.dp)) {
                 for (widget in list) androidx.compose.runtime.key(widget.info.provider) {

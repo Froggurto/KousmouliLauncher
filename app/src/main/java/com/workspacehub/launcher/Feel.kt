@@ -83,6 +83,7 @@ object Steps {
     val content = listOf("Small" to .7f, "Normal" to 1f, "Big" to 1.25f, "Huge" to 1.5f)
     val round = listOf("Square" to 0f, "Soft" to 16f, "Round" to 28f, "Very round" to 40f)
     val solid = listOf("See-through" to 0f, "Glass" to .4f, "Milky" to .75f, "Solid" to 1f)
+    val button = listOf("Flat" to 0f, "Low" to 2.5f, "Normal" to 5f, "Tall" to 8f)
     val edge = listOf("None" to 0f, "Fine" to 1f, "Bold" to 2f, "Heavy" to 4f)
     val ringGap = listOf("Overlapping" to .85f, "Normal" to 1f, "Loose" to 1.2f, "Far out" to 1.5f)
     val ringSize = listOf("Tiny" to .6f, "Small" to .8f, "Normal" to 1f, "Big" to 1.1f)

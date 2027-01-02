@@ -11,13 +11,11 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * The Kousmouli style for icons: the logo alone, in two shades that run into each other, on a matte black plate.
+ * How the Kousmouli theme draws icons: the logo alone, in two shades that run into each other, on a matte black plate.
  * Parts of a logo that differ in color still do afterwards.
  */
 object Duo {
     val PLATE = Color(0xFF111317)
-    /** What the sides of a plate are shaded from. */
-    val SIDE = Color(0xFF1C1F25)
     /** The colors of the launcher's own logo, which the middle hexagon gets. */
     val OWN = Blend(0xFF0C96FF.toInt(), 0xFF9420FF.toInt())
     /** For icons without a color to go by. */

@@ -85,6 +85,8 @@ fun DiskView(
     size: Float = look.size, morph: Boolean = false, onSwipe: ((way: Int) -> Unit)? = null, onOutside: () -> Unit = {},
     /** Something to put in the middle instead of [hub]. */
     hubTile: Tile? = null,
+    /** How large [hub] is next to the others, and what is written on it. */
+    hubSize: Float = 1f, hubLabel: String = "",
     /** Rolls everything up and then says so. */
     leaving: Boolean = false, onGone: () -> Unit = {},
     /** Whether what a sliding finger rests on comes to the middle. Without [slide] it stays there until it is tapped. */
@@ -170,7 +172,7 @@ fun DiskView(
 
     fun keyAt(finger: Offset, pan: Offset): String? {
         val at = (plate().unproject(centering.at(finger) - middle) - pan) / scale()
-        if (middleHolds && at.getDistance() < unit) return HUB
+        if (middleHolds && at.getDistance() < unit * minOf(1f, hubSize)) return HUB
         return act.disk.seats.minByOrNull { (placeOf(act.disk, it) - at).getDistanceSquared() }?.takeIf { (placeOf(act.disk, it) - at).getDistance() < unit }?.key
     }
     fun boxOf(key: String): Rect {
@@ -339,6 +341,7 @@ fun DiskView(
     })
 
     val painter = rememberPainter(corner)
+    val fit = LocalSkin.current.fitText
     val font = LocalSkin.current.font
     val theme = LocalSkin.current.theme
     val colors = MaterialTheme.colorScheme
@@ -386,7 +389,7 @@ fun DiskView(
                     ghost.alpha = it.now.alpha.coerceIn(0f, 1f)
                     drawIntoCanvas { canvas -> canvas.saveLayer(Rect(seen - Offset(own.radius * 1.5f, own.radius * 1.5f), seen + Offset(own.radius * 1.5f, own.radius * 2)), ghost); paint(); canvas.restore() }
                 }
-                if (it.t >= 1f && it.seat.key != hot && plate.radius >= (if (look.names) 20.dp else 36.dp).toPx()) names += { label(colors, measurer, font, name(it.seat.key), seen + Offset(0f, plate.radius * if (what is Tile.Folder) .86f else .62f), plate.radius * 1.4f, if (plate.radius < 30.dp.toPx()) 7.5.dp.toPx() else 10.dp.toPx()) }
+                if (it.t >= 1f && it.seat.key != hot && plate.radius >= (if (look.names) 20.dp else 36.dp).toPx()) names += { label(colors, measurer, font, name(it.seat.key), seen + Offset(0f, plate.radius * if (what is Tile.Folder) .86f else .62f), plate.radius * 1.4f, if (plate.radius < 30.dp.toPx()) 7.5.dp.toPx() else 10.dp.toPx(), fit = fit) }
             }
             names.forEach { it() }
             if (look.labels && disk.slices.size > 1) disk.slices.forEachIndexed { i, slice ->
@@ -396,7 +399,7 @@ fun DiskView(
                 // Just outside the farthest hexagon that way.
                 val way = disk.shift(i, 1f)
                 val far = disk.seats.filter { kotlin.math.abs(it.cell.center.x * way.y - it.cell.center.y * way.x) < 1.3f }.ifEmpty { seats }.maxOf { it.cell.center.x * way.x + it.cell.center.y * way.y } + gap + 1.05f
-                label(colors, measurer, font, slice.title, spot(way * (far * unit * zoomed) + pan + by), width * .5f, 12.dp.toPx(), slice.ground(i, disk.slices.size, theme))
+                label(colors, measurer, font, slice.title, spot(way * (far * unit * zoomed) + pan + by), width * .5f, 12.dp.toPx(), slice.ground(i, disk.slices.size, theme), fit)
             }
         }
 
@@ -408,10 +411,14 @@ fun DiskView(
         // The next one follows right behind, all rolled out.
         if (slide != Offset.Zero) all.getOrNull(page - sign(slide.y).toInt())?.let { draw(Act(it, show, 1f), side + slide - Offset(0f, sign(slide.y) * height)) }
         if (hubTile != null) painter.tile(this, plate, pan + side + up, if (pressed == HUB) 1f else 0f, hubTile, icons, measurer)
-        else if (hub != null) painter.block(this, plate, pan + side + up, if (pressed == HUB) 1f else 0f, hub.color, hub, painter.outline)
+        else if (hub != null) {
+            val own = plate.sized(hubSize)
+            painter.block(this, own, pan + side + up, if (pressed == HUB) 1f else 0f, hub.color, hub, painter.outline)
+            if (hubLabel.isNotEmpty() && pressed != HUB) label(colors, measurer, font, hubLabel, center + up + (pan + side).let { plate.project(it.x, it.y, plate.radius * BLOCK_HEIGHT) } + Offset(0f, own.radius * .62f), own.radius * 1.5f, if (plate.radius < 30.dp.toPx()) 7.5.dp.toPx() else 10.dp.toPx(), fit = fit)
+        }
         pressed?.takeIf { it != HUB }?.let { key -> act.disk.seats.find { it.key == key }?.let { seat ->
             val at = center + up + (placeOf(act.disk, seat) * zoomed + pan).let { plate.project(it.x, it.y, plate.radius * BLOCK_HEIGHT) }
-            label(colors, measurer, font, name(key), at - Offset(0f, plate.radius + 34.dp.toPx()), width * .8f, 16.dp.toPx())
+            label(colors, measurer, font, name(key), at - Offset(0f, plate.radius + 34.dp.toPx()), width * .8f, 16.dp.toPx(), fit = fit)
         } }
     }
 

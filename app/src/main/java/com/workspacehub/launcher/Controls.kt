@@ -1,7 +1,6 @@
 package com.workspacehub.launcher
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -50,6 +49,8 @@ data class Skin(
     val cards: Blend? = null, val badges: Blend? = null, val words: Blend? = null, val hub: Blend? = null,
     /** See [Look.pageSolid] and those after it. */
     val pageSolid: Float = 1f, val cardSolid: Float = 1f, val cardRound: Float = 22f, val cardEdge: Float = 0f, val cardTint: Boolean = true,
+    /** Buttons that aren't the main one or aren't chosen, and the shape of all. See [Look.buttonHeight] and those after it. */
+    val idle: Blend? = null, val buttonHeight: Float = 5f, val buttonCorner: Float? = null, val sides: Sides = Sides.Top, val fitText: Boolean = true,
 )
 
 val LocalSkin = staticCompositionLocalOf { Skin() }
@@ -93,45 +94,6 @@ fun Over(ground: Blend?, words: Blend? = null, content: @Composable () -> Unit) 
         if (words == null) base else readable(words.middle, base.surface, 3.5f).let { base.copy(onSurface = it, onBackground = it, onSurfaceVariant = androidx.compose.ui.graphics.lerp(base.surface, it, .84f)) }
     }
     MaterialTheme(over) { CompositionLocalProvider(LocalContentColor provides over.onSurface, content = content) }
-}
-
-/** The button for what you most likely want. */
-@Composable
-fun MainButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
-    val blend = LocalSkin.current.buttons
-    if (blend == null || !enabled) return Button(onClick, modifier, enabled, content = content)
-    Surface(onClick, modifier.semantics { role = Role.Button }, shape = ButtonDefaults.shape, color = Color.Transparent, contentColor = blend.ink) {
-        ProvideTextStyle(MaterialTheme.typography.labelLarge) {
-            Row(Modifier.background(blend.brush).defaultMinSize(ButtonDefaults.MinWidth, ButtonDefaults.MinHeight).padding(ButtonDefaults.ContentPadding), Arrangement.Center, Alignment.CenterVertically, content = content)
-        }
-    }
-}
-
-/** A quieter button beside it. */
-@Composable
-fun SideButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
-    val blend = LocalSkin.current.buttons
-    OutlinedButton(
-        onClick, modifier, enabled, content = content, colors = if (blend == null) ButtonDefaults.outlinedButtonColors() else ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-        border = if (blend == null || !enabled) ButtonDefaults.outlinedButtonBorder(enabled) else BorderStroke(1.5.dp, blend.brush),
-    )
-}
-
-/** One of a few choices. [idle] is its background while it isn't chosen. */
-@Composable
-fun Chip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier, idle: Color = Color.Transparent) {
-    val blend = LocalSkin.current.switches
-    val colors = MaterialTheme.colorScheme
-    // See-through until chosen, unless it floats over a picture.
-    val ground = blend ?: Blend(colors.secondaryContainer)
-    Surface(
-        selected, onClick, modifier.semantics { role = Role.Checkbox }, shape = RoundedCornerShape(10.dp), color = idle, contentColor = if (!selected) colors.onSurfaceVariant else if (blend != null) blend.ink else colors.onSecondaryContainer,
-        border = if (selected) null else BorderStroke(1.dp, colors.outlineVariant),
-    ) {
-        ProvideTextStyle(MaterialTheme.typography.labelLarge) {
-            Box(Modifier.then(if (selected) Modifier.background(ground.brush) else Modifier).defaultMinSize(minHeight = 32.dp).padding(horizontal = 16.dp, vertical = 5.dp), Alignment.Center) { label() }
-        }
-    }
 }
 
 /** A switch that only shows a setting; its row is what you press. */

@@ -17,7 +17,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.key
@@ -127,7 +126,7 @@ fun PlacingBar(placing: Placing?, modifier: Modifier, onCancel: () -> Unit, onPl
                     Text("Drag over the hexagons it should cover")
                     Text("${shown.cells.size} chosen. Start on a chosen one to take away.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(onCancel) { Text("Cancel") }
+                WordButton(onCancel) { Text("Cancel") }
                 MainButton(onPlace, enabled = shown.cells.isNotEmpty()) { Text("Done") }
             }
         }

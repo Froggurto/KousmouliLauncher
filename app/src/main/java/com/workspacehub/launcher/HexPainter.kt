@@ -43,11 +43,12 @@ fun rememberPainter(corner: Float? = null): HexPainter {
     val shine = LocalShine.current
     val font = LocalSkin.current.font
     val glass = LocalGlass.current
-    return remember(shine, font, glass, corner) { HexPainter(shine, font, glass, corner) }
+    val sides = LocalSkin.current.sides
+    return remember(shine, font, glass, corner, sides) { HexPainter(shine, font, glass, corner, sides) }
 }
 
 /** Draws hexagons, reusing its objects so that animation doesn't churn memory. [corner] is how round they are, or null for the usual. */
-class HexPainter(private val shine: Boolean = true, private val font: FontFamily? = null, private val glass: Glass = Glass(), private val corner: Float? = null) {
+class HexPainter(private val shine: Boolean = true, private val font: FontFamily? = null, private val glass: Glass = Glass(), private val corner: Float? = null, private val sides: Sides = Sides.Top) {
     val outline get() = if (corner == null) HexPlate.outline else HexPlate.outline(corner)
     val simpleOutline get() = if (corner == null) HexPlate.simpleOutline else HexPlate.simpleOutline(corner)
     private val through = glass.picture?.let { BitmapShader(it, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR) }
@@ -55,6 +56,8 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
     /** All that shows of a block of glass, its top and sides as one. */
     private val body = Path()
     private val path = Path()
+    /** Where the top of a block meets the sides that show. */
+    private val seam = Path()
     private val wall = Path()
     private val matrix = Matrix()
     private val face = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -180,12 +183,14 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
 
         if (clear) glassy(plate, at, top, base, rim, shape, scale, flow?.middle ?: picture?.edge ?: own?.middle ?: color)
         else {
-        // Sides: one thin strip per outline step, lit from the upper left. Very dark icons get
-        // lighter sides, or the height would vanish against the black.
-        fun sideOf(edge: Color) = if (edge.red + edge.green + edge.blue < .6f) lerp(edge, Color(0xFF9AA3AD), .3f) else edge
-        val plain = if (picture?.duo == true) Duo.SIDE else sideOf(picture?.edge ?: color)
+        // Sides: one thin strip per outline step, in the color of the top or lit from the upper left. Lit ones get
+        // lighter for very dark icons, or the height would vanish against the black.
+        val lit = sides == Sides.Shaded
+        fun sideOf(edge: Color) = if (lit && edge.red + edge.green + edge.blue < .6f) lerp(edge, Color(0xFF9AA3AD), .3f) else edge
+        val plain = sideOf(picture?.edge ?: color)
         // A single block's sides carry on the color that meets them, such as each end of a gradient.
         val rims = picture?.rims?.takeIf { single && it.isNotEmpty() }
+        seam.rewind()
         for (i in rim.indices) {
             val next = (i + 1) % rim.size
             val edge = rim[next] - rim[i]
@@ -195,7 +200,9 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
             wall.trace(listOf(rim[i], rim[next] + spill, base[next] + spill, base[i]), c)
             val step = (shape[next] - shape[i]).let { it / it.getDistance() }
             val side = if (flow != null) sideOf(across(rim[i])) else if (own?.second != null) sideOf(within(shape[i] * scale)) else if (rims == null) plain else sideOf(rims[i * rims.size / rim.size])
-            drawPath(wall, lerp(Color.Black, side, .61f - step.y * .17f + step.x * .15f))
+            drawPath(wall, if (lit) lerp(Color.Black, side, .61f - step.y * .17f + step.x * .15f) else side)
+            // Not where a side only just shows, or the line would come and go along it.
+            if (!lit && (edge.x * drop.y - edge.y * drop.x) / -edge.getDistance() > 1.5.dp.toPx()) { (c + rim[i]).let { seam.moveTo(it.x, it.y) }; (c + rim[next]).let { seam.lineTo(it.x, it.y) } }
         }
         }
 
@@ -222,6 +229,7 @@ class HexPainter(private val shine: Boolean = true, private val font: FontFamily
         else drawPath(path, own?.middle ?: color)
 
         if (clear) return@with gleam(base, rim)
+        if (sides == Sides.Top && top > 1f) drawPath(seam, edgeOn(if (flow != null) flow.middle else picture?.edge ?: own?.middle ?: color), style = Stroke(1.dp.toPx(), cap = StrokeCap.Round))
         if (!shine) return@with
         // Light catching the upper edge.
         val y = c.y + plate.project(at.x, at.y, top).y

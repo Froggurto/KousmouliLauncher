@@ -22,7 +22,7 @@ private val settingKeys = listOf("genre.", "sort", "apps.", "swatches.")
 /** Everything that a layout is made of. */
 private val layoutKeys = listOf("tiles", "workspaces", "field.")
 /** What of the look isn't about looks, and stays when only a look is taken over. */
-private val habits = setOf("twoRings", "rings", "disk.hubTap", "disk.hubHold", "slide", "slideHome", "slideApps", "swipe", "stay", "behind", "autoWorkspace", "watch", "menuGrid", "folded", "centered", "snap", "hiding", "hideZone", "lock", "lockAsk", "clock", "clockDate", "clockEvent", "logoMenu") +
+private val habits = setOf("twoRings", "rings", "disk.hubTap", "disk.hubHold", "projectHub.tap", "projectHub.hold", "projectHub.label", "fitText", "slide", "slideHome", "slideApps", "swipe", "stay", "behind", "autoWorkspace", "watch", "menuGrid", "folded", "centered", "snap", "hiding", "hideZone", "lock", "lockAsk", "clock", "clockDate", "clockEvent", "logoMenu") +
     Gesture.entries.map { "gesture.$it" } + (0..HOME_RINGS).flatMap { listOf("ring.$it.size", "ring.$it.gap") }
 
 private fun SharedPreferences.under(starts: List<String>) = all.filter { (key, value) -> value != null && starts.any { if (it.endsWith(".")) key.startsWith(it) else key == it } }
@@ -62,6 +62,18 @@ object Presets {
     fun portable(look: Look): Map<String, Any?> = look.toMap().filterKeys { it != "picture" && it !in habits }.toMutableMap().also {
         if (look.backdrop == Backdrop.Picture) it.remove("backdrop")
         if (look.font?.startsWith("file:") == true) it.remove("font")
+    }
+
+    /** What of a look says which colors apps got, apart from the palettes those are from. */
+    val DICE = setOf("dice.seed", "dice.picks")
+
+    /** The same theme with these colors for apps. */
+    fun withDice(preset: Preset, dice: Dice): Preset {
+        val json = JSONObject(preset.text)
+        val look = json.optJSONObject("look") ?: return preset
+        for (key in DICE) look.remove(key)
+        dice.toMap().filterKeys { it in DICE }.toJson().let { own -> for (key in own.keys()) look.put(key, own.get(key)) }
+        return preset.copy(text = json.toString())
     }
 
     /** [old] with the looks of [map], and its own habits. */
@@ -150,7 +162,7 @@ object Presets {
             for ((key, value) in settings) if (settingKeys.any { if (it.endsWith(".")) key.startsWith(it) else key == it } && !(key == "apps.locked" && prefs.contains(key))) edit.putAny(key, value)
         }
         edit.commit()
-        look.save(prefs)
+        (if (preset.kind == PresetKind.Look) look.copy(themeName = preset.name) else look).save(prefs)
     }
 
     /** All that a preset could change, to go back to. It stays on this phone, so nothing is left out. */
@@ -163,7 +175,7 @@ object Presets {
         edit.commit()
     }
 
-    private fun made(name: String, look: Look) = Preset(name, PresetKind.Look, JSONObject().put("workspacehub", VERSION).put("name", name).put("kind", PresetKind.Look.name).put("look", (portable(look) - "backdrop" - "font" - "dim" - "textSize" - "vibrancy").toJson()).toString())
+    private fun made(name: String, look: Look) = Preset(name, PresetKind.Look, JSONObject().put("workspacehub", VERSION).put("name", name).put("kind", PresetKind.Look.name).put("look", (portable(look.copy(themeName = name)) - "backdrop" - "font" - "dim" - "textSize" - "vibrancy").toJson()).toString())
 
     private fun own(color: Long) = Fill(From.Own, Blend(color.toInt()))
 
@@ -172,7 +184,7 @@ object Presets {
         val black = Fill(From.Own, Blend(Color.Black))
         listOf(
             made("Original", Look()),
-            made("Kousmouli", Look(duo = true, theme = Duo.OWN)),
+            made("Kousmouli", Look(duo = true, theme = Duo.OWN, shine = false)),
             made("Midnight neon", Look(theme = Blend(0xFF00F0FF.toInt(), 0xFFF000FF.toInt()), logos = LogoPaint.Brand, symbols = true, areas = mapOf(Area.Apps to black, Area.Menu to black, Area.Buttons to Fill(From.Theme), Area.Outlines to Fill(From.Theme)), symbolLook = SymbolLook.Dark, feel = Feeling.Playful.feel)),
             made("Clean white", Look(theme = Blend(0xFF2F8FE0.toInt()), logos = LogoPaint.Brand, symbols = true, areas = mapOf(Area.Apps to own(0xFFF4F5F6)), symbolLook = SymbolLook.Light, feel = Feel(corner = .28f, height = .2f))),
             made("Rustic", Look(theme = Blend(0xFFB5651D.toInt(), 0xFF6F7247.toInt()), logos = LogoPaint.Chosen, logoBlend = Blend(0xFFF0DFC0.toInt()), symbols = true, areas = mapOf(Area.Apps to own(0xFF5B3A29), Area.Symbols to own(0xFF6F7247), Area.Outlines to Fill(From.Theme)), symbolLook = SymbolLook.Muted, draw = SymbolDraw.Filled, feel = Feeling.Chunky.feel)),

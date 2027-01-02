@@ -37,7 +37,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -54,7 +53,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.graphics.asImageBitmap
@@ -247,6 +245,7 @@ fun LauncherScreen(
             onSetHome, { model.useWallpaper(it.bitmap, it.whole, it.cut) }, { model.show(Panel.Theme) }, { model.show(Panel.Font) }, { model.show(Panel.EditIcon(EVERY_APP, "every app", Panel.Part(SettingsPart.Icons))) }, { model.show(Panel.Troubles) },
             { if (context.canReadContacts()) model.findFaces() else askContacts.launch(Manifest.permission.READ_CONTACTS) },
             { model.show(Panel.Saved) }, { model.beSafe(!model.safe) }, model, ::unlocked, { model.show(Panel.Palettes) }, { if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) askCalendar.launch(Manifest.permission.READ_CALENDAR) },
+            { model.show(Panel.Themes) },
         ), model::change, { model.show(Panel.Part(it)) }, model::leave,
     )
 
@@ -316,7 +315,7 @@ fun LauncherScreen(
                         onWidget = { cell, across -> use(Spot.Grid(HOME_GRID, cell), across) }, onWidgetMenu = { cell, at -> menu(Spot.Grid(HOME_GRID, cell), at) },
                         here = model.panel == Panel.Home, onPull = veil::drag,
                     ) else if (panel == Panel.Settings) Box(rest) { SettingsPart(null) }
-                    else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, look, model::findLogos, { model.panel = Panel.Repository(it) }, { repo, at -> projectMenu = repo to at }, ::openLink, if (look.disk.hub) nameOf(look.disk.hubTap) else "", { perform(look.disk.hubTap) }, { perform(look.disk.hubHold) }) }
+                    else Box(rest.imePadding()) { ProjectsPanel(model.projects, model.icons, look, model::findLogos, { model.panel = Panel.Repository(it) }, { repo, at -> projectMenu = repo to at }, ::openLink, model.apps?.find { it.key == look.projectHub.face }?.icon, nameOf(look.projectHub.tap), { perform(look.projectHub.tap) }, { perform(look.projectHub.hold) }) }
                 }
                 is Panel.NameWorkspace -> WorkspacePage(model.workspaces.find { it.id == panel.id }, model.grid(panel.id.orEmpty()), look.feel.corner, { id, name, side, icon, color, more -> model.nameWorkspace(id, name, side, icon, color, more = more) }, model::leave, model.workspaces.find { it.id == panel.id }?.let { model.colorOf(it.copy(color = null)) }, model.apps.orEmpty(), look.centered)
                 is Panel.EditIcon -> IconPage(
@@ -329,6 +328,9 @@ fun LauncherScreen(
                 Panel.Font -> FontPage(model.own, model::change, model::leave)
                 Panel.Palettes -> PalettePage(model.swatches, ::say, model::leave)
                 Panel.Saved -> PresetPage(model, model::leave)
+                Panel.Themes -> ThemesPage(model, model::leave)
+                is Panel.MakeTheme -> ThemeForm(model, panel.name, model::leave)
+                is Panel.AppColors -> AppColorsPage(model, panel.key, panel.label, model::leave)
                 Panel.Welcome -> WelcomePage(model, isDefaultHome, onSetHome)
                 Panel.Troubles -> CrashLogPage(model.log, model::leave)
                 Panel.AllApps -> AllApps(
@@ -373,8 +375,8 @@ fun LauncherScreen(
             Column(Modifier.align(Alignment.BottomCenter)) {
                 val app = (workspace?.tile as? Tile.App)?.takeIf { workspace.id == model.offering && model.placing == null && model.choosing == null && !model.painting }
                 if (app != null && hosted != null) WidgetOffer(app.key.substringBefore('/'), tileName(app, model.apps), hosted, { addPhoneWidget(Spot.Grid(workspace.id, Cell(0, 0)), it) }) { model.offering = null }
-                if (model.safe) Notice("Safe mode. Your own look is waiting.") { TextButton({ model.beSafe(false) }) { Text("Leave") } }
-                model.trying?.let { name -> if (panel.isOpen) Notice("Trying “$name”") { TextButton(model::undoPreset) { Text("Undo") }; MainButton(model::keepPreset) { Text("Keep") } } }
+                if (model.safe) Notice("Safe mode. Your own look is waiting.") { WordButton({ model.beSafe(false) }) { Text("Leave") } }
+                model.trying?.let { name -> if (panel.isOpen) Notice("Trying “$name”") { WordButton(model::undoPreset) { Text("Undo") }; MainButton(model::keepPreset) { Text("Keep") } } }
             }
             }
             if (model.resting) RestLayer(look, veil, model.restLocked, (model.restTold < 3), backdrop, { model.rest(false) }) { on ->
@@ -407,9 +409,10 @@ fun LauncherScreen(
         }
         if (tile is Tile.App && remember(tile) { hosted?.any(tile.key.substringBefore('/')) } == true) Action("Add its widgets", "hexagons") { model.addWorkspace(tileName(tile, model.apps).ifEmpty { "Workspace" }, tile) }
         tile?.iconKey?.let { key -> Action("Icon and background", "palette") { model.show(Panel.EditIcon(key, tileName(tile, model.apps), panel, (tile as? Tile.Link)?.takeIf { it.chat != null }?.let { Person(it.name, it.to.orEmpty()) })) } }
-        tile?.iconKey?.takeIf { key -> model.look.duo && (key in model.iconLocks || model.isDuo(key)) || tile is Tile.App }?.let { key ->
+        (tile as? Tile.App)?.takeIf { model.isThemed(it.key) }?.let { app -> Action("Its colors in this theme", "color-swatch") { model.show(Panel.AppColors(app.key, tileName(app, model.apps), panel)) } }
+        tile?.iconKey?.takeIf { key -> model.look.themed && (key in model.iconLocks || model.isThemed(key)) || tile is Tile.App }?.let { key ->
             val locked = key in model.iconLocks
-            Action(if (locked) "Unlock its icon" else "Lock its icon", "shield") { model.lockIcons(if (locked) model.iconLocks - key else model.iconLocks + key); say(if (locked) "Its icon follows the Kousmouli style again." else "Its icon stays as it is now.") }
+            Action(if (locked) "Unlock its icon" else "Lock its icon", "shield") { model.lockIcons(if (locked) model.iconLocks - key else model.iconLocks + key); say(if (locked) "Its icon follows the theme again." else "Its icon stays as it is now.") }
         }
         if (tile != null && tile !is Tile.Folder) Action("Make a folder", "folder") { model.set(spot, Tile.Folder("Folder", listOf(tile), model.theme)); folder = spot }
         Action("Move", "target") { model.choosing = Choosing(spot) }
@@ -421,7 +424,8 @@ fun LauncherScreen(
     appMenu?.let { (app, at) ->
         PopMenu(app.label, at, { appMenu = null }) {
             MenuAction("Icon and background", "palette") { appMenu = null; model.show(Panel.EditIcon(app.key, app.label, Panel.AllApps)) }
-            (app.key in model.iconLocks).let { locked -> MenuAction(if (locked) "Unlock its icon" else "Lock its icon", "shield") { appMenu = null; model.lockIcons(if (locked) model.iconLocks - app.key else model.iconLocks + app.key); say(if (locked) "Its icon follows the Kousmouli style again." else "Its icon stays as it is now.") } }
+            if (model.isThemed(app.key)) MenuAction("Its colors in this theme", "color-swatch") { appMenu = null; model.show(Panel.AppColors(app.key, app.label, Panel.AllApps)) }
+            (app.key in model.iconLocks).let { locked -> MenuAction(if (locked) "Unlock its icon" else "Lock its icon", "shield") { appMenu = null; model.lockIcons(if (locked) model.iconLocks - app.key else model.iconLocks + app.key); say(if (locked) "Its icon follows the theme again." else "Its icon stays as it is now.") } }
             MenuAction("Change genre (${model.genreOf(app).title})", "tag") { appMenu = null; genreFor = app to at }
             MenuAction("Hide it here", "eye-off") { appMenu = null; model.hide(model.hidden + app.key); say("Hidden. Show it again in Settings, Opening apps.") }
             if (app.key in model.locked) MenuAction("Unlock it", "lock-open") { appMenu = null; unlocked("Stop locking ${app.label}") { model.lock(model.locked - app.key) } }
@@ -464,7 +468,7 @@ fun LauncherScreen(
                     else { allowed = call; askCall.launch(Manifest.permission.CALL_PHONE) }
                 }) { Text("Call") }
             },
-            dismissButton = { TextButton({ calling = null }) { Text("Cancel") } },
+            dismissButton = { WordButton({ calling = null }) { Text("Cancel") } },
         )
     }
 
@@ -473,8 +477,8 @@ fun LauncherScreen(
             { deleting = null }, modifier = Modifier.growIn(),
             title = { Text("Delete the ${workspace.name} workspace?") },
             text = { Text("Everything arranged and painted in it is lost." + (if (workspace.tile != null) " The app itself stays." else "") + when (val buttons = model.buttonsTo(workspace)) { 0 -> ""; 1 -> " The button that leads to it goes too."; else -> " The $buttons buttons that lead to it go too." }) },
-            confirmButton = { TextButton({ model.deleteWorkspace(workspace); deleting = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton({ deleting = null }) { Text("Keep") } },
+            confirmButton = { WordButton({ model.deleteWorkspace(workspace); deleting = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { WordButton({ deleting = null }) { Text("Keep") } },
         )
     }
 }
@@ -509,8 +513,8 @@ private fun WorkspacePage(old: Workspace?, field: Field, round: Float, onSave: (
             val entry = apps.find { it.key == app }
             if (entry != null) HexBadge(entry.icon, entry.label, SLATE.let(::Color), 64) else Box(Modifier.size(64.dp).clipHex()) { GlyphBadge(icon?.takeIf { Glyphs.find(it) != null } ?: "hexagons") }
             Column(Modifier.padding(start = 12.dp)) {
-                TextButton({ picking = true }) { Text("Choose an icon") }
-                TextButton({ borrowing = true }) { Text("Use an app's icon") }
+                WordButton({ picking = true }) { Text("Choose an icon") }
+                WordButton({ borrowing = true }) { Text("Use an app's icon") }
             }
         }
         if (borrowing) AppPick(apps, { borrowing = false }) { borrowing = false; icon = "app:${it.key}" }
@@ -548,21 +552,12 @@ val TOP_CONTROLS = 60.dp
 private fun TopControls(
     backdrop: Boolean, logo: Boolean, menuOpen: Boolean, onMenu: () -> Unit, title: String?, onTitle: () -> Unit, onOpen: (() -> Unit)?, painting: Boolean, onPaint: (() -> Unit)?,
 ) = Row(Modifier.statusBarsPadding().fillMaxWidth().height(TOP_CONTROLS).padding(horizontal = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-    // Each has its own small backing, so it can be read over any picture.
-    val plate = MaterialTheme.colorScheme.bar(backdrop)
     if (logo) LogoButton(menuOpen, onMenu) else MenuButton(menuOpen, onMenu)
     Box(Modifier.weight(1f)) {
-        if (title != null) Surface(shape = CircleShape, color = plate) {
-            TextButton(onTitle, Modifier.semantics { onClick("Change name or size", null) }) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        }
+        if (title != null) WordButton(onTitle, Modifier.semantics { onClick("Change name or size", null) }) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
-    Hint(onOpen != null) { if (onOpen != null) Surface(shape = CircleShape, color = plate) { TextButton(onOpen) { Text("Open") } } }
-    Hint(onPaint != null) { FilledIconToggleButton(
-        painting, { onPaint?.invoke() }, colors = IconButtonDefaults.filledIconToggleButtonColors(
-            containerColor = plate, contentColor = MaterialTheme.colorScheme.onSurface,
-            checkedContainerColor = MaterialTheme.colorScheme.primary, checkedContentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-    ) { Icon(painterResource(R.drawable.ic_brush), "Paint hexagons") } }
+    Hint(onOpen != null) { if (onOpen != null) WordButton(onOpen) { Text("Open") } }
+    Hint(onPaint != null) { SignButton({ onPaint?.invoke() }, on = painting, high = 40.dp) { Icon(painterResource(R.drawable.ic_brush), "Paint hexagons") } }
 }
 
 /** The launcher's own logo, which opens the side menu. It sinks under a finger. */
@@ -587,8 +582,8 @@ private fun MenuButton(open: Boolean, onClick: () -> Unit) {
     val down by animateFloatAsState(if (pressed) 1f else 0f, spring(.5f, 420f), label = "press")
     val turn by animateFloatAsState(if (open) 90f else 0f, spring(.7f, 160f), label = "turn")
     Box(Modifier.size(48.dp).clickable(touch, null, role = Role.Button, onClick = onClick), Alignment.Center) {
-        Box(Modifier.padding(top = 5.dp).size(44.dp).clip(HexShape).background(lerp(blend.second?.let(::Color) ?: Color(blend.first), Color.Black, .5f)))
-        Box(Modifier.padding(bottom = 2.dp).size(44.dp).offset(y = 3.dp * down).clip(HexShape).pane(blend), Alignment.Center) {
+        val deep = LocalSkin.current.buttonHeight.dp
+        Box(Modifier.size(40.dp, 44.dp + deep).then(if (blend.isClear) Modifier.clip(HexShape).pane(blend) else Modifier.raised(blend, deep, { down }, upright = true)).graphicsLayer { translationY = deep.toPx() * down }.padding(bottom = deep), Alignment.Center) {
             Icon(painterResource(R.drawable.ic_menu), "Menu", Modifier.size(22.dp).rotate(turn), if (own == null) colors.onPrimary else own.ink)
         }
     }

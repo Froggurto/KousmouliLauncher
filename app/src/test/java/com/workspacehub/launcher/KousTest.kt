@@ -21,7 +21,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import androidx.compose.ui.graphics.Color as Shade
 
-/** The Kousmouli style, the launcher's own logo, and projects that find their icons. */
+/** The Kousmouli theme, the launcher's own logo, and projects that find their icons. */
 class KousTest : PhoneTest() {
     private fun png(side: Int, draw: (Canvas, Paint) -> Unit): ByteArray = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).let { picture ->
         draw(Canvas(picture), Paint(Paint.ANTI_ALIAS_FLAG))
@@ -249,11 +249,9 @@ class KousTest : PhoneTest() {
         val before = icon("Maps").bitmap
         compose.runOnUiThread { model().lockIcons(setOf(key("Music"))) }
         background(0xFFA09080.toInt(), 0xFF8A3010.toInt(), 0xFF180818.toInt())
-        val rim = model().own.rim
         style()
         settle { icon("Maps").duo && icon("Phone").duo && model().apps!!.filter { it.label != "Music" }.all { it.icon?.duo == true } }
         assertFalse(icon("Music").duo)
-        assertFalse(model().own.rim)
         shot("k-home")
         // An icon that is changed while the style is on is left alone from then on.
         compose.runOnUiThread { model().setStyle(key("Phone"), IconStyle(Color.GREEN)) }
@@ -265,7 +263,6 @@ class KousTest : PhoneTest() {
         compose.runOnUiThread { model().change(model().own.copy(duo = false)) }
         settle { !icon("Camera").duo }
         assertTrue(icon("Maps").duo)
-        assertEquals(rim, model().own.rim)
         hold("Maps")
         press("Unlock its icon")
         compose.runOnUiThread { model().setStyle(key("Maps"), IconStyle(Color.RED)) }
@@ -287,18 +284,27 @@ class KousTest : PhoneTest() {
         settle { model().icons[key("Notes")]?.color == Duo.OWN.middle }
         compose.runOnUiThread { model().put(Spot.Home(CENTER_SLOT), Tile.App(key("Mail"))) }
         settle { model().icons[key("Mail")]?.color == Duo.OWN.middle }
-        assertEquals(1, Look.read(model().own.copy(duo = true, duoRim = true, projectSize = .7f, projectCorner = .3f, logoMenu = false).toMap()).let { if (it.duo && it.duoRim && it.projectSize == .7f && it.projectCorner == .3f && !it.logoMenu) 1 else 0 })
+        assertEquals(1, Look.read(model().own.copy(duo = true, projectSize = .7f, projectCorner = .3f, logoMenu = false).toMap()).let { if (it.duo && it.projectSize == .7f && it.projectCorner == .3f && !it.logoMenu) 1 else 0 })
     }
 
-    @Test fun `settings of the style, and the logo in the menu`() {
+    @Test fun `the Kousmouli look is a theme, and the logo is in the menu`() {
         fill()
         compose.runOnUiThread { model().show(Panel.Settings) }
         compose.waitForIdle()
-        press("Icons")
-        flip("Kousmouli style for all icons")
-        assertTrue(model().own.duo)
+        press("Themes")
+        shot("t-themes")
+        flip("Kousmouli")
+        settle { model().own.duo && model().trying == "Kousmouli" }
+        press("Keep")
+        assertEquals("Kousmouli" to Duo.OWN, model().own.run { themeName to theme })
+        compose.runOnUiThread { model().show(Panel.Part(SettingsPart.Icons)) }
+        compose.waitForIdle()
         shot("k-settings")
+        compose.onNodeWithText("Kousmouli style", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Shuffle colors").assertExists()
+        // Another look for all icons takes over from it.
+        choose("Look of app icons", IconMix.Mono.title)
+        assertFalse(model().own.duo)
         compose.runOnUiThread { model().show(Panel.Home) }
         compose.waitForIdle()
         hexagon("Menu").performClick()

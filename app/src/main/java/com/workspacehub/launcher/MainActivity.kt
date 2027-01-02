@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { withFrameNanos { }; Watchdog.pulse.page = SystemClock.uptimeMillis(); delay(1_000) } }
             }
-            LauncherTheme(scheme, look.rim, skin, model.swatches, rememberGlass(look, model.wallpaper)) {
+            LauncherTheme(scheme, look.shine, skin, model.swatches, rememberGlass(look, model.wallpaper)) {
                 CompositionLocalProvider(LocalPhoneWidgets provides model.widgets.takeIf { !model.safe }, LocalWhole provides model::wholeOf, LocalFaces provides model.icons) { LauncherScreen(model, isDefaultHome, ::open, ::openInfo, ::setHome) }
             }
         }

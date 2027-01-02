@@ -44,7 +44,7 @@ fun ThemePage(look: Look, auto: Blend, presets: List<Pair<String, Int>>, apps: L
         Heading("What gets which color")
         for (area in Area.entries) {
             val fill = look.fill(area)
-            fun set(to: Fill) = onLook(look.copy(areas = if (to == Fill()) look.areas - area else look.areas + (area to to)))
+            fun set(to: Fill) = onLook((if (area == Area.Apps) look.copy(duo = false, dice = look.dice.copy(ground = null)) else look).copy(areas = if (to == Fill()) look.areas - area else look.areas + (area to to)))
             Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = if (open == area) null else area }.padding(vertical = 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
                 val shown = look.blendOf(area, theme)
                 Box(Modifier.size(30.dp).clip(HexShape).background((shown ?: Blend(MaterialTheme.colorScheme.surfaceContainerHighest)).brush).border(1.dp, MaterialTheme.colorScheme.outline, HexShape))

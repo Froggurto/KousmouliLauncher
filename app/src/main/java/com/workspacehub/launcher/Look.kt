@@ -83,15 +83,25 @@ data class Look(
     /** The clock while everything is hidden: its size, place from 0 at the top to 1, color (null for white), font (null for the usual) and what else it says. */
     val clock: Boolean = false, val clockSize: Float = 1f, val clockAt: Float = .12f, val clockSide: ClockSide = ClockSide.Middle, val clockColor: Blend? = null, val clockFont: String? = null,
     val clockDate: Boolean = true, val clockEvent: Boolean = false,
-    /** Whether all icons are in the Kousmouli style, those of projects too, and whether hexagons have their light rim then. */
-    val duo: Boolean = false, val duoProjects: Boolean = false, val duoRim: Boolean = false,
+    /** Whether the theme draws all logos in two shades on matte black, see [Duo], those of projects too. */
+    val duo: Boolean = false, val duoProjects: Boolean = false,
     /** Whether the menu button is the launcher's logo. */
     val logoMenu: Boolean = true,
     /** The size of hexagons on the Projects tab, and how round they are if not as everywhere. */
     val projectSize: Float = 1f, val projectCorner: Float? = null,
+    /** The hexagon in the middle of it. */
+    val projectHub: HubLook = HubLook(),
+    /** What color the sides of hexagons and buttons get. */
+    val sides: Sides = Sides.Top,
+    /** How tall buttons are, in dp, and how round their corners if not like the hexagons'. */
+    val buttonHeight: Float = 5f, val buttonCorner: Float? = null,
+    /** Whether words that are too wide get smaller instead of being cut off. */
+    val fitText: Boolean = true,
+    /** The name of the theme that this look began as, and the colors it gives each app. */
+    val themeName: String? = null, val dice: Dice = Dice(),
 ) {
-    /** Whether hexagons have a light rim now. The style has a choice of its own for it, so that leaving it brings back what was there. */
-    val rim get() = if (duo) duoRim else shine
+    /** Whether the theme decides on colors for each app. */
+    val themed get() = duo || dice.on
     fun fill(area: Area) = areas[area] ?: Fill()
     fun sizeOf(ring: Int) = ringSize[ring] ?: 1f
     fun gapOf(ring: Int) = ringGap[ring] ?: 1f
@@ -110,7 +120,8 @@ data class Look(
     ) + Area.entries.associate { "area.$it" to areas[it]?.toString() } + Gesture.entries.associate { "gesture.$it" to gestures[it] } + feel.toMap() +
         (0..HOME_RINGS).flatMap { listOf("ring.$it.size" to ringSize[it], "ring.$it.gap" to ringGap[it]) } + showHome.toMap("show.home") + showApps.toMap("show.apps") + showFolder.toMap("show.folder") + disk.toMap() +
         mapOf("swipe" to swipe, "slideHome" to slideHome, "slideApps" to slideApps, "again" to showAgain, "pageSolid" to pageSolid, "cardSolid" to cardSolid, "cardRound" to cardRound, "cardEdge" to cardEdge, "cardTint" to cardTint,
-            "duo" to duo, "duoProjects" to duoProjects, "duoRim" to duoRim, "logoMenu" to logoMenu, "projectSize" to projectSize, "projectCorner" to projectCorner)
+            "duo" to duo, "duoProjects" to duoProjects, /* Before 1.1 the style had a light rim of its own. */ "duoRim" to null, "logoMenu" to logoMenu, "projectSize" to projectSize, "projectCorner" to projectCorner,
+            "sides" to sides.name, "buttonHeight" to buttonHeight, "buttonCorner" to buttonCorner, "fitText" to fitText, "themeName" to themeName) + projectHub.toMap() + dice.toMap()
 
     fun save(prefs: SharedPreferences) = prefs.edit().apply {
         for ((name, value) in toMap()) "look.$name".let { key ->
@@ -130,6 +141,7 @@ data class Look(
         val SWIPE = .4f..2.5f
         val CARD_ROUND = 0f..40f
         val CARD_EDGE = 0f..4f
+        val BUTTON_HEIGHT = 0f..10f
 
         fun fromPrefs(prefs: SharedPreferences) = read(prefs.all.filterKeys { it.startsWith("look.") }.mapKeys { it.key.removePrefix("look.") })
 
@@ -145,7 +157,7 @@ data class Look(
                 all("rings")?.mapNotNull { it.toIntOrNull()?.takeIf { ring -> ring in 0..HOME_RINGS } }?.toSet()?.ifEmpty { null } ?: if (yes("twoRings", false)) setOf(0, 1, 2) else base.rings,
                 rings("size", RING_SIZE), rings("gap", RING_GAP), yes("tint", base.tint),
                 // Before 0.9 the theme was a single color.
-                map["theme"].let { if (it is Int) Blend(it) else Blend.read(it as? String) }, yes("shine", base.shine),
+                map["theme"].let { if (it is Int) Blend(it) else Blend.read(it as? String) }, yes("shine", base.shine).let { if (yes("duo", false)) yes("duoRim", it) else it },
                 yes("symbols", base.symbols), SymbolLook.entries.find { it.name == text("symbolLook") } ?: base.symbolLook,
                 yes("stay", base.stay), yes("behind", base.behind), yes("autoWorkspace", base.autoWorkspace), yes("watch", base.watch),
                 number("vibrancy", base.vibrancy, 0f..2f), Area.entries.mapNotNull { area -> text("area.$area")?.let { area to Fill.read(it) } }.toMap(),
@@ -160,7 +172,10 @@ data class Look(
                 number("showBlur", base.showBlur, 0f..1f), number("hideBlur", base.hideBlur, 0f..1f), number("hideDim", base.hideDim, 0f..1f), yes("lock", base.lock), yes("lockAsk", base.lockAsk),
                 yes("clock", base.clock), number("clockSize", base.clockSize, .5f..1.8f), number("clockAt", base.clockAt, 0f..1f), ClockSide.entries.find { it.name == text("clockSide") } ?: base.clockSide,
                 Blend.read(text("clockColor")), text("clockFont"), yes("clockDate", base.clockDate), yes("clockEvent", base.clockEvent),
-                yes("duo", base.duo), yes("duoProjects", base.duoProjects), yes("duoRim", base.duoRim), yes("logoMenu", base.logoMenu), number("projectSize", base.projectSize, DiskLook.SIZE), (map["projectCorner"] as? Number)?.let { number("projectCorner", base.feel.corner, Feel.CORNER) },
+                yes("duo", base.duo), yes("duoProjects", base.duoProjects), yes("logoMenu", base.logoMenu), number("projectSize", base.projectSize, DiskLook.SIZE), (map["projectCorner"] as? Number)?.let { number("projectCorner", base.feel.corner, Feel.CORNER) },
+                HubLook.read(map, DiskLook.read(map)), Sides.entries.find { it.name == text("sides") } ?: base.sides, number("buttonHeight", base.buttonHeight, BUTTON_HEIGHT), (map["buttonCorner"] as? Number)?.let { number("buttonCorner", base.feel.corner, Feel.CORNER) },
+                // What was a style of its own before 1.1 is a theme now.
+                yes("fitText", base.fitText), text("themeName") ?: "Kousmouli".takeIf { yes("duo", false) }, Dice.read(map),
             )
         }
     }
@@ -168,7 +183,7 @@ data class Look(
 
 /** Ready-made looks for the icons of apps. */
 enum class IconMix(val title: String, val apply: (Look) -> Look) {
-    Original("Original", { it.copy(logos = LogoPaint.Own, shaded = true, areas = it.areas - Area.Apps) }),
+    Original("Original", { it.plainLogos().copy(logos = LogoPaint.Own, shaded = true, areas = it.areas - Area.Apps) }),
     Brand("Own colors on black", { it.logosOn(LogoPaint.Brand, Fill(From.Own, Blend(Color.Black))) }),
     Mono("Your theme on black", { it.logosOn(LogoPaint.Theme, Fill(From.Own, Blend(Color.Black))) }),
     White("White on black", { it.logosOn(LogoPaint.Chosen, Fill(From.Own, Blend(Color.Black)), Blend(Color.White)) }),
@@ -177,4 +192,7 @@ enum class IconMix(val title: String, val apply: (Look) -> Look) {
     OnTheme("White on your theme", { it.logosOn(LogoPaint.Chosen, Fill(From.Theme), Blend(Color.White)) }),
 }
 
-private fun Look.logosOn(logos: LogoPaint, ground: Fill, color: Blend? = logoBlend) = copy(logos = logos, logoBlend = color, logosOnly = null, shaded = true, appsOnly = null, areas = areas + (Area.Apps to ground))
+/** Without the theme's own way with app icons, for when you choose another. */
+fun Look.plainLogos() = copy(duo = false, dice = dice.copy(ground = null, logo = null))
+
+private fun Look.logosOn(logos: LogoPaint, ground: Fill, color: Blend? = logoBlend) = plainLogos().copy(logos = logos, logoBlend = color, logosOnly = null, shaded = true, appsOnly = null, areas = areas + (Area.Apps to ground))

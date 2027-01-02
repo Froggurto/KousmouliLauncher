@@ -74,7 +74,7 @@ fun AppList(title: String, apps: List<AppEntry>?, onPick: (AppEntry) -> Unit, on
             placeholder = { Text("Search apps") },
             leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
             trailingIcon = {
-                if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") }
+                if (query.isNotEmpty()) SignButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") }
             },
             singleLine = true, shape = CircleShape,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
@@ -134,8 +134,8 @@ private fun ProjectList(projects: List<Tile.Link>, icons: Map<String, HexIcon>, 
 @Composable
 fun TitleRow(title: String, backLabel: String, onBack: () -> Unit) =
     Row(Modifier.height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), backLabel) }
-        Text(title, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.titleLarge)
+        SignButton(onBack) { Icon(painterResource(R.drawable.ic_back), backLabel) }
+        Text(title, Modifier.weight(1f).padding(start = 6.dp, end = 12.dp).shrinkToFit(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
     }
 
 @Composable

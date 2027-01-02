@@ -106,6 +106,7 @@ fun FontPage(look: Look, onLook: (Look) -> Unit, onBack: () -> Unit) {
     }
     FormPage("Font", onBack, keep = true) {
         Measure("Text size", look.textSize, .8f..1.4f, Steps.text) { onLook(look.copy(textSize = (it * 20).roundToInt() / 20f)) }
+        Toggle("Shrink text to fit", "Titles, buttons and names that are too wide get smaller instead of being cut off.", look.fitText, 0.dp) { onLook(look.copy(fitText = it)) }
         @Composable fun Heading(text: String) = Text(text, Modifier.padding(top = 12.dp), MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
         @Composable fun Choice(choice: FontChoice) {
             val family = remember(choice.key) { Fonts.family(context, choice.key) }

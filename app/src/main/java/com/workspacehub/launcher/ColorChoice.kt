@@ -126,7 +126,7 @@ private fun Choosing(selected: Blend?, auto: Blend?, shown: Blend, presets: List
         val suited = Blend(partner(Color(shown.solid.first)))
         val now = Blend(shown.solid.second!!)
         Hexagons(now.takeIf { it != suited }, suited, now.first, palettes, "${label}Second: ", { put(shown.copy(second = suited.first)) }, null) { put(shown.copy(second = it)) }
-        TextButton({ onPick(shown.copy(first = second, second = shown.first)) }, contentPadding = PaddingValues(0.dp)) { Text("Swap the two colors") }
+        WordButton({ onPick(shown.copy(first = second, second = shown.first)) }) { Text("Swap the two colors") }
         Heading("Direction, ${shown.angle}°")
         Slide(shown.angle.toFloat(), { onPick(shown.copy(angle = it.roundToInt() % 360)) }, "${label}Direction", 0f..359f)
     }
@@ -175,7 +175,7 @@ private fun SaveColor(now: Blend?) {
     val store = LocalSwatches.current ?: return
     var naming by remember { mutableStateOf(false) }
     if (now != null && store.saved.none { it.second == now }) {
-        if (!naming) TextButton({ naming = true }, contentPadding = PaddingValues(0.dp)) { Text(if (now.second == null) "Save this color" else "Save this gradient") }
+        if (!naming) WordButton({ naming = true }) { Text(if (now.second == null) "Save this color" else "Save this gradient") }
         else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             var name by remember { mutableStateOf("") }
             OutlinedTextField(name, { name = it.take(20) }, Modifier.weight(1f), label = { Text("Name for it") }, singleLine = true)
@@ -185,8 +185,8 @@ private fun SaveColor(now: Blend?) {
     removing.value?.let { (name, blend) ->
         AlertDialog(
             { removing.value = null }, modifier = Modifier.growIn(), title = { Text("Remove $name from your saved colors?") },
-            confirmButton = { TextButton({ store.forget(blend); removing.value = null }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton({ removing.value = null }) { Text("Keep") } },
+            confirmButton = { WordButton({ store.forget(blend); removing.value = null }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { WordButton({ removing.value = null }) { Text("Keep") } },
         )
     }
 }
@@ -223,7 +223,7 @@ fun ColorMixer(color: Int, label: String, onPick: (Int) -> Unit) {
                 code, { typed -> code = typed.removePrefix("#").filter { it.isLetterOrDigit() }.take(6).uppercase(); if (code.length == 6) code.toIntOrNull(16)?.let { onPick(it or (255 shl 24)) } },
                 Modifier.width(150.dp).semantics { contentDescription = "${label}Color code" }, label = { Text("Color code") }, prefix = { Text("#") }, singleLine = true,
             )
-            if (picture != null) TextButton({ picking = true }) { Text("Pick from background") }
+            if (picture != null) WordButton({ picking = true }) { Text("Pick from background") }
         }
         if (picking && picture != null) PictureColor(picture, { picking = false }) { picking = false; onPick(it) }
     }
@@ -249,7 +249,7 @@ private fun PictureColor(picture: Bitmap, onClose: () -> Unit, onPick: (Int) -> 
             Box(Modifier.fillMaxWidth().height(36.dp).clip(CircleShape).background(color?.let(::Color) ?: Color.Transparent).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
         } },
         confirmButton = { MainButton({ color?.let(onPick) }, enabled = color != null) { Text("Use it") } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+        dismissButton = { WordButton(onClose) { Text("Cancel") } },
     )
 }
 
@@ -272,8 +272,10 @@ fun IconLook(logo: Logo, style: IconStyle, onStyle: (IconStyle) -> Unit) = Colum
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     @Composable fun Heading(text: String) = Text(text, Modifier.padding(top = 8.dp), color = quiet, style = MaterialTheme.typography.labelLarge)
     val presets = remember(logo) { named(logo.colors) }
-    Toggle("Kousmouli style", "The logo in two shades on matte black. Parts with colors of their own stay apart.", style.duo, 0.dp) { onStyle(style.copy(duo = it)) }
     if (style.duo) {
+        // Only for icons that got it from a theme. It is the theme that gives it to them.
+        Toggle("In two shades, as the Kousmouli theme draws it", "Turn this off to change everything about it yourself.", true, 0.dp) { onStyle(style.copy(duo = false)) }
+        BlendChoice(style.blend, Blend(Duo.PLATE), presets, title = "Background", autoName = "Matte black") { onStyle(style.with(it)) }
         BlendChoice(style.paint, remember(logo) { if (Duo.colorful(logo.brand)) Duo.of(logo.brand) else logo.tone }, presets, title = "Its two shades", autoName = "From the logo") { onStyle(style.painted(it)) }
         return@Column Measure("Zoom", style.zoom, IconStyle.ZOOM, Steps.zoom) { onStyle(style.copy(zoom = (it * 20).roundToInt() / 20f)) }
     }
@@ -331,7 +333,7 @@ private fun SymbolChoice(selected: String?, full: Boolean, onPicture: () -> Unit
             ) { GlyphIcon(glyph, 28.dp, if (on) chosen.ink else colors.onSurface) }
         }
     }
-    TextButton({ all = true }, contentPadding = PaddingValues(0.dp)) { Text("All ${Glyphs.all.size} icons") }
+    WordButton({ all = true }) { Text("All ${Glyphs.all.size} icons") }
     if (all) GlyphPicker(now?.name, { all = false }) { onPick(it.key); all = false }
 }
 
@@ -362,7 +364,7 @@ fun IconPage(
             if (savePicture != null) {
                 SymbolChoice(style.symbol, hasSymbols, cropper.pick) { style = style.copy(symbol = it) }
                 style.symbol?.takeIf { it.startsWith("file:") }?.removePrefix("file:")?.let { file ->
-                    Row { TextButton(cropper.pick) { Text("Another picture") }; TextButton({ whole(file)?.let { cropper.again(it.first, it.second) } }) { Text("Crop it") } }
+                    Row { WordButton(cropper.pick) { Text("Another picture") }; WordButton({ whole(file)?.let { cropper.again(it.first, it.second) } }) { Text("Crop it") } }
                 }
                 if (person != null) ContactPhotoButton(person.name, person.to) { show(Picked(it)) }
                 note?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -370,7 +372,7 @@ fun IconPage(
             IconLook(shown, style) { style = it }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MainButton({ onSave(style) }) { Text("Save") }
-                TextButton({ style = base }, enabled = style != base) { Text("Start over") }
+                WordButton({ style = base }, enabled = style != base) { Text("Start over") }
             }
             if (others.isNotEmpty()) SideButton({ copying = true }) { Text("Use this background on other apps") }
         }
@@ -391,7 +393,7 @@ fun AppsDialog(apps: List<AppEntry>, old: Set<String>, yes: String, onClose: () 
             }
         },
         confirmButton = { MainButton({ onYes(chosen) }, enabled = chosen.size >= least) { Text(yes) } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+        dismissButton = { WordButton(onClose) { Text("Cancel") } },
     )
 }
 
@@ -400,7 +402,7 @@ fun AppsDialog(apps: List<AppEntry>, old: Set<String>, yes: String, onClose: () 
 fun AppPick(apps: List<AppEntry>, onClose: () -> Unit, onPick: (AppEntry) -> Unit) = AlertDialog(
     onClose, modifier = Modifier.growIn(), title = { Text("Which app?") },
     text = { LazyColumn(Modifier.heightIn(max = 380.dp)) { items(apps, key = { it.key }) { app -> ListRow(app.label, { onPick(app) }) { HexBadge(app.icon, app.label, app.icon?.color ?: Color.Gray, 40) } } } },
-    confirmButton = { TextButton(onClose) { Text("Cancel") } },
+    confirmButton = { WordButton(onClose) { Text("Cancel") } },
 )
 
 @Composable

@@ -73,7 +73,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
     /** Chooses a picture, and crops the one chosen or kept under [old]. */
     @Composable fun PictureButtons(old: String?) {
         SideButton(cropper.pick) { Text(if (photo != null) "Picture chosen. Change it" else if (old != null) "Change the picture" else "Choose a picture") }
-        if (photo != null || old != null) TextButton({
+        if (photo != null || old != null) WordButton({
             (photo?.let { (it.whole ?: it.bitmap) to (it.cut ?: Cut()) } ?: old?.let(whole))?.let { cropper.again(it.first, it.second) }
         }) { Text("Crop it") }
     }
@@ -102,7 +102,7 @@ fun WidgetForm(old: FieldItem.Widget, isNew: Boolean, installed: Set<String>, on
                 val face = remember(photo) { photo?.let { Logo.ofPicture(it.bitmap, it.cut != null).at(IconStyle(), 256) } } ?: widget.data["face"]?.let { faces["file:$it"] }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     HexBadge(face, person.name, Color(person.app.color), 84)
-                    Column { PictureButtons(widget.data["face"]); if (face != null) TextButton({ photo = null; set("face", null) }) { Text("Use a letter instead") } }
+                    Column { PictureButtons(widget.data["face"]); if (face != null) WordButton({ photo = null; set("face", null) }) { Text("Use a letter instead") } }
                 }
                 ContactPhotoButton(person.name, person.to) { photo = Picked(it) }
             }
@@ -168,12 +168,12 @@ private fun DateField(date: String?, onPick: (String) -> Unit) {
         DatePickerDialog(
             { open = false },
             confirmButton = {
-                TextButton({
+                WordButton({
                     state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }
                     open = false
                 }) { Text("OK") }
             },
-            dismissButton = { TextButton({ open = false }) { Text("Cancel") } },
+            dismissButton = { WordButton({ open = false }) { Text("Cancel") } },
         ) { DatePicker(state) }
     }
 }
@@ -214,7 +214,7 @@ fun TaskList(saved: String?, onChange: (String) -> Unit) = Column {
             text, { text = it.take(120) }, Modifier.weight(1f), label = { Text("New task") }, singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }),
         )
-        TextButton(::add, enabled = text.isNotBlank()) { Text("Add") }
+        WordButton(::add, enabled = text.isNotBlank()) { Text("Add") }
     }
     tasks.forEachIndexed { i, task ->
         Row(
@@ -225,7 +225,7 @@ fun TaskList(saved: String?, onChange: (String) -> Unit) = Column {
             Text(task.text, Modifier.weight(1f).padding(start = 12.dp))
         }
     }
-    if (tasks.any { it.done }) TextButton({ save(tasks.filterNot { it.done }) }) { Text("Clear finished tasks") }
+    if (tasks.any { it.done }) WordButton({ save(tasks.filterNot { it.done }) }) { Text("Clear finished tasks") }
 }
 
 /** How another app's widget lies on its hexagons. */

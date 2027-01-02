@@ -27,7 +27,6 @@ import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Text
@@ -104,7 +103,7 @@ fun SideMenu(panel: Panel, model: LauncherViewModel, go: (Panel) -> Unit, onDele
                     Column { Text("Kousmouli", style = MaterialTheme.typography.titleLarge); Text("Launcher", color = quiet, style = MaterialTheme.typography.labelMedium) }
                 }
                 Card("Pages", end = {
-                    IconButton({ model.change(look.copy(menuGrid = !look.menuGrid)) }) { Glyphs.find(if (look.menuGrid) "clipboard-list" else "hexagons")?.let { GlyphIcon(it, 20.dp, quiet, Modifier.semantics { contentDescription = if (look.menuGrid) "Show as a list" else "Show as hexagons" }) } }
+                    SignButton({ model.change(look.copy(menuGrid = !look.menuGrid)) }) { Glyphs.find(if (look.menuGrid) "clipboard-list" else "hexagons")?.let { GlyphIcon(it, 20.dp, quiet, Modifier.semantics { contentDescription = if (look.menuGrid) "Show as a list" else "Show as hexagons" }) } }
                 }) {
                     if (look.menuGrid) Honeycomb(pages) { (name, glyph, to) -> Hexagon(name, here(to), { go(to) }) { tint -> Glyphs.find(glyph)?.let { GlyphIcon(it, 30.dp, tint) } } }
                     else for ((name, glyph, to) in pages) MenuRow(name, here(to), { go(to) }, { tint -> Glyphs.find(glyph)?.let { GlyphIcon(it, 24.dp, tint) } })
@@ -126,8 +125,8 @@ fun SideMenu(panel: Panel, model: LauncherViewModel, go: (Panel) -> Unit, onDele
                     } else {
                         Reorderable(model.workspaces, { it.id }, model::moveWorkspace) { workspace, handle ->
                             MenuRow(workspace.name, panel == Panel.Grid(workspace.id), { go(Panel.Grid(workspace.id)) }, { Face(workspace, it, 28) }, model.colorOf(workspace)) { tint ->
-                                IconButton({ go(Panel.NameWorkspace(workspace.id)) }, Modifier.size(36.dp)) { Icon(painterResource(R.drawable.ic_edit), "Edit ${workspace.name} workspace", Modifier.size(18.dp), tint ?: quiet) }
-                                IconButton({ onDelete(workspace) }, Modifier.size(36.dp)) { Icon(painterResource(R.drawable.ic_close), "Delete ${workspace.name} workspace", Modifier.size(18.dp), tint ?: quiet) }
+                                SignButton({ go(Panel.NameWorkspace(workspace.id)) }, Modifier.size(36.dp)) { Icon(painterResource(R.drawable.ic_edit), "Edit ${workspace.name} workspace", Modifier.size(18.dp), tint ?: quiet) }
+                                SignButton({ onDelete(workspace) }, Modifier.size(36.dp)) { Icon(painterResource(R.drawable.ic_close), "Delete ${workspace.name} workspace", Modifier.size(18.dp), tint ?: quiet) }
                                 Box(handle.size(32.dp, 44.dp).semantics(mergeDescendants = true) { contentDescription = "Drag to move ${workspace.name}" }, Alignment.Center) { Icon(painterResource(R.drawable.ic_menu), null, Modifier.size(16.dp), (tint ?: quiet).copy(alpha = .6f)) }
                             }
                         }
@@ -187,9 +186,10 @@ private fun <T> Honeycomb(items: List<T>, cell: @Composable (T) -> Unit) = Colum
 @Composable
 private fun Hexagon(name: String, selected: Boolean, onClick: () -> Unit, onHold: (() -> Unit)? = null, own: Blend? = null, icon: @Composable (Color) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val blend = own ?: (LocalSkin.current.buttons ?: Blend(colors.secondaryContainer)).takeIf { selected } ?: Blend(androidx.compose.ui.graphics.lerp(colors.surfaceContainerHigh, colors.onSurface, .06f))
+    val blend = own ?: if (selected) mainBlend().first else idleBlend()
+    val deep = LocalSkin.current.buttonHeight.dp
     Column(Modifier.width(82.dp).combinedClickable(role = Role.Tab, onClick = onClick, onLongClick = onHold, onLongClickLabel = "Options"), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(66.dp).clipHex().background(blend.brush).then(if (own != null && selected) Modifier.border(3.dp, colors.onSurface, HexShape) else Modifier), Alignment.Center) { icon(if (selected || own != null) blend.ink else colors.onSurface) }
+        Box(Modifier.size(66.dp, 66.dp + deep).raised(blend, deep, { if (selected) .45f else 0f }, upright = true).padding(bottom = deep).then(if (own != null && selected) Modifier.border(3.dp, colors.onSurface, HexShape) else Modifier).clipHex(), Alignment.Center) { icon(if (selected) mainBlend().second.takeIf { own == null } ?: blend.ink else if (own != null) blend.ink else blend.words) }
         Text(name, Modifier.padding(top = 2.dp), colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
     }
 }

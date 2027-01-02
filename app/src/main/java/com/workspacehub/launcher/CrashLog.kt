@@ -93,7 +93,7 @@ fun CrashLogPage(log: CrashLog, onBack: () -> Unit) {
                 runCatching { context.startActivity(Intent.createChooser(send, "Share the crash log")) }
             }) { Text("Share") }
             SideButton({ context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Crash log", text())) }) { Text("Copy") }
-            TextButton({ log.clear(); troubles = log.all() }) { Text("Clear") }
+            WordButton({ log.clear(); troubles = log.all() }) { Text("Clear") }
         }
         for (trouble in troubles) Column(Modifier.fillMaxWidth().clickable { open = if (open == trouble.at) null else trouble.at }.padding(vertical = 8.dp)) {
             Text(trouble.title)

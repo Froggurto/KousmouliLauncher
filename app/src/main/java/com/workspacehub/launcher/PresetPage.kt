@@ -32,16 +32,17 @@ private fun Heading(text: String) = Text(text, Modifier.padding(top = 12.dp), Ma
 
 /** What a preset will look like, as far as three hexagons can tell. */
 @Composable
-private fun Taste(preset: Preset) {
+internal fun Taste(preset: Preset) {
     val look = remember(preset) { runCatching { JSONObject(preset.text).optJSONObject("look")?.let { Presets.look(Presets.settings(it.toString()), Look()) } }.getOrNull() }
     if (look == null) return Box(Modifier.size(64.dp, 44.dp), Alignment.Center) { Box(Modifier.size(40.dp).clipHex()) { GlyphBadge(if (preset.kind == PresetKind.Layout) "layout-grid" else "archive") } }
     val theme = look.theme ?: Blend(BlackScheme.primary)
-    val apps = look.blendOf(Area.Apps, theme, false) ?: Blend(Color(0xFFE5774B))
-    val symbols = look.blendOf(Area.Symbols, theme, false) ?: when (look.symbolLook) { SymbolLook.Dark -> Blend(Color(0xFF111316)); SymbolLook.Light -> Blend(Color(0xFFF4F5F6)); SymbolLook.Colorful -> Blend(Color(0xFF2FA866)); else -> theme }
+    val (behind, logo) = look.dice.run { ground?.colors to this.logo?.colors }
+    val apps = behind?.let { it[it.size / 3] } ?: if (look.duo) Blend(Duo.PLATE) else look.blendOf(Area.Apps, theme, false) ?: Blend(Color(0xFFE5774B))
+    val symbols = (logo ?: behind)?.let { it[it.size * 2 / 3] } ?: look.blendOf(Area.Symbols, theme, false) ?: when (look.symbolLook) { SymbolLook.Dark -> Blend(Color(0xFF111316)); SymbolLook.Light -> Blend(Color(0xFFF4F5F6)); SymbolLook.Colorful -> Blend(Color(0xFF2FA866)); else -> theme }
     Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) { for (blend in listOf(theme, apps, symbols)) Box(Modifier.size(30.dp).clipHex().background(Color.White.copy(alpha = .35f).compositeOver(blend.middle)).padding(1.5.dp).clipHex().background(blend.brush)) }
 }
 
-/** Ready-made looks, those you saved, and files of them. */
+/** Saved layouts and backups, and files of those and of themes. */
 @Composable
 fun PresetPage(model: LauncherViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -68,33 +69,33 @@ fun PresetPage(model: LauncherViewModel, onBack: () -> Unit) {
             if (preset == null) model.message = "That file isn't a Kousmouli preset." else asking = preset
         }
     }
-    @Composable fun One(preset: Preset, mine: Boolean) = Row(
-        Modifier.fillMaxWidth().clip(CardShape).background(MaterialTheme.colorScheme.surfaceContainer).clickable(role = Role.Button) { if (preset.kind == PresetKind.Look) model.tryPreset(preset) else asking = preset }.padding(horizontal = 16.dp, vertical = 12.dp),
+    @Composable fun One(preset: Preset) = Row(
+        Modifier.fillMaxWidth().clip(CardShape).background(MaterialTheme.colorScheme.surfaceContainer).clickable(role = Role.Button) { asking = preset }.padding(horizontal = 16.dp, vertical = 12.dp),
         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
     ) {
         Taste(preset)
         Column(Modifier.weight(1f)) {
             Text(preset.name, style = MaterialTheme.typography.bodyLarge)
-            if (mine) Text(preset.kind.title, color = quiet, style = MaterialTheme.typography.bodySmall)
+            Text(preset.kind.title, color = quiet, style = MaterialTheme.typography.bodySmall)
         }
-        if (mine) IconButton({ model.dropPreset(preset) }, Modifier.semantics { contentDescription = "Delete ${preset.name}" }) { Glyphs.find("trash")?.let { GlyphIcon(it, 20.dp, quiet) } }
+        SignButton({ model.dropPreset(preset) }, Modifier.semantics { contentDescription = "Delete ${preset.name}" }) { Glyphs.find("trash")?.let { GlyphIcon(it, 18.dp) } }
     }
     FormPage("Presets and backup", onBack, keep = true) {
         Text("Tap one to try it. You then choose whether to keep it or go back.", color = quiet)
         if (model.canGoBack) SideButton(model::undoPreset) { Text("Go back to before the last preset") }
-        Heading("Ready-made looks")
-        for (preset in Presets.builtIn) One(preset, false)
-        if (model.presets.isNotEmpty()) Heading("Yours")
-        for (preset in model.presets) One(preset, true)
+        Column(Modifier.clip(CardShape).background(MaterialTheme.colorScheme.surfaceContainer)) { Link("Themes", "Ready-made looks and your own.", "brush", 0xFFD9534A) { model.show(Panel.Themes) } }
+        val kept = model.presets.filter { it.kind != PresetKind.Look }
+        if (kept.isNotEmpty()) Heading("Yours")
+        for (preset in kept) One(preset)
 
         Heading("Save how it is now")
         OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Preset name") }, singleLine = true)
         Pick("What goes in it", PresetKind.entries, kind, { it.title }) { kind = it }
         Text(kind.about, color = quiet, style = MaterialTheme.typography.bodyMedium)
         if (kind != PresetKind.Look) Toggle("Put contacts and notes in files", "With their phone numbers. Only for a file you keep to yourself.", personal, 0.dp) { personal = it }
-        Text("Files never hold your background picture, photos, or GitHub sign-in. Other apps' widgets have to be added again.", color = quiet, style = MaterialTheme.typography.bodyMedium)
+        Text("Files never hold your background picture, photos, or GitHub sign-in. Other apps' widgets have to be added again. A theme with colors you chose for single apps names those apps.", color = quiet, style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MainButton({ model.savePreset(name.trim(), kind); model.message = "Saved under Yours." }, enabled = name.isNotBlank()) { Text("Save here") }
+            MainButton({ model.savePreset(name.trim(), kind); model.message = if (kind == PresetKind.Look) "Saved in Themes." else "Saved under Yours." }, enabled = name.isNotBlank() && Presets.builtIn.none { it.name == name.trim() }) { Text("Save here") }
             SideButton({
                 writing = model.describe(name.trim().ifEmpty { "Preset" }, kind, personal)
                 runCatching { save.launch("${name.trim().ifEmpty { "Preset" }.replace(Regex("[^\\p{L}\\p{N} _-]"), "")}.workspacehub.json") }.onFailure { writing = null; model.message = "This phone has no app for saving files." }
@@ -108,7 +109,7 @@ fun PresetPage(model: LauncherViewModel, onBack: () -> Unit) {
             { asking = null }, modifier = Modifier.growIn(), title = { Text("Try “${preset.name}”?") },
             text = { Text(if (preset.kind == PresetKind.Look) "It changes colors, icons and shapes. You can go back with one tap." else "It replaces what is on your home tab and your workspaces. Apps you don't have show in gray, with a way to install them. You can go back with one tap.") },
             confirmButton = { MainButton({ asking = null; model.tryPreset(preset) }) { Text("Try it") } },
-            dismissButton = { TextButton({ asking = null; model.addPreset(preset); model.message = "Saved under Yours." }) { Text("Only save it") } },
+            dismissButton = { WordButton({ asking = null; model.addPreset(preset); model.message = if (preset.kind == PresetKind.Look) "Saved in Themes." else "Saved under Yours." }) { Text("Only save it") } },
         )
     }
 }
@@ -140,7 +141,7 @@ fun WelcomePage(model: LauncherViewModel, isDefaultHome: Boolean, onSetHome: (Bo
         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_kousmouli), null, Modifier.size(120.dp).align(Alignment.CenterHorizontally))
         Text("Hold a hexagon to add something to it, and hold and drag to move it. Slide from the middle onto an app to open it. Here are some choices to begin with, and you can change all of them later.", color = quiet)
         Heading("How should it look?")
-        Pick("Look", Presets.builtIn, Presets.builtIn.find { Presets.look(JSONObject(it.text).getJSONObject("look").let { look -> Presets.settings(look.toString()) }, model.own).copy(feel = model.own.feel) == model.own }, { it.name }, lead = { Taste(it) }) { model.change(Presets.look(Presets.settings(JSONObject(it.text).getJSONObject("look").toString()), model.own)) }
+        Pick("Look", Presets.builtIn, Presets.builtIn.find { Presets.look(JSONObject(it.text).getJSONObject("look").let { look -> Presets.settings(look.toString()) }, model.own).copy(feel = model.own.feel, themeName = model.own.themeName) == model.own }, { it.name }, lead = { Taste(it) }) { model.change(Presets.look(Presets.settings(JSONObject(it.text).getJSONObject("look").toString()), model.own)) }
         Heading("How should it move?")
         FeelPick(model.own, model::change)
         if (usual.isNotEmpty()) Heading("Your apps")

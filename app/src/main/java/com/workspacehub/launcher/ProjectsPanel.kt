@@ -61,7 +61,8 @@ private fun letterIcon(letter: String, color: Blend, face: Typeface): HexIcon {
 @Composable
 fun ProjectsPanel(
     model: Projects, icons: Map<String, HexIcon>, look: Look, onFind: () -> Unit, onRepo: (Repo) -> Unit, onMenu: (Repo, Rect) -> Unit, onLink: (String) -> Unit,
-    hubName: String = "", onHub: () -> Unit = {}, onHubHold: () -> Unit = {},
+    /** The icon of the app that the middle hexagon shows, if it shows one. */
+    hubFace: HexIcon? = null, hubName: String = "", onHub: () -> Unit = {}, onHubHold: () -> Unit = {},
 ) {
     LaunchedEffect(model.signedIn) { if (model.signedIn && model.repos.isEmpty()) model.refresh() }
     LaunchedEffect(model.signedIn, model.repos) { onFind() }
@@ -78,10 +79,10 @@ fun ProjectsPanel(
     }
     val (favorites, others) = entries.partition { it.first }.let { (a, b) -> a.map { it.second } to b.map { it.second } }
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
-        Row(Modifier.padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Projects", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-            TextButton({ model.refresh() }, enabled = !model.busy) { Text(if (model.busy) "Refreshing…" else "Refresh") }
-            TextButton(model::signOut) { Text("Sign out") }
+        Row(Modifier.padding(start = 24.dp, end = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Text("Projects", Modifier.weight(1f).shrinkToFit(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
+            WordButton({ model.refresh() }, enabled = !model.busy) { Text(if (model.busy) "Refreshing…" else "Refresh") }
+            WordButton(model::signOut) { Text("Sign out") }
         }
         if (model.repos.size > 8) OutlinedTextField(
             query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), placeholder = { Text("Find a repository") }, singleLine = true,
@@ -93,6 +94,7 @@ fun ProjectsPanel(
         } else {
             val groups = if (favorites.isEmpty()) listOf(null to others) else listOf<Pair<String?, List<AppEntry>>>("Favorites" to favorites, "Other projects" to others).filter { it.second.isNotEmpty() }
             val disk = look.disk
+            val hub = look.projectHub
             val room = Modifier.weight(1f).fillMaxWidth()
             val keys = (favorites + others).map { it.key }
             if (disk.view == AppsView.Honeycomb) Honeycomb(groups, false, { onRepo(model.repo(it.key)) }, { app, at -> onMenu(model.repo(app.key), at) }, room, null, look.slideApps, look.swipe, look.snap, look.projectCorner)
@@ -101,9 +103,9 @@ fun ProjectsPanel(
                     if (disk.view == AppsView.Pie && favorites.isNotEmpty() && others.isNotEmpty()) listOf(pie("", groups.map { (title, some) -> Group(title.orEmpty(), some.map { it.key }) }))
                     else keys.chunked(roomIn(disk.rings)).map { spiral("", it) }
                 },
-                { name -> model.repo(name).tile(model.projects[name]) }, { model.repo(it).short }, icons, if (disk.hub) hubIcon(disk.hubIcon, look.duo) else null, hubName,
+                { name -> model.repo(name).tile(model.projects[name]) }, { model.repo(it).short }, icons, if (!hub.show) null else hubFace ?: hubIcon(hub.icon, look.duo, hub.color), hub.label.ifEmpty { hubName },
                 look.showApps, disk, look.slideApps, look.swipe, false, { onRepo(model.repo(it)) }, { name, at -> onMenu(model.repo(name), at) }, onHub, onHubHold, room,
-                size = look.projectSize, morph = query.isNotBlank(), snap = look.snap, corner = look.projectCorner,
+                size = look.projectSize, morph = query.isNotBlank(), snap = look.snap, corner = look.projectCorner, hubSize = hub.size, hubLabel = hub.label,
             )
             if (favorites.isEmpty()) Text("Hold a project to make it a favorite.", Modifier.fillMaxWidth().padding(12.dp), quiet, textAlign = TextAlign.Center)
         }
@@ -156,13 +158,13 @@ fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink
         Row(verticalAlignment = Alignment.CenterVertically) {
             RepoLogo(repo, project, icons, 84)
             Column(Modifier.padding(start = 16.dp)) {
-                Text(repo.name, style = MaterialTheme.typography.titleMedium)
+                Text(repo.name, Modifier.shrinkToFit(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                 if (repo.about.isNotEmpty()) Text(repo.about, color = quiet)
                 val facts = listOfNotNull(repo.language.ifEmpty { null }, if (repo.pushed.isEmpty()) null else if (repo.private) "Private" else "Public", dayOf(repo.pushed))
                 if (facts.isNotEmpty()) Text(facts.joinToString(", "), color = quiet, style = MaterialTheme.typography.bodyMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    TextButton({ editing = true }, contentPadding = PaddingValues(0.dp)) { Text("Set logo and chats") }
-                    TextButton({ onSave(project.copy(favorite = !project.favorite), null) }, contentPadding = PaddingValues(0.dp)) { Text(if (project.favorite) "Remove favorite" else "Make favorite") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WordButton({ editing = true }) { Text("Set logo and chats") }
+                    WordButton({ onSave(project.copy(favorite = !project.favorite), null) }) { Text(if (project.favorite) "Remove favorite" else "Make favorite") }
                 }
             }
         }
@@ -194,7 +196,7 @@ fun ProjectPage(repo: Repo, model: Projects, icons: Map<String, HexIcon>, onLink
                 }
                 else -> Entries("Releases", found.releases, "No releases yet.", onLink)
             }
-            if (!busy) TextButton({ tries++ }, contentPadding = PaddingValues(0.dp)) { Text("Check again") }
+            if (!busy) WordButton({ tries++ }) { Text("Check again") }
         }
     }
 }
@@ -208,14 +210,14 @@ private fun ColumnScope.Entries(title: String, entries: List<Entry>?, none: Stri
     Heading(title)
     if (entries == null) {
         Text("Your GitHub token can't see these. Allow it on GitHub: choose the token, then Edit, and add read access to ${title.lowercase()}.", color = quiet)
-        TextButton({ onLink(GitHub.MY_TOKENS) }, contentPadding = PaddingValues(0.dp)) { Text("Open my tokens") }
+        WordButton({ onLink(GitHub.MY_TOKENS) }) { Text("Open my tokens") }
     } else if (entries.isEmpty()) Text(none, color = quiet)
     for (entry in entries.orEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clickable(role = Role.Button) { onLink(entry.page) }.padding(vertical = 6.dp)) {
             Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOfNotNull(entry.about.ifEmpty { null }, dayOf(entry.time)).joinToString(", "), color = quiet, style = MaterialTheme.typography.bodyMedium)
         }
-        if (entry.download != null) TextButton({ onLink(entry.download) }) { Text("Download app") }
+        if (entry.download != null) WordButton({ onLink(entry.download) }) { Text("Download app") }
     }
 }
 
@@ -253,9 +255,9 @@ private fun ProjectForm(repo: Repo, old: Project, oldIcon: HexIcon?, look: () ->
                 supportingText = { Text(if (wrong(chat)) "This needs to be a claude.ai link." else "Paste the chat's claude.ai link.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
-            if (chats.size > 1) TextButton({ chats.removeAt(i) }, contentPadding = PaddingValues(0.dp)) { Text("Remove chat ${i + 1}") }
+            if (chats.size > 1) WordButton({ chats.removeAt(i) }) { Text("Remove chat ${i + 1}") }
         }
-        TextButton({ chats.add(Chat("", "")) }, contentPadding = PaddingValues(0.dp)) { Text("Add another chat") }
+        WordButton({ chats.add(Chat("", "")) }) { Text("Add another chat") }
         MainButton({
             val kept = chats.filter { it.link.isNotBlank() }.mapIndexed { i, chat -> Chat(chat.name.trim().ifEmpty { "Claude chat" + if (i > 0) " ${i + 1}" else "" }, chatLink(chat.link)!!) }
             onSave(old.copy(chats = kept, color = icon.color, logo = if (icon.picked == null && icon.file == first) old.logo else icon.file), icon.picked)

@@ -81,21 +81,21 @@ fun AllApps(
         Column(Modifier.statusBarsPadding()) {
             // Nothing but the background behind these, so each has its own backing over a picture.
             Row(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 8.dp).background(if (backdrop) plate else Color.Transparent, CircleShape).padding(end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClose) { Icon(painterResource(R.drawable.ic_back), "Back to home") }
-                Text("All apps", style = MaterialTheme.typography.titleLarge)
+                SignButton(onClose) { Icon(painterResource(R.drawable.ic_back), "Back to home") }
+                Text("All apps", Modifier.shrinkToFit(), maxLines = 1, style = MaterialTheme.typography.titleLarge)
             }
             TextField(
                 query, { query = it }, Modifier.focusRequester(focus).fillMaxWidth().padding(horizontal = 16.dp),
                 placeholder = { Text("Search apps") },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") } },
+                trailingIcon = { if (query.isNotEmpty()) SignButton({ query = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear search") } },
                 singleLine = true, shape = CircleShape,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { if (query.isNotBlank()) results.firstOrNull()?.let(onOpen) }),
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
             )
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-                for (option in AppSort.entries) Chip(option == sort, { onSort(option) }, { Text(option.title, maxLines = 1) }, Modifier.weight(1f), idle = if (backdrop) plate else Color.Transparent)
+                for (option in AppSort.entries) Chip(option == sort, { onSort(option) }, { Text(option.title, maxLines = 1) }, Modifier.weight(1f))
             }
         }
         if (results.isEmpty()) return@Column Text(
@@ -134,13 +134,13 @@ fun AllApps(
 
 /** A drawing from the library as the middle hexagon, in the color chosen for that. */
 @Composable
-internal fun hubIcon(name: String, duo: Boolean): HexIcon? {
+internal fun hubIcon(name: String, duo: Boolean, color: Blend? = null): HexIcon? {
     val skin = LocalSkin.current
     val scheme = MaterialTheme.colorScheme
-    return remember(name, duo, skin.hub, skin.symbols, skin.symbolLook, skin.theme, skin.draw, skin.line, scheme.primary, scheme.surface) {
+    return remember(name, duo, color, skin.hub, skin.symbols, skin.symbolLook, skin.theme, skin.draw, skin.line, scheme.primary, scheme.surface) {
         val glyph = Glyphs.find(name) ?: return@remember null
-        val (ground, ink) = symbolColors(glyph, skin.symbolLook, scheme, skin.theme, skin.hub ?: skin.symbols)
-        Logo.ofSymbol(drawGlyph(glyph, 192, skin.draw, skin.line), ground, ink).at(if (duo) IconStyle(duo = true).painted(Duo.OWN) else IconStyle(), 192)
+        val (ground, ink) = symbolColors(glyph, skin.symbolLook, scheme, skin.theme, color ?: skin.hub ?: skin.symbols)
+        Logo.ofSymbol(drawGlyph(glyph, 192, skin.draw, skin.line), ground, ink).at(if (duo) IconStyle(duo = true).with(color).painted(if (color == null) Duo.OWN else Blend(color.ink)) else IconStyle(), 192)
     }
 }
 
@@ -297,6 +297,7 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
         })
 
         val painter = rememberPainter(corner)
+        val fit = LocalSkin.current.fitText
         val font = LocalSkin.current.font
         val colors = MaterialTheme.colorScheme
         val quiet = if (backdrop) colors.onSurface else colors.onSurfaceVariant
@@ -322,12 +323,12 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
                 val far = plate.radius * 2
                 if (seen.x < -far || seen.y < -far || seen.x > width + far || seen.y > height + far) return
                 painter.block(this, plate, at, lift, app.icon?.color ?: Color(0xFF30353B), app.icon, shape, glow = lift > 0)
-                if (names && lift == 0f) label(colors, measurer, font, app.label, seen + Offset(0f, plate.radius * .62f), plate.radius * 1.3f, 10.dp.toPx())
+                if (names && lift == 0f) label(colors, measurer, font, app.label, seen + Offset(0f, plate.radius * .62f), plate.radius * 1.3f, 10.dp.toPx(), fit = fit)
             }
             for (key in shown.places.keys.sortedBy { plate.depth(placeOf(it)) }) if (key != pressed) app(key, 0f)
             pressed?.let { key ->
                 app(key, 1f)
-                byKey[key]?.let { label(colors, measurer, font, it.label, spot(placeOf(key)) - Offset(0f, plate.radius + 34.dp.toPx()), width * .8f, 16.dp.toPx()) }
+                byKey[key]?.let { label(colors, measurer, font, it.label, spot(placeOf(key)) - Offset(0f, plate.radius + 34.dp.toPx()), width * .8f, 16.dp.toPx(), fit = fit) }
             }
         }
 
@@ -348,10 +349,11 @@ fun Honeycomb(groups: List<Pair<String?, List<AppEntry>>>, backdrop: Boolean, on
     }
 
 /** A name on a pill, kept on screen. */
-fun DrawScope.label(colors: ColorScheme, measurer: TextMeasurer, font: FontFamily?, name: String, at: Offset, widest: Float, size: Float, edge: Color = Color.Transparent) {
-    val text = measurer.measure(
-        name, TextStyle(colors.onSurface, (size / density / fontScale).sp, FontWeight.Medium, fontFamily = font), TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = widest.toInt().coerceAtLeast(1)),
-    )
+fun DrawScope.label(colors: ColorScheme, measurer: TextMeasurer, font: FontFamily?, name: String, at: Offset, widest: Float, size: Float, edge: Color = Color.Transparent, fit: Boolean = true) {
+    fun style(by: Float) = TextStyle(colors.onSurface, (size * by / density / fontScale).sp, FontWeight.Medium, fontFamily = font)
+    // A name that is too wide gets smaller first, and is only cut off when it couldn't be read any smaller.
+    val by = if (!fit) 1f else (widest / measurer.measure(name, style(1f), maxLines = 1, softWrap = false).size.width.coerceAtLeast(1)).coerceIn(.7f, 1f)
+    val text = measurer.measure(name, style(by), TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = widest.toInt().coerceAtLeast(1)))
     val box = Size(text.size.width + size, text.size.height + size * .4f)
     val x = (at.x - box.width / 2).coerceIn(0f, maxOf(0f, this.size.width - box.width))
     val y = (at.y - box.height / 2).coerceIn(0f, maxOf(0f, this.size.height - box.height))

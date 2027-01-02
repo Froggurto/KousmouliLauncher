@@ -49,7 +49,7 @@ data class IconStyle(
     val brand: Boolean = false,
     /** How much thicker the strokes of the logo are, from -1 to 1. */
     val weight: Float = 0f,
-    /** Whether it is drawn in the Kousmouli style, see [Duo]. Then only [zoom] and [shape] with its second color count. */
+    /** Whether it is drawn in two shades as in the Kousmouli theme, see [Duo]. Then only [fill], [zoom] and [shape] with their second colors count. */
     val duo: Boolean = false,
 ) {
     override fun toString() = listOf(
@@ -94,7 +94,7 @@ class Logo private constructor(
     private val front: Bitmap, private val middle: Offset, private val reach: Float, val ground: Blend, private val back: Bitmap? = null,
     private val round: IconPlate? = null, val carries: Boolean = false, private val ink: Color? = null, private val full: Boolean = false,
 ) {
-    /** The colors for the Kousmouli style if it has none to go by. */
+    /** The colors for its two shades if it has none to go by. */
     var tone: Blend = Duo.tones[0]
 
     /** Whether it has colors of its own that can go on to the sides. */
@@ -181,11 +181,13 @@ class Logo private constructor(
         else front.takeIf { !full && it.pixels().let { all -> all.count { p -> p ushr 24 > 127 } > all.size / 150 } }
     }
 
-    /** The Kousmouli style: the logo in two shades on a black plate. A picture without a logo lies on it as a smaller hexagon. */
+    /** As in the Kousmouli theme: the logo in two shades on a black plate, or on one in the color chosen for it. A picture without a logo lies on it as a smaller hexagon. */
     private fun duo(style: IconStyle, size: Int): HexIcon {
         val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
-        canvas.drawColor(Duo.PLATE.toArgb())
+        val plate = style.blend ?: Blend(Duo.PLATE)
+        if (plate.second == null) canvas.drawColor(plate.first) else canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), Paint(Paint.DITHER_FLAG).apply { shader = slope(size, plate.angle, plate.first, plate.second) })
+        val rims = if (plate.second == null) emptyList() else rimColors(result)
         val soft = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         val half = size / 2f
         val logo = essence
@@ -205,7 +207,7 @@ class Logo private constructor(
             Canvas(drawn).drawBitmap(logo, null, RectF(half - at.x * scale, half - at.y * scale, half + (logo.width - at.x) * scale, half + (logo.height - at.y) * scale), soft)
             Duo.paint(drawn, if (ink != null) null else brand, tone, style.paint, ground.middle.takeIf { back != null && ink == null }).also { canvas.drawBitmap(drawn, 0f, 0f, null) }
         }
-        return HexIcon(result, painted.blend.middle, Duo.PLATE, duo = true, bland = painted.bland)
+        return HexIcon(result, painted.blend.middle, plate.middle, rims, duo = true, bland = painted.bland)
     }
 
     private fun draw(style: IconStyle, size: Int, grounded: Boolean): Bitmap {

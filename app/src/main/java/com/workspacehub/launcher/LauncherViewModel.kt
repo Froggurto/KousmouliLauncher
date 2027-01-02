@@ -63,6 +63,10 @@ sealed interface Panel {
     data object Font : Panel
     /** Which palettes are on offer. */
     data object Palettes : Panel
+    /** All themes, making one or changing the one of yours called [name], and the colors a theme gives one app. */
+    data object Themes : Panel
+    data class MakeTheme(val name: String?) : Panel
+    data class AppColors(val key: String, val label: String, val from: Panel) : Panel
     /** Naming and sizing a workspace: a new one if [id] is null. */
     data class NameWorkspace(val id: String?) : Panel
     data class Repository(val repo: Repo, val from: Panel = Projects, /** Whether it starts with changing its icon and chats. */ val editing: Boolean = false) : Panel
@@ -202,6 +206,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             theme, blendOf(Area.Menu), blendOf(Area.Pages), blendOf(Area.MenuButton) ?: usual, blendOf(Area.Buttons), blendOf(Area.Switches), blendOf(Area.Outlines) ?: usual,
             blendOf(Area.Widgets), blendOf(Area.Symbols), blendOf(Area.PopUps), look.symbolLook, font, look.textSize, look.draw, look.line, wallpaper.takeIf { look.backdrop == Backdrop.Picture },
             cards = blendOf(Area.Cards), badges = blendOf(Area.Badges), words = blendOf(Area.Words), hub = blendOf(Area.Hub), pageSolid = look.pageSolid, cardSolid = look.cardSolid, cardRound = look.cardRound, cardEdge = look.cardEdge, cardTint = look.cardTint,
+            idle = blendOf(Area.Idle), buttonHeight = look.buttonHeight, buttonCorner = look.buttonCorner, sides = look.sides, fitText = look.fitText,
         )
     }
     val log = CrashLog(application)
@@ -269,13 +274,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** Whether its gradient goes on from one hexagon to the next. */
-    private fun flows(key: String) = look.flow && !styleOf(key).duo && key !in styles && (paintOf(key) != null || glyphOf(key, styleOf(key)) != null && styleOf(key).fill == null)
+    private fun flows(key: String) = look.flow && !styleOf(key).duo && key !in styles && !(look.dice.ground != null && isThemed(key)) && (paintOf(key) != null || glyphOf(key, styleOf(key)) != null && styleOf(key).fill == null)
 
     /** Everything that the icons of apps, and those of WorkspaceHub itself, depend on. */
     val appPaint: Any get() = listOf(
         blendOf(Area.Apps), look.appsOnly, look.flow, look.weight, look.logos, look.logoBlend, look.shaded, look.logosOnly, theme.takeIf { look.logos == LogoPaint.Theme || look.logos == LogoPaint.Chosen && look.logoBlend == null }, duoPaint,
     )
-    private val duoPaint get() = listOf(look.duo, look.duoProjects, iconLocks, seed)
+    private val duoPaint get() = listOf(look.duo, look.duoProjects, iconLocks, seed, look.dice)
     val symbolPaint get() = listOf(blendOf(Area.Symbols), look.symbolLook, theme, scheme.secondaryContainer, look.draw, look.line, look.flow, duoPaint)
     private var painted: Any? = null
 
@@ -286,12 +291,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         reload()
     }
 
-    fun styleOf(key: String) = if (isDuo(key)) IconStyle(duo = true).let { if (key == tiles.slots[CENTER_SLOT]?.iconKey) it.painted(Duo.OWN) else it } else ownStyle(key)
+    fun styleOf(key: String): IconStyle = if (!isThemed(key)) ownStyle(key) else if (look.duo) rollOf(key).let { roll -> IconStyle(duo = true).with(roll.ground).painted(roll.logo ?: Duo.OWN.takeIf { key == tiles.slots[CENTER_SLOT]?.iconKey }) }
+        // Only what the theme chooses changes. The zoom, picture and the rest stay yours.
+        else rollOf(key).let { roll -> ownStyle(key).run { if (roll.ground == null) this else with(roll.ground) }.run { if (roll.logo == null) this else painted(roll.logo).copy(brand = false, shaded = look.shaded) } }
+
+    /** The colors that the theme gives an icon. */
+    fun rollOf(key: String): Roll = look.dice.of(key, if (look.duo) Blend(Duo.PLATE) else ownStyle(key).blend, look.duo)
     private fun ownStyle(key: String) = styles[key] ?: baseOf(key)
 
-    // The Kousmouli style
+    // Icons that the theme decides on
 
-    /** Icons that the style leaves alone, by [Tile.iconKey]. */
+    /** Icons that the theme leaves alone, by [Tile.iconKey]. */
     var iconLocks by mutableStateOf(prefs.getStringSet("apps.icons", null).orEmpty().toSet())
         private set
     /** What the colors of icons without one of their own are drawn from, and those that were settled so that neighbors differ. */
@@ -300,9 +310,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun readTones() = runCatching { JSONObject(prefs.getString("tones", null)!!).let { all -> all.keys().asSequence().associateWith { all.getInt(it) } } }.getOrDefault(emptyMap())
     private fun toneOf(key: String) = (tones[key] ?: (key.hashCode() * 31 + seed * 7).mod(Duo.tones.size)).mod(Duo.tones.size)
 
-    /** Whether the style decides how this icon looks. People's pictures and logos of projects stay as they are. */
-    fun isDuo(key: String): Boolean = look.duo && key !in iconLocks && when {
+    /** Whether the theme decides how this icon looks. People's pictures and logos of projects stay as they are. */
+    fun isThemed(key: String): Boolean = look.themed && key !in iconLocks && when {
         isApp(key) -> true
+        !look.duo -> false
         key.startsWith("glyph:") -> look.duoProjects || PROJECT_LINK !in key
         key.startsWith("file:") -> links.filter { it.iconKey == key }.let { all -> all.isNotEmpty() && all.all { it.chat == null && (it.project == null || look.duoProjects) } } || look.duoProjects && projects.projects.values.any { "file:${it.logo}" == key }
         else -> false
@@ -311,16 +322,45 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Locks icons as they look now. */
     fun lockIcons(keys: Set<String>) {
-        for (key in keys - iconLocks) if (isDuo(key)) keepStyle(key, styleOf(key))
+        for (key in keys - iconLocks) if (isThemed(key)) keepStyle(key, styleOf(key))
         iconLocks = keys
         prefs.edit().putStringSet("apps.icons", keys).apply()
     }
 
-    /** Other colors for every icon that has none of its own. */
+    /** Other colors for every icon that has none of its own. Those you chose for an app stay. */
     fun shuffle() {
+        if (look.dice.on) { change(own.copy(dice = own.dice.copy(seed = own.dice.seed + 1))); keepDice() }
         tones = emptyMap()
         seed++
         prefs.edit().remove("tones").putInt("tones.seed", seed).apply()
+    }
+
+    /** Gives an app colors within the theme, which it keeps whenever that theme is on, or with null those the theme picks. */
+    fun setRoll(key: String, roll: Roll?) {
+        change(own.copy(dice = own.dice.copy(picks = if (roll == null || roll == Roll()) own.dice.picks - key else own.dice.picks + (key to roll))))
+        keepDice()
+        painted = appPaint
+        viewModelScope.launch { redraw(setOf(key)) }
+    }
+
+    /** Other random colors for just this app. */
+    fun reroll(key: String) {
+        val dice = own.dice
+        val now = rollOf(key)
+        val ground = dice.ground?.colors?.let { all -> (all - setOfNotNull(now.ground)).ifEmpty { all }.random() }
+        val logos = dice.logo ?: Pool("", Duo.tones).takeIf { own.duo }
+        val rest = logos?.let { all -> Pool(all.name, (all.colors - setOfNotNull(now.logo)).ifEmpty { all.colors }) }
+        val under = ground ?: if (own.duo) Blend(Duo.PLATE) else ownStyle(key).blend
+        setRoll(key, Roll(ground, rest?.let { Dice.seen(it, it.colors.indices.random(), under) }))
+    }
+
+    /** Writes the colors of apps into the theme in use, so that they are the same the next time it is chosen. */
+    private fun keepDice() {
+        val name = own.themeName ?: return
+        val theme = presets.find { it.name == name && it.kind == PresetKind.Look }
+        if (theme != null) keepPresets(presets.map { if (it === theme) Presets.withDice(it, own.dice) else it })
+        // Those that come with the launcher can't be written to, so theirs are kept beside them.
+        else if (Presets.builtIn.any { it.name == name }) prefs.edit().putString("theme.$name", Presets.text(own.dice.toMap().filterKeys { it in Presets.DICE })).apply()
     }
 
     /** Settles the colors on the home tab, so that hexagons next to each other differ. Each keeps what it got. */
@@ -330,7 +370,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val fresh = LinkedHashSet<String>()
         for (slot in look.slots) {
             val key = tiles.slots[slot]?.iconKey ?: continue
-            if (slot == CENTER_SLOT || key in tones || !isDuo(key) || icons[key]?.bland != true) continue
+            if (slot == CENTER_SLOT || key in tones || !isThemed(key) || icons[key]?.bland != true) continue
             val cells = (0 until 6).map { homeCell(slot).neighbor(it) }
             val near = look.slots.filter { homeCell(it) in cells }.mapNotNull { tiles.slots[it]?.iconKey }.filter { it != key }.mapNotNull { other -> if (other in fresh) Duo.tones[toneOf(other)].middle else icons[other]?.color }
             val first = toneOf(key)
@@ -347,8 +387,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Draws some icons again wherever they show. */
     private suspend fun redraw(keys: Set<String>) {
         for (key in keys) {
-            val style = styleOf(key)
-            val icon = logo(key, style)?.let { withContext(Dispatchers.Default) { it.at(style, iconSize, flows(key)).also { icon -> icon.shade } } } ?: continue
+            var icon: HexIcon?
+            // Again if it was changed meanwhile, or a slow old drawing would replace a newer one.
+            do {
+                val style = styleOf(key)
+                icon = logo(key, style)?.let { withContext(Dispatchers.Default) { it.at(style, iconSize, flows(key)).also { icon -> icon.shade } } }
+            } while (style != styleOf(key))
+            if (icon == null) continue
             if (key in icons) icons[key] = icon
             apps = apps?.map { if (it.key == key) it.copy(icon = icon) else it }
         }
@@ -400,7 +445,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Changes an icon everywhere it is shown. */
     fun setStyle(key: String, style: IconStyle) {
-        if (isDuo(key)) {
+        if (isThemed(key)) {
             // An icon you change yourself is yours from then on.
             if (style == styleOf(key)) return
             keepStyle(key, style)
@@ -532,7 +577,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val restyled = drawnFor != duoPaint
         drawnFor = duoPaint
         for (some in iconKeys().filter { it !in icons || refresh && (restyled || !it.startsWith("file:")) }.chunked(6)) coroutineScope {
-            for ((key, drawn) in some.map { it to async(Dispatchers.IO) { read(it) } }) drawn.await().let { if (it != null) icons[key] = it else icons.remove(key) }
+            for ((key, style, drawn) in some.map { Triple(it, styleOf(it), async(Dispatchers.IO) { read(it) }) }) {
+                // The same goes for one that was changed while all of them load.
+                val icon = drawn.await().let { if (style == styleOf(key)) it else withContext(Dispatchers.IO) { read(key) } }
+                if (icon != null) icons[key] = icon else icons.remove(key)
+            }
         }
         spreadTones()
     }
@@ -586,21 +635,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** Saves how it is now. One with the same name is replaced. */
-    fun savePreset(name: String, kind: PresetKind) = Preset(name, kind, describe(name, kind, true)).let { new -> keepPresets(presets.filter { it.name != name } + new) }
+    fun savePreset(name: String, kind: PresetKind) = if (kind == PresetKind.Look) saveTheme(name, name) else Preset(name, kind, describe(name, kind, true)).let { new -> keepPresets(presets.filter { it.name != name } + new) }
     fun addPreset(preset: Preset) = keepPresets(presets.filter { it.name != preset.name } + preset)
     fun dropPreset(preset: Preset) = keepPresets(presets - preset)
 
-    /** Takes over a preset. Until you keep it, one tap brings back what was there. */
-    fun tryPreset(preset: Preset) {
+    /** Your own themes. */
+    val themes get() = presets.filter { it.kind == PresetKind.Look }
+
+    /** Saves how it looks now as a theme, in the place of the one called [old]. */
+    fun saveTheme(name: String, old: String?) {
+        change(own.copy(themeName = name))
+        val new = Preset(name, PresetKind.Look, describe(name, PresetKind.Look, false))
+        val at = presets.indexOfFirst { it.kind == PresetKind.Look && it.name == old }
+        keepPresets(if (at >= 0) presets.toMutableList().also { it[at] = new } else presets.filter { it.name != name } + new)
+        trying = null
+    }
+
+    /** A theme with the colors you gave apps in it. */
+    private fun withPicks(preset: Preset) = prefs.getString("theme.${preset.name}", null)?.takeIf { Presets.builtIn.any { it === preset } }?.let { text ->
+        runCatching { Presets.withDice(preset, Dice.read(Presets.settings(text))) }.getOrNull()
+    } ?: preset
+
+    /** Takes over a preset and goes to [then]. Until you keep it, one tap brings back what was there. */
+    fun tryPreset(preset: Preset, then: Panel = Panel.Home) {
         viewModelScope.launch {
             // Trying several in a row still goes back to where you began.
             if (trying == null) prefs.edit().putString("before", Presets.snapshot(prefs)).apply()
             canGoBack = true
-            val done = withContext(Dispatchers.IO) { runCatching { Presets.apply(preset, prefs, own, pictures) }.isSuccess }
+            val done = withContext(Dispatchers.IO) { runCatching { Presets.apply(withPicks(preset), prefs, own, pictures) }.isSuccess }
             readAgain()
             if (!done) { undoPreset(); message = "That preset couldn't be read."; return@launch }
-            trying = preset.name
-            visit(Panel.Home)
+            trying = preset.name.takeIf { then == Panel.Home }
+            visit(then)
         }
     }
 
@@ -772,7 +838,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun saveHome(home: HomeTiles) {
-        // The middle one has colors of its own in the Kousmouli style.
+        // The middle one has colors of its own in the Kousmouli theme.
         val turned = if (look.duo) setOfNotNull(tiles.slots[CENTER_SLOT]?.iconKey, home.slots[CENTER_SLOT]?.iconKey).takeIf { it.size > 1 || tiles.slots[CENTER_SLOT] != home.slots[CENTER_SLOT] }.orEmpty() else emptySet()
         tiles = home
         prefs.edit().putString("tiles", home.toJson()).apply()
@@ -933,7 +999,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         Panel.Troubles -> show(Panel.Part(SettingsPart.Help))
         Panel.Saved -> show(Panel.Settings)
         Panel.Welcome -> welcomed()
-        Panel.Theme, Panel.Font, Panel.Palettes -> show(Panel.Part(SettingsPart.Look))
+        Panel.Theme, Panel.Font, Panel.Palettes, Panel.Themes -> show(Panel.Part(SettingsPart.Look))
+        is Panel.MakeTheme -> show(Panel.Themes)
+        is Panel.AppColors -> show(from.from)
         is Panel.Part -> show(Panel.Settings)
         Panel.Shared -> { shared = null; show(Panel.Home) }
         is Panel.NameWorkspace -> show(from.id?.let { Panel.Grid(it) } ?: Panel.Home)

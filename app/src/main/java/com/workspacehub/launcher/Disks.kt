@@ -64,6 +64,34 @@ data class DiskLook(
     }
 }
 
+/** The middle hexagon of Projects, apart from that of All apps. */
+data class HubLook(
+    val show: Boolean = true,
+    /** What it does, see [Deed.id]. */
+    val tap: String = "home", val hold: String = "settings",
+    /** The key of a drawing, or "app:" and the key of an app whose icon it has. */
+    val icon: String = "home",
+    /** Null for the one that the middle of All apps has. */
+    val color: Blend? = null, val size: Float = 1f,
+    /** What is written on it, if anything. */
+    val label: String = "",
+) {
+    /** The key of the app whose icon it has. */
+    val face get() = icon.takeIf { it.startsWith("app:") }?.drop(4)
+
+    fun toMap(): Map<String, Any?> = mapOf("projectHub.show" to show, "projectHub.tap" to tap, "projectHub.hold" to hold, "projectHub.icon" to icon, "projectHub.color" to color?.toString(), "projectHub.size" to size, "projectHub.label" to label.ifEmpty { null })
+
+    companion object {
+        val SIZE = .5f..1.15f
+
+        /** Before it had settings of its own it was like the one of All apps, so it starts out like [disk] says. */
+        fun read(map: Map<String, *>, disk: DiskLook) = HubLook(
+            map["projectHub.show"] as? Boolean ?: disk.hub, map["projectHub.tap"] as? String ?: disk.hubTap, map["projectHub.hold"] as? String ?: disk.hubHold, map["projectHub.icon"] as? String ?: disk.hubIcon,
+            Blend.read(map["projectHub.color"] as? String), (map["projectHub.size"] as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(SIZE) ?: 1f, (map["projectHub.label"] as? String).orEmpty().take(20),
+        )
+    }
+}
+
 /** One hexagon of a disk. [slice] is the number of its [Slice], or -1. */
 data class Seat(val key: String, val cell: Cell, val slice: Int = -1)
 
